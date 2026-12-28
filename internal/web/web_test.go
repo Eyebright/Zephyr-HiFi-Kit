@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,10 @@ func TestServesIndex(t *testing.T) {
 	previous := -1
 	// qrcode.js is a dependency-free vendor helper: the pairing gate and the
 	// connect-info card call into it while painting, so it has to precede both.
-	for _, script := range []string{"i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-features.js", "i18n-errors.js", "qrcode.js", "app.js", "library-browser.js", "settings.js", "experience.js", "favorites.js", "terminal-center.js", "topology.js", "terminal-install.js", "play-access.js", "controller.js", "pwa.js"} {
+	// 阶段 D2c 子轮二（方案 §5）：spectrum.js 已从同步链里摘掉——播放器背景板的画布
+	// 引擎改由 /dist/islands.js 携带（主干的 SpectrumFx.init 惰性成 plyFxHostBind()），
+	// 所以这里的依赖序只剩 realtime → api → theme → app。回潮由下方 retired 断言拦截。
+	for _, script := range []string{"i18n.js", "i18n-settings.js", "qrcode.js", "realtime.js", "api.js", "theme.js", "app.js", "settings-kernel.js", "experience.js", "play-access.js", "pwa.js"} {
 		marker := `<script src="/` + script + `"></script>`
 		at := strings.Index(body, marker)
 		if at <= previous || strings.Count(body, marker) != 1 {
@@ -56,16 +60,50 @@ func TestServesIndex(t *testing.T) {
 		}
 		previous = at
 	}
+	// 阶段 D2c（方案 §5）：曲库浏览屏（library-browser.js）已经搬进 /dist/islands.js
+	// 岛包，index.html 不再同步加载它；壳与绘制都在 zephyr-library-browser 岛里。
+	if strings.Contains(body, `src="/library-browser.js"`) {
+		t.Fatal("index.html must not load the retired /library-browser.js classic asset")
+	}
+	// 阶段 D2c（方案 §5）：收藏屏引擎（favorites.js）同样搬进 /dist/islands.js 岛包，
+	// 它只画主干铺好的 #ov-favorites 与「我喜欢的」页签区域，不需要自己的 classic 脚本。
+	if strings.Contains(body, `src="/favorites.js"`) {
+		t.Fatal("index.html must not load the retired /favorites.js classic asset")
+	}
+	// 阶段 D2c 子轮二（方案 §5）：频谱画布引擎（spectrum.js）同样随 /dist/islands.js
+	// 岛包携带，index.html 不再同步加载它；主干的宿主别名要等岛侧调完
+	// plyFxHostBind() 才有值，落刀时机与约束由 spectrum.test.cjs 逐条钉住。
+	if strings.Contains(body, `src="/spectrum.js"`) {
+		t.Fatal("index.html must not load the retired /spectrum.js classic asset")
+	}
+	// 阶段 D2a (§6): first paint loads a single per-language dictionary chunk via
+	// the inline boot writer, not the three trilingual app/features/errors files.
+	for _, retired := range []string{"i18n-app.js", "i18n-features.js", "i18n-errors.js"} {
+		if strings.Contains(body, `src="/`+retired+`"`) {
+			t.Fatalf("index must not load the trilingual %s synchronously", retired)
+		}
+	}
+	// 阶段 D2b (§6): the terminal workspace is a lazy bundle now. Its assets must
+	// not ride the synchronous shell — app.js injects them on the first 播放设备
+	// visit (manifest and load order are pinned by lazy-admin.test.cjs).
+	// 阶段 D2b-2: the settings console joined the lazy set as the "admin" bundle;
+	// only settings-kernel.js (above) stays eager. 阶段 D2b-2b: so did the
+	// console-only remainder of the settings dictionary.
+	for _, deferred := range []string{"terminal-center.js", "topology.js", "terminal-install.js", "terminal-center.css", "topology.css", "settings.js", "i18n-settings-admin.js"} {
+		if strings.Contains(body, `="/`+deferred+`"`) {
+			t.Fatalf("index must lazy-load %s instead of referencing it synchronously", deferred)
+		}
+	}
+	if strings.Contains(body, "服务下发") {
+		t.Fatal("index must not carry the retired delivery description")
+	}
+	if !strings.Contains(body, `zephyr-ui-language`) || !strings.Contains(body, `="/i18n/' + locale + '.js">`) {
+		t.Fatal("index must carry the single-language boot loader for /i18n/<locale>.js")
+	}
 	// F2: the endpoint config is inlined into the shell; the offline precache can
 	// no longer miss an external /server-config.js request on cold start.
 	if strings.Contains(body, `src="/server-config.js"`) || strings.Count(body, `globalThis.ZEPHYR_CONFIG = { serverBase: "" };`) != 1 {
 		t.Fatal("index must inline ZEPHYR_CONFIG instead of loading /server-config.js")
-	}
-	if !strings.Contains(body, `<link rel="stylesheet" href="/terminal-center.css">`) || strings.Contains(body, "服务下发") {
-		t.Fatal("index must load terminal-center styles without the retired delivery description")
-	}
-	if !strings.Contains(body, `<link rel="stylesheet" href="/topology.css">`) {
-		t.Fatal("index must load the device topology styles")
 	}
 }
 
@@ -124,7 +162,47 @@ func TestIndexMountsPairingGate(t *testing.T) {
 
 func TestServesAssets(t *testing.T) {
 	h := Handler()
-	for _, p := range []string{"/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/style.css", "/app.js", "/library-browser.js", "/library-browser.css", "/settings.js", "/settings.css", "/experience.js", "/experience.css", "/favorites.js", "/favorites.css", "/terminal-center.js", "/terminal-center.css", "/topology.js", "/topology.css", "/terminal-install.js", "/play-access.js", "/play-access.css", "/qrcode.js"} {
+	// A7: the asset list is derived from what index.html actually references
+	// instead of a hand-maintained copy that drifts every time the shell gains
+	// or drops a file. The floor plus the core-membership checks keep the
+	// extraction from becoming vacuous if references disappear by accident.
+	body := get(t, h, "/").Body.String()
+	seen := map[string]bool{}
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`<link rel="stylesheet" href="(/[^"?]+)(?:\?[^"]*)?"`),
+		regexp.MustCompile(`<script src="(/[^"?]+)(?:\?[^"]*)?"`),
+	} {
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			seen[m[1]] = true
+		}
+	}
+	for _, core := range []string{"/style.css", "/app.js", "/i18n.js", "/dist/islands.js", "/dist/islands.css", "/experience.js", "/controller.css"} {
+		if !seen[core] {
+			t.Fatalf("index.html no longer references %s", core)
+		}
+	}
+	if !strings.Contains(body, `href="/manifest.webmanifest"`) {
+		t.Fatal("index.html no longer references /manifest.webmanifest")
+	}
+	// manifest is not a css/js asset; serve-ability of it is covered elsewhere.
+	paths := make([]string, 0, len(seen))
+	for p := range seen {
+		if strings.HasSuffix(p, ".css") || strings.HasSuffix(p, ".js") {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) < 20 {
+		t.Fatalf("index references only %d css/js assets, want the full shell set", len(paths))
+	}
+	// 阶段 D2a: the per-language chunks are referenced only from the inline boot
+	// writer (whose string hides them from these regexes on purpose), so check
+	// their serve-ability explicitly here.
+	// 阶段 D2b: same for the lazy terminal bundle — the shell no longer references
+	// the files, but the served assets must stay intact for the loader.
+	paths = append(paths, "/i18n/zh-CN.js", "/i18n/zh-TW.js", "/i18n/en.js",
+		"/terminal-center.css", "/terminal-center.js", "/topology.css", "/topology.js", "/terminal-install.js", "/settings.js", "/i18n-settings-admin.js")
+	sort.Strings(paths)
+	for _, p := range paths {
 		rec := get(t, h, p)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", p, rec.Code)
@@ -239,7 +317,7 @@ func TestControllerAssets(t *testing.T) {
 		{"/favicon.svg", "image/svg+xml"},
 		{"/sw.js", "javascript"},
 		{"/pwa.js", "javascript"},
-		{"/controller.js", "javascript"},
+		{"/dist/islands.js", "javascript"}, // 阶段 D3：手机底栏随岛包出屏，不再有 /controller.js
 		{"/controller.css", "text/css"},
 	} {
 		rec := get(t, h, asset.path)
@@ -259,6 +337,13 @@ func TestControllerAssets(t *testing.T) {
 	for _, marker := range []string{`rel="manifest"`, `id="controller-nav"`, `id="controller-offline"`, `id="controller-install-hint"`} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("controller shell missing %s", marker)
+		}
+	}
+	// 阶段 D3：底栏内容由 zephyr-controller-nav 岛渲染，外层 nav 是它的宿主接缝。
+	// 空壳标签必须在首屏 HTML 里就出现，否则岛无从挂载，底栏会是空白。
+	for _, marker := range []string{`<nav id="controller-nav"`, `<zephyr-controller-nav></zephyr-controller-nav></nav>`} {
+		if !strings.Contains(body, marker) {
+			t.Fatalf("controller nav must stay the island mount seam, missing %s", marker)
 		}
 	}
 }

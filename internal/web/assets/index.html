@@ -16,7 +16,9 @@
         if (/^en(?:-|$)/.test(tag)) return "en";
         if (/^zh(?:-|$)/.test(tag)) return /(?:^|-)(?:hant|tw|hk|mo)(?:-|$)/.test(tag) ? "zh-TW" : "zh-CN";
       }
-      return "zh-CN";
+      // Fall back to the server language, exactly like the engine's browserLocale(),
+      // so the chunk written below always matches the locale I18n resolves to.
+      return valid(doc) || "zh-CN";
     };
     if (valid(preference)) locale = preference;
     else if (preference === "browser") locale = browser();
@@ -29,15 +31,38 @@
 <meta name="theme-color" content="#080a0e">
 <meta name="description" data-i18n-content="core.description" content="Zephyr HiFi Kit（和风HiFi音乐播放套件）运维控制台 — 主页、音乐库、终端中心、设置与操作日志">
 <title data-i18n="core.title">Zephyr HiFi Kit · 运维控制台</title>
+<script>"use strict";
+// A4 theme bootstrap: resolve zephyr-theme ("auto" -> system, else explicit)
+// to a data-theme attribute BEFORE the stylesheets load, so the pure-SPA
+// console never flashes the wrong palette and CSS needs no @media fallback.
+// Mirrors the language bootstrap above; failures degrade silently to dark.
+(function () {
+  try {
+    var stored = "";
+    try { stored = window.localStorage.getItem("zephyr-theme") || ""; } catch (e) {}
+    var explicit = stored === "light" || stored === "dark" ? stored : "";
+    var mode = explicit || (window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    var el = document.documentElement;
+    el.setAttribute("data-theme", mode);
+    el.setAttribute("data-theme-pref", explicit || "auto");
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", mode === "light" ? "#f6f4ef" : "#080a0e");
+  } catch (e) {
+    document.documentElement.setAttribute("data-theme", "dark");
+    document.documentElement.setAttribute("data-theme-pref", "auto");
+  }
+})();</script>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/library-browser.css">
 <link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/experience.css">
 <link rel="stylesheet" href="/favorites.css">
-<link rel="stylesheet" href="/terminal-center.css">
-<link rel="stylesheet" href="/topology.css">
+<!-- 阶段 D2b (方案 §6): terminal-center/topology styles moved into the lazy terminal
+     bundle (LAZY_BUNDLES in app.js); they load with their scripts on the first
+     播放设备 visit and stay precached, so an offline revisit is still instant. -->
 <link rel="stylesheet" href="/play-access.css">
 <link rel="stylesheet" href="/controller.css">
+<link rel="stylesheet" href="/dist/islands.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -82,9 +107,10 @@
       <button type="button" id="mobile-nav-toggle" class="icon-btn" data-act="xp-nav-toggle" aria-label="打开主导航" data-i18n-aria-label="core.openNavigation" aria-controls="sidebar" aria-expanded="false"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="search-box">
         <svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-        <input id="global-search" type="search" data-voice placeholder="搜索当前视图…（按 / 聚焦）" data-i18n-placeholder="core.searchPlaceholder" autocomplete="off" spellcheck="false" aria-label="全局搜索" data-i18n-aria-label="core.search">
+        <zephyr-voice-field><input id="global-search" type="search" placeholder="搜索当前视图…（按 / 聚焦）" data-i18n-placeholder="core.searchPlaceholder" autocomplete="off" spellcheck="false" aria-label="全局搜索" data-i18n-aria-label="core.search"></zephyr-voice-field>
       </div>
       <div class="top-right">
+        <zephyr-theme-toggle></zephyr-theme-toggle>
         <div id="conn" class="conn ok" title="服务器连接状态" data-i18n-title="core.connection" aria-label="服务器连接状态"><span class="sdot live"></span><span id="conn-text">已连接</span><span id="conn-security" class="conn-security" hidden></span></div>
         <button type="button" class="xp-settings-btn" id="xp-settings" data-act="settings-open" data-section="profile" title="设置" data-i18n-title="core.settings" aria-label="设置" data-i18n-aria-label="core.settings"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span id="xp-settings-label" class="xp-top-label" data-i18n="core.settings">设置</span></button>
         <button class="icon-btn" id="top-audit" data-act="audit-drawer" title="操作日志" data-i18n-title="core.operationLog" aria-label="操作日志" data-i18n-aria-label="core.operationLog">
@@ -101,7 +127,9 @@
     <div id="onboarding-root" hidden></div>
     <main id="view" class="view" aria-live="polite"></main>
     <div id="player-bar-root"></div>
-    <nav id="controller-nav" aria-label="手机播放导航" data-i18n-aria-label="core.mobilePlayNav"></nav>
+    <!-- 阶段 D3：底栏内容由 zephyr-controller-nav 岛渲染（display:contents 接缝），
+         外层 nav 连同 id 与 data-i18n-* 原样保留，controller.css 规则一字不动。 -->
+    <nav id="controller-nav" aria-label="手机播放导航" data-i18n-aria-label="core.mobilePlayNav"><zephyr-controller-nav></zephyr-controller-nav></nav>
   </div>
 </div>
 
@@ -112,27 +140,63 @@
 <div id="toast-root" class="toast-root" aria-live="assertive"></div>
 <div id="controller-install-hint" class="controller-pwa-hint" role="status" hidden></div>
 <script src="/i18n.js"></script>
-<script src="/i18n-app.js"></script>
+<script>
+"use strict";
+// 阶段 D2a (方案 §6): first paint ships ONE language. The head script already
+// resolved the effective boot locale (storage preference, browser fallback, the
+// server-injected <html lang>) into __zephyrInitialLocale — the same global the
+// engine reads — so this writer just streams that chunk synchronously before any
+// copy consumer runs. i18n.js lazily loads /i18n/<locale>.js for any later manual
+// switch. The tag string stays split so the Go asset-extraction regexes ignore it.
+(function () {
+  var locales = ["zh-CN", "zh-TW", "en"];
+  var locale = typeof globalThis.__zephyrInitialLocale === "string" && locales.indexOf(globalThis.__zephyrInitialLocale) >= 0
+    ? globalThis.__zephyrInitialLocale : "zh-CN";
+  // Both halves of the tag are assembled at runtime: a literal `script src="/…"`
+  // inside this string would be harvested by the asset-extraction guards
+  // (web_test.go, pwa.test precache scan) as a real shell reference.
+  var attr = "src";
+  document.write('<scr' + 'ipt ' + attr + '="/i18n/' + locale + '.js"></scr' + 'ipt>');
+})();
+</script>
 <script src="/i18n-settings.js"></script>
-<script src="/i18n-features.js"></script>
-<script src="/i18n-errors.js"></script>
 <script>"use strict";
 // F2: the endpoint config is inlined so the offline shell never depends on a
 // precached /server-config.js. Empty keeps same-origin cookies and authorization;
 // an external shell still needs server-side CORS/auth support.
 globalThis.ZEPHYR_CONFIG = { serverBase: "" };</script>
 <script src="/qrcode.js"></script>
+<script src="/realtime.js"></script>
+<script src="/api.js"></script>
+<script src="/theme.js"></script>
 <script src="/app.js"></script>
-<script src="/library-browser.js"></script>
-<script src="/settings.js"></script>
+<script src="/dist/islands.js" type="module"></script>
+<!-- 阶段 D2c 子轮二（方案 §5/§7）：播放器背景板的频谱画布引擎（原 /spectrum.js）同样搬进
+     /dist/islands.js —— frontend/packages/core/spectrum.js 由 shells/web/islands.js 侧挂
+     导入，没有 classic 资产。它能离开同步链，是因为 app.js 的频谱宿主段改成了「顶层 let
+     别名 + plyFxHostBind()」：岛模块求值完引擎后立刻调用它补上宿主注入，而 openPlayer 要
+     等用户点播放条才碰到 plyFxStart，依旧落在 defer 时序（全部 classic 之后、boot 之前）
+     的安全窗口里。引擎只有一个实例：岛包是唯一携带者，构建端 steps-core 已把它列为豁免。 -->
+<!-- 阶段 D2c（方案 §5）：曲库浏览屏（library-browser.js）住在 zephyr-library-browser 岛里
+     （frontend/packages/library/{browse.js,LibraryBrowser.svelte}）—— 无 classic 资产。
+     岛包是 defer 的 module，求值晚于下面全部 classic 脚本、早于 boot()，
+     所以主干在渲染时按老名字取到的 shellLibraryBrowser/ACT 键都已经就位。 -->
+<!-- 阶段 D2b-2 (方案 §6): the settings console (settings.js) moved into the lazy admin
+     bundle; only its boot-facing kernel — session probe, copy translator, auth plumbing
+     — stays eager here. The submit router for console forms lives in the kernel too. -->
+<script src="/settings-kernel.js"></script>
 <script src="/experience.js"></script>
-<script src="/favorites.js"></script>
-<script src="/voice-search.js"></script>
-<script src="/terminal-center.js"></script>
-<script src="/topology.js"></script>
-<script src="/terminal-install.js"></script>
+<!-- 阶段 D2c（方案 §5）：收藏屏引擎（favorites.js）搬进 frontend/packages/favorites/engine.js，
+     由 /dist/islands.js 岛包以纯副作用导入并入 —— 无 classic 资产。这块屏幕没有新的自定义元素：
+     它只画主干铺好的 #ov-favorites 卡片与「我喜欢的」页签区域，符号靠引擎尾部的
+     Object.assign(globalThis, …) 挂回，岛包 defer 的求值时机见上面 D2c 曲库浏览屏那段说明。 -->
+<!-- 阶段 D2c: Web Speech dictation lives in the zephyr-voice-field island
+     (frontend/packages/control/VoiceField.svelte) — no classic asset. -->
+<!-- 阶段 D2b: terminal-center.js / topology.js / terminal-install.js load lazily
+     through the LAZY_BUNDLES manifest in app.js (first 播放设备 visit). -->
 <script src="/play-access.js"></script>
-<script src="/controller.js"></script>
+<!-- 阶段 D3：手机端播放导航（controller.js）住在 zephyr-controller-nav 岛里
+     （frontend/packages/control/ControllerNav.svelte）—— 无 classic 资产。 -->
 <script src="/pwa.js"></script>
 </body>
 </html>

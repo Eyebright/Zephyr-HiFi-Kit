@@ -2,17 +2,24 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v128";
+const CACHE_VERSION = "v1664760477";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([
   SHELL,
   "/style.css", "/library-browser.css", "/settings.css", "/experience.css",
   "/favorites.css", "/terminal-center.css", "/topology.css", "/play-access.css", "/controller.css",
-  "/i18n.js", "/i18n-app.js", "/i18n-settings.js", "/i18n-features.js", "/i18n-errors.js", "/qrcode.js",
-  "/app.js", "/library-browser.js", "/settings.js", "/experience.js", "/favorites.js",
-  "/voice-search.js", "/terminal-center.js", "/topology.js", "/terminal-install.js", "/play-access.js",
-  "/controller.js", "/pwa.js", "/manifest.webmanifest",
+  // 阶段 D2a: only the locale chunk the shell actually loads ships trilingual-free;
+  // all three chunks are precached because the server default can change offline.
+  "/i18n.js", "/i18n/zh-CN.js", "/i18n/zh-TW.js", "/i18n/en.js", "/i18n-settings.js", "/qrcode.js",
+  "/realtime.js", "/api.js", "/theme.js", "/app.js", "/dist/islands.js", "/dist/islands.css", "/settings-kernel.js", "/settings.js", "/i18n-settings-admin.js", "/admin-views.js", "/experience.js",
+  "/terminal-center.js", "/topology.js", "/terminal-install.js", "/terminal-ops.js", "/play-access.js",
+  // 阶段 D3：/controller.js 随手机底栏迁入 /dist/islands.js 岛包；阶段 D2c：/library-browser.js
+  // 随曲库浏览屏、/favorites.js 随收藏屏引擎迁入同一个岛包（后者的岛无自有壳，只带引擎）；
+  // 子轮二再带走 /spectrum.js —— 播放器背景板的画布引擎改由 shells/web/islands.js 侧挂
+  // 携带（主干的 SpectrumFx.init 已惰性成 plyFxHostBind()，不再要求引擎在 classic 链里先到位）。
+  // 四者都不再单独预缓存，离线壳只抓岛包本身；/favorites.css 仍是独立样式资产，照旧预缓存。
+  "/pwa.js", "/manifest.webmanifest",
   "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/pwa-icon-192.png", "/pwa-icon-512.png"
 ]);
 // Endpoint selection is never cached; the default shell tolerates its offline failure.

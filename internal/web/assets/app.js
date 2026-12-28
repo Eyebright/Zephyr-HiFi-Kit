@@ -17,9 +17,11 @@ const appT = (key, params) => I18n.t("app." + key, params && Object.fromEntries(
 const appH = (key, params) => esc(appT(key, params));
 const appN = (value, options) => I18n.number(value, options);
 const appFixed = (value, digits) => appN(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-// F4: single features-namespace wrapper. terminal-center.js (tcT), library-browser.js (lbT)
-// and favorites.js (fvT) each re-implemented this exact lambda; they now share this one,
-// which app.js defines because index.html loads app.js before every feature file.
+// F4: single features-namespace wrapper. terminal-center.js (tcT) and favorites.js (fvT)
+// each re-implemented this exact lambda; they now share this one, which app.js defines
+// because index.html loads app.js before every feature file. 阶段 D2c 起 lbT 随曲库浏览屏
+// 迁进岛包（frontend/packages/library/browse.js），它仍是这一行的别名：岛包是 defer 的
+// module，求值晚于本文件，读得到这个顶层 const。
 const featT = (key, params) => I18n.t("features." + key, params);
 const VARIOUS_ARTISTS = "Various Artists";
 function trackGroupArtist(track) { return (track && (track.album_group_artist || track.album_artist || track.artist)) || ""; }
@@ -324,70 +326,35 @@ async function scanBannerTick() {
 }
 function startScanBanner() { poll("scans", scanBannerTick, SCAN_BANNER_POLL_MS); }
 
-async function req(method, path, opt) {
-  const o = opt || {};
-  const timeout = o.timeout === undefined ? 30000 : o.timeout;
-  const ctrl = timeout > 0 && typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeout) : null;
-  let r;
-  try { r = await fetch(API_BASE + path, Object.assign({ method }, o, ctrl ? { signal: ctrl.signal } : {})); }
-  catch (e) {
-    if (ctrl && ctrl.signal.aborted) {
-      const err = new Error(appT("requestTimeout"));
-      err.code = "request_timeout"; err.rawMessage = "timeout";
-      throw err;
-    }
-    setConn(false);
-    const err = new Error(appT("m058"));
-    err.data = e.data; err.code = e.code; err.rawMessage = e.message;
-    throw err;
-  }
-  finally { if (timer) clearTimeout(timer); }
-  setConn(true);
-  const text = await r.text();
-  let data = null;
-  if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
-  if (!r.ok) {
-    let msg = data && (data.error || data.message);
-    if (msg && typeof msg === "object") msg = msg.message || JSON.stringify(msg);
-    const rawMessage = (typeof msg === "string" && msg) ? msg : (text ? text.slice(0, 160) : "HTTP " + r.status);
-    const err = new Error(I18n.message(data, rawMessage));
-    err.status = r.status; err.data = data;
-    err.code = data && (data.code || (data.error && data.error.code));
-    err.rawMessage = rawMessage;
-    throw err;
-  }
-  return data;
-}
+// 阶段 C (方案 §4.3): req/api/apiForm and the V12 single-flight readers moved
+// into frontend/packages/core/api.js (served verbatim as /api.js, loaded
+// before this script). The contracts are unchanged — timeout with abort,
+// connection-banner reporting, error shape {status,data,code,rawMessage}, JSON
+// mutations, overlapping reads joining one in-flight GET — and the core layer
+// adds the play-grant admin-endpoint gate, ETag/304 reuse, and a localised
+// surface injected through configure(). The admin session, license and fleet
+// reads behind the shared single-flight readers, the invalidate helpers and the
+// conservative per-site fallbacks all live there now; views keep only derived
+// caches (S.nodes, PB.nodes, CFG.nodes) written from here.
+ApiCore.configure({
+  base: API_BASE,
+  onConn: setConn,
+  t: (key, vars) => appT(key, vars),
+  message: (data, raw) => I18n.message(data, raw)
+});
+// req stays a rebindable name: the console test harnesses swap in a fake at
+// boot, exactly as they did with the old in-file function declaration, and api
+// below must keep routing through whatever req currently is.
+let req = ApiCore.req;
 const api = (method, path, body, opt) => req(method, path, Object.assign(method === "GET" || method === "HEAD" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body === undefined ? {} : body) }, opt || {}));
 const apiForm = (path, fd, opt) => req("POST", path, Object.assign({ body: fd }, opt || {}));
-// V12 (F3): the admin session, the license answer and the terminal fleet (/nodes) back several
-// console surfaces each, and those surfaces used to fetch them independently. All three reads
-// now run through these shared single-flight readers: overlapping callers join one in-flight
-// GET, and the slot is dropped the moment the request settles, so the next read always sees the
-// server's newest answer. Rejections pass through unchanged so every call site keeps its own
-// conservative fallback; an authentication flip or a license activation calls the invalidate
-// helper first, which discards an in-flight pre-flip read instead of handing it to a post-flip
-// caller. Views keep only their derived caches (S.nodes, PB.nodes, CFG.nodes) written from here.
-const SHARED_READS = { session: null, license: null, nodes: null };
-function sharedRead(kind, path) {
-  if (SHARED_READS[kind]) return SHARED_READS[kind];
-  const read = api("GET", path).then(value => {
-    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
-    return value;
-  }, error => {
-    if (SHARED_READS[kind] === read) SHARED_READS[kind] = null;
-    throw error;
-  });
-  SHARED_READS[kind] = read;
-  return read;
-}
-const readSession = () => sharedRead("session", "/settings/session");
-const readLicense = () => sharedRead("license", "/license");
-const readNodes = () => sharedRead("nodes", "/nodes");
-const invalidateSessionRead = () => { SHARED_READS.session = null; };
-const invalidateLicenseRead = () => { SHARED_READS.license = null; };
-const invalidateNodesRead = () => { SHARED_READS.nodes = null; };
+const SHARED = ApiCore.sharedReads(path => api("GET", path));
+const readSession = () => SHARED.read("session", "/settings/session");
+const readLicense = () => SHARED.read("license", "/license");
+const readNodes = () => SHARED.read("nodes", "/nodes");
+const invalidateSessionRead = () => SHARED.invalidate("session");
+const invalidateLicenseRead = () => SHARED.invalidate("license");
+const invalidateNodesRead = () => SHARED.invalidate("nodes");
 async function rootJson(path) {
   const r = await fetch(serverURL(path));
   if (!r.ok) {
@@ -706,19 +673,26 @@ function closeDrawer() {
 }
 
 /* ---------- poll manager (no leaked intervals) ---------- */
+// B (方案 §4.1): poll takes an optional { event } — an event-linked key
+// delegates its whole lifecycle to Realtime.watch, which keeps the old
+// cadence as the fallback and goes quiet only while the SSE trunk is live.
+// Entries are handles, so stopPoll works for both plain and linked timers.
 const polls = new Map();
-function poll(key, fn, ms, immediate = false) {
+function poll(key, fn, ms, immediate = false, opts) {
   stopPoll(key);
   const run = () => {
     if (document.hidden) return;
     try { const p = fn(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* tick errors are non-fatal */ }
   };
-  polls.set(key, setInterval(run, ms));
+  const handle = (opts && opts.event && typeof Realtime !== "undefined")
+    ? Realtime.watch(key, run, ms, opts.event)
+    : { timer: setInterval(run, ms), stop() { if (this.timer !== undefined) { clearInterval(this.timer); this.timer = undefined; } } };
+  polls.set(key, handle);
   // The first tick paints regardless of tab visibility; only later ticks idle
   // while hidden, so a backgrounded tab never shows a stale connecting state.
   if (immediate) { try { const p = fn(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* non-fatal */ } }
 }
-function stopPoll(key) { const t = polls.get(key); if (t !== undefined) { clearInterval(t); polls.delete(key); } }
+function stopPoll(key) { const h = polls.get(key); if (h !== undefined) { h.stop(); polls.delete(key); } }
 function stopPrefix(pre) { for (const k of Array.from(polls.keys())) if (k.startsWith(pre)) stopPoll(k); }
 
 /* ---------- app state ---------- */
@@ -773,40 +747,152 @@ function viewErrorCard(e) {
 }
 
 /* ---------- routing ---------- */
+/* 阶段 D2b (方案 §6): management UI leaves the boot payload. The terminal workspace's
+   assets load the first time 播放设备 opens, and the settings console loads with
+   the first visit to 设置 (its kernel primitives — session probe, copy translator, auth
+   plumbing — stay eager in settings-kernel.js; 阶段 D2b-2b adds the console-only
+   remainder of the settings dictionary ahead of it, merged trilingual so language
+   switches never refetch). The manifest is the single source the loader injects and
+   the shell tests pin: stylesheets precede their script, terminal-center.js precedes
+   topology.js (the map reuses the workspace globals), and terminal-install.js
+   precedes its ops cluster. All assets stay in the sw.js precache, so on a healthy install the "lazy"
+   fetch is served from cache. */
+/* 阶段 D2c (方案 §6): the two management clusters app.js used to carry inline now
+   ship as their own lazy assets — admin-views.js rides the admin bundle ahead of the
+   settings console (which calls shellKeys/paintLicense/refreshCatalog from it), and
+   terminal-ops.js lands last in the terminal bundle because the wizard and the node
+   drawers are the only producers of its buttons. */
+const LAZY_BUNDLES = {
+  terminal: ["/terminal-center.css", "/terminal-center.js", "/topology.css", "/topology.js", "/terminal-install.js", "/terminal-ops.js"],
+  admin: ["/i18n-settings-admin.js", "/admin-views.js", "/settings.js"]
+};
+const lazyBundles = new Map();
+const lazyDone = new Set();
+function terminalBundleReady() {
+  // Test harnesses evaluate terminal-center.js up front without the loader, so
+  // the workspace globals count as ready too; the loader flag covers the browser.
+  return lazyDone.has("terminal") || (typeof TC !== "undefined" && typeof shellNodes === "function");
+}
+function adminBundleReady() {
+  // Same dual readiness: harnesses may load settings.js without the loader.
+  return lazyDone.has("admin") || (typeof shellSettings === "function" && typeof refreshSettings === "function");
+}
+function bundleReady(name) { return name === "admin" ? adminBundleReady() : terminalBundleReady(); }
+// 阶段 D2c: keys and audit left the boot payload too, so their shells ride the admin
+// bundle; bundleReady keeps the same single gate for all three views.
+function bundleForView(v) { return v === "devices" ? "terminal" : (v === "settings" || v === "keys" || v === "audit") ? "admin" : ""; }
+function loadLazyAsset(url) {
+  return new Promise((resolve, reject) => {
+    const doc = typeof document !== "undefined" && document && typeof document.createElement === "function" && document.head && typeof document.head.appendChild === "function" ? document : null;
+    if (!doc) { reject(new Error("no document to load " + url)); return; }
+    const css = url.endsWith(".css");
+    const node = doc.createElement(css ? "link" : "script");
+    if (css) { node.rel = "stylesheet"; node.href = url; } else node.src = url;
+    node.addEventListener("load", () => resolve());
+    node.addEventListener("error", () => reject(new Error(url)));
+    doc.head.appendChild(node);
+  });
+}
+function lazyBundle(name) {
+  if (lazyDone.has(name)) return Promise.resolve(true);
+  let pending = lazyBundles.get(name);
+  if (!pending) {
+    pending = (async () => {
+      for (const url of LAZY_BUNDLES[name]) await loadLazyAsset(url);
+      lazyDone.add(name);
+      return true;
+    })();
+    // A failed bundle must be retryable: drop the memo so the next visit re-injects.
+    pending.catch(() => lazyBundles.delete(name));
+    lazyBundles.set(name, pending);
+  }
+  return pending;
+}
+// The placeholder keeps the console shell alive while a bundle lands; the retry
+// button exists because a dead network without the offline cache must converge on
+// an actionable state instead of a permanent spinner.
+function lazyShellHTML(error, bundle) {
+  if (error) {
+    return `<div class="card">${empty("alert", appT("m070") + ((error && error.message) || appT("m071")), `<button class="btn primary" data-act="lazy-retry">${icon("refresh", 15)} ${appH("m072")}</button>`)}</div>`;
+  }
+  return `<div class="card"><div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${appH(bundle === "admin" ? "loadSettings" : "loadAdmin")}</div></div><span class="spin">${icon("refresh", 16)}</span></div></div>`;
+}
+// openDevicesTab records a sub-tab chosen before the bundle lands; applying it
+// after the shell exists lets tpSetMode repaint through its normal path.
+function applyPendingDevicesTab() {
+  if (typeof XP === "undefined" || !XP.pendingDevTab || typeof tpSetMode !== "function") return;
+  const tab = XP.pendingDevTab;
+  XP.pendingDevTab = "";
+  tpSetMode(tab);
+}
 function shellFor(v) {
-  if (v === "settings") return shellSettings();
+  if (v === "settings") return typeof shellSettings === "function" ? shellSettings() : "";
   // The 播放设备 page carries both halves: the output chooser a phone needs, and the
   // terminal workspace that manages every node and device. The topology map renders over
   // them and reuses the same data, so it must not add a third read.
-  if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + shellNodes();
-  return ({ overview: shellOverview, library: shellLibrary, keys: shellKeys, audit: shellAudit }[v] || shellOverview)();
+  if (v === "devices") return (typeof shellTopology === "function" ? shellTopology() : "") + (typeof shellNodes === "function" ? shellNodes() : "");
+  // 阶段 D2c: shellKeys/shellAudit live in the lazy admin bundle, so they are probed
+  // like the console shells above — an unguarded read is a ReferenceError, not undefined.
+  if (v === "keys") return typeof shellKeys === "function" ? shellKeys() : "";
+  if (v === "audit") return typeof shellAudit === "function" ? shellAudit() : "";
+  return ({ overview: shellOverview, library: shellLibrary }[v] || shellOverview)();
 }
 async function refreshFor(v, silent) {
   try {
     if (v === "overview") await refreshOverview();
     else if (v === "library") await refreshLibrary();
-    else if (v === "settings") await refreshSettings();
+    else if (v === "settings") {
+      if (!adminBundleReady()) return;
+      await (typeof refreshSettings === "function" ? refreshSettings() : null);
+    }
     // The chooser half repaints from the player-bar refresh, so this must not force a
     // second /nodes read on every poll round. Map mode folds that read into the aggregate.
-    else if (v === "devices") { await (typeof refreshDevicesView === "function" ? refreshDevicesView() : refreshTerminalCenter()); await refreshPlayerBar(); }
-    else if (v === "keys") await refreshKeys();
-    else if (v === "audit") await refreshAudit();
+    else if (v === "devices") {
+      if (!terminalBundleReady()) return;
+      await (typeof refreshDevicesView === "function" ? refreshDevicesView() : typeof refreshTerminalCenter === "function" ? refreshTerminalCenter() : null);
+      await refreshPlayerBar();
+    }
+    else if (v === "keys") await (typeof refreshKeys === "function" ? refreshKeys() : null);
+    else if (v === "audit") await (typeof refreshAudit === "function" ? refreshAudit() : null);
   } catch (e) { if (!silent) viewError(e); }
 }
 function refreshCurrent() { return refreshFor(S.view, true); }
+// Every view paint claims a token; a lazy-bundle callback that no longer owns it
+// (the operator navigated away meanwhile) must not touch the live view.
+let viewToken = 0;
 function setView(v) {
   if (v === "keys") { openSettings("authorization"); return; }
   if (v === "catalog") { openSettings("packages"); return; }
   if (v === "nodes") v = "devices";
+  viewToken++;
   stopPrefix("view:");
   cleanupOverview();
-  cleanupTerminalCenter();
+  // The terminal cleanup only exists once the bundle has loaded.
+  if (typeof cleanupTerminalCenter === "function") cleanupTerminalCenter();
   closeModal(); closeDrawer();
   S.view = v; S.search = ""; S.sel.clear();
   const gs = $("#global-search"); if (gs) gs.value = "";
   if (typeof renderSidebarNav === "function") renderSidebarNav();
+  paintViewShell(v, viewToken);
+}
+function paintViewShell(v, token) {
   const el = $("#view");
   el.dataset.view = v;
+  const bundle = bundleForView(v);
+  if (bundle && !bundleReady(bundle)) {
+    el.innerHTML = lazyShellHTML("", bundle);
+    lazyBundle(bundle).then(() => {
+      if (token !== viewToken || S.view !== v) return;
+      paintViewShell(v, token);
+      if (v === "devices") applyPendingDevicesTab();
+      // The settings console applies SETTINGS.pendingJump itself inside
+      // refreshSettings once its shell exists.
+    }).catch(e => {
+      if (token !== viewToken || S.view !== v) return;
+      el.innerHTML = lazyShellHTML(e, bundle);
+    });
+    return;
+  }
   el.innerHTML = shellFor(v);
   el.classList.remove("view-enter"); void el.offsetWidth; el.classList.add("view-enter");
   setTimeout(() => el.classList.remove("view-enter"), 1000);
@@ -1028,8 +1114,14 @@ function paintOvTastes() {
   const other = known.slice(5).reduce((n, g) => n + nonnegative(g.listen_ms), 0);
   if (other) segments.push({ get name() { return appT("m112"); }, ms: other });
   if (unknown) segments.push({ get name() { return appT("m113"); }, ms: unknown, unknown: true });
-  const colors = ["#f6a821", "#d9bd7b", "#a79062", "#817658", "#c78641", "#6b7280"];
-  genres.innerHTML = gh + (total ? `<div class="ov-genre-bar" aria-label="${appH("m114")}">${segments.map((g, i) => `<span style="width:${g.ms / total * 100}%;background:${g.unknown ? "#485363" : colors[i % colors.length]}" title="${esc(g.name)} ${appFixed(g.ms / total * 100, 1)}%"></span>`).join("")}</div><div class="ov-genre-legend">${segments.map((g, i) => `<div><i style="background:${g.unknown ? "#485363" : colors[i % colors.length]}"></i><span class="truncate">${esc(g.name)}</span><b class="mono">${appFixed(g.ms / total * 100, 1)}%</b></div>`).join("")}</div>` : empty("disc", d.unmeasured_plays ? appT("m115") : appT("m116"), "", true));
+  const chartCss = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+  const chartToken = (name, fallback) => {
+    const value = chartCss ? String(chartCss.getPropertyValue(name) || "").trim() : "";
+    return /^[0-9a-zA-Z,()#.%s-]+$/.test(value) ? value : fallback;
+  };
+  const colors = [chartToken("--chart-1", "#f6a821"), chartToken("--chart-2", "#d9bd7b"), chartToken("--chart-3", "#a79062"), chartToken("--chart-4", "#817658"), chartToken("--chart-5", "#c78641"), chartToken("--chart-6", "#6b7280")];
+  const chartUnknown = chartToken("--chart-unknown", "#485363");
+  genres.innerHTML = gh + (total ? `<div class="ov-genre-bar" aria-label="${appH("m114")}">${segments.map((g, i) => `<span style="width:${g.ms / total * 100}%;background:${g.unknown ? chartUnknown : colors[i % colors.length]}" title="${esc(g.name)} ${appFixed(g.ms / total * 100, 1)}%"></span>`).join("")}</div><div class="ov-genre-legend">${segments.map((g, i) => `<div><i style="background:${g.unknown ? chartUnknown : colors[i % colors.length]}"></i><span class="truncate">${esc(g.name)}</span><b class="mono">${appFixed(g.ms / total * 100, 1)}%</b></div>`).join("")}</div>` : empty("disc", d.unmeasured_plays ? appT("m115") : appT("m116"), "", true));
   const rank = d.artists.slice().sort((a, b) => nonnegative(b.listen_ms) - nonnegative(a.listen_ms)).filter(a => nonnegative(a.listen_ms) > 0).slice(0, 5);
   artists.innerHTML = ah + (rank.length ? `<ol class="ov-rank">${rank.map((a, i) => `<li><span class="ov-rank-num mono">${p2(i + 1)}</span><div class="ov-rank-main"><div><span class="truncate">${esc(a.name || appT("m117"))}</span><span class="ov-rank-value">${appH("m118", { value: fmtListen(a.listen_ms), count: nonnegative(a.track_count) })}</span></div><div class="ov-rank-track"><span style="width:${nonnegative(a.listen_ms) / nonnegative(rank[0].listen_ms) * 100}%"></span></div></div></li>`).join("")}</ol>` : empty("music", d.unmeasured_plays ? appT("m119") : appT("m120"), "", true));
 }
@@ -1354,7 +1446,7 @@ const PB = {
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
 };
-const DEVICE_EVENTS = { source: null, last: "", timer: 0, busy: false, pending: false };
+const DEVICE_EVENTS = { last: "", timer: 0, busy: false, pending: false, bound: false };
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
   // Track windows are library snapshots: mounts, scans and node churn all
@@ -1373,32 +1465,42 @@ async function refreshDeviceInventory() {
       await Promise.allSettled([PB.busy, typeof TC !== "undefined" ? TC.busy : null]);
       await Promise.allSettled([
         refreshPlayerBar(),
-        S.view === "devices" ? (typeof refreshDevicesView === "function" ? refreshDevicesView(true) : refreshTerminalCenter()) : null
+        S.view === "devices" ? (typeof refreshDevicesView === "function" ? refreshDevicesView(true) : typeof refreshTerminalCenter === "function" ? refreshTerminalCenter() : null) : null
       ]);
     }
   } finally { DEVICE_EVENTS.busy = false; }
 }
-function startDeviceEvents(restart = false) {
-  if (typeof EventSource !== "function") return;
-  if (restart && DEVICE_EVENTS.source) { DEVICE_EVENTS.source.close(); DEVICE_EVENTS.source = null; }
-  if (DEVICE_EVENTS.source?.readyState === 2) DEVICE_EVENTS.source = null;
-  if (DEVICE_EVENTS.source) return;
-  const source = new EventSource("/api/v1/devices/events");
-  DEVICE_EVENTS.source = source;
-  source.addEventListener("open", () => { if (DEVICE_EVENTS.source === source) connOK(); });
-  source.addEventListener("error", () => { if (DEVICE_EVENTS.source === source) connFail(); });
-  source.addEventListener("devices", event => {
-    if (DEVICE_EVENTS.source !== source || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
+// B (方案 §4.1): the socket itself lives in core/realtime (single trunk,
+// visibility close, capped backoff, degraded→poll fallback). app.js only
+// binds the console-side semantics once: deduped devices→inventory, and the
+// access restart that must finish the session refresh before redialling.
+function bindRealtimeTrunk() {
+  if (DEVICE_EVENTS.bound) return;
+  DEVICE_EVENTS.bound = true;
+  Realtime.on("devices", "trunk:devices", event => {
+    if (!event || !event.lastEventId || event.lastEventId === DEVICE_EVENTS.last) return;
     DEVICE_EVENTS.last = event.lastEventId;
     invalidateDeviceInventory();
   });
-  source.addEventListener("access", async () => {
-    if (DEVICE_EVENTS.source !== source) return;
-    source.close(); DEVICE_EVENTS.source = null;
+  Realtime.on("access", "trunk:access", async () => {
+    Realtime.stop(); // hold the retry loop while the session reloads
     if (typeof settingsRefreshSession === "function") await settingsRefreshSession();
     invalidateDeviceInventory();
     startDeviceEvents();
   });
+  // SSE churn alone must not trip the banner; only a sustained failure
+  // (degraded) counts as a miss, and any live reopen clears it.
+  Realtime.onStatus(status => {
+    if (status === "live") connOK();
+    else if (status === "degraded") connFail();
+  });
+}
+function startDeviceEvents(restart = false) {
+  if (typeof EventSource !== "function" || typeof Realtime === "undefined") return;
+  bindRealtimeTrunk();
+  const url = "/api/v1/devices/events";
+  if (restart) Realtime.restart(url);
+  else Realtime.start(url);
 }
 function playbackDeviceKey(d) {
   return d && (d.device_key || (d.node_id && d.hw ? d.node_id + "::" + d.hw : "")) || "";
@@ -1855,19 +1957,8 @@ function albumGroupArtist(g) {
 /* ================= NODES ================= */
 
 /* ---------- bulk operations ---------- */
-async function bulkAuth(revoke) {
-  const ids = Array.from(S.sel); if (!ids.length) return;
-  let ok = 0, fail = 0;
-  for (const id of ids) { try { await api("POST", `/nodes/${enc(id)}/${revoke ? "revoke" : "authorize"}`); ok++; } catch (e) { fail++; } }
-  toast(appT("m202", { value: revoke ? appT("m060") : appT("m200"), count: ok, value2: fail ? appT("m201", { count: fail }) : "" }), fail ? "warn" : "ok");
-  S.sel.clear(); await refreshCurrent();
-}
-async function bulkDelete() {
-  const ids = Array.from(S.sel); if (!ids.length) return;
-  const okc = await confirmDlg({ title: appT("m203"), message: appT("m204", { count: appN(ids.length) }), okText: appT("m205") });
-  if (!okc) return;
-  await deleteNodes(ids);
-}
+// 阶段 D2c：bulkAuth / bulkDelete 跟着 terminal-ops.js 懒加载（批量按钮只在终端表格里出现），
+// deleteNodes 留在主干——配置抽屉、终端详情与向导都要复用同一条撤销删除链路。
 async function deleteNodes(ids) {
   const deleted = [], failed = [];
   for (const id of ids) {
@@ -1887,260 +1978,6 @@ async function deleteNodes(ids) {
     });
   }
   S.sel.clear(); closeModal(); closeDrawer(); await refreshCurrent();
-}
-
-/* ================= ADD-NODE WIZARD ================= */
-const WZ = { step: 1, alias: "", group: "", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-  sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false };
-// The console origin is usually loopback, which a terminal cannot reach, so the
-// server-derived address wins once known and the operator can still override it.
-function serverBase() { return (WZ.serverURL || SERVER_BASE || location.origin).replace(/\/+$/, ""); }
-// A hand-edited value is authoritative; an adopted one is refreshed by each probe.
-function syncServerURL() {
-  const v = (val("wz-server") || "").trim();
-  if (!v || v === (SERVER_BASE || location.origin) || v === WZ.serverURL) return;
-  WZ.serverURL = v; WZ.serverAuto = false;
-}
-function adoptServerURL(r) {
-  if ((!WZ.serverURL || WZ.serverAuto) && r && r.server_url) { WZ.serverURL = r.server_url; WZ.serverAuto = true; }
-}
-function openWizard() {
-  Object.assign(WZ, { step: 1, alias: "", group: "", ttl: 1800, note: "", token: "", expiresAt: 0, nodeId: "", node: null,
-    sshForm: { host: "", port: "22", user: "", auth: "password" }, sshInfo: null, sshCred: null, jobId: "", job: null, serverURL: "", serverAuto: false, adv: false });
-  renderWizard();
-  prefetchServerURL();
-}
-// location.origin is usually loopback and a terminal cannot reach it, so ask the
-// server which address its own LAN interfaces answer on and pre-fill the field.
-async function prefetchServerURL() {
-  try {
-    const r = await api("GET", "/nodes/install-info");
-    adoptServerURL(r);
-    const el = $("#wz-server");
-    if (el && WZ.serverURL && document.activeElement !== el) el.value = WZ.serverURL;
-  } catch (e) { /* origin fallback stays, later probe/token calls correct it */ }
-}
-function wzStepsHtml() {
-  const labels = [appT("m210"), appT("m211"), appT("m033")];
-  return `<div class="wz-steps">` + labels.map((s, i) => {
-    const n = i + 1, cls = WZ.step === n ? "active" : WZ.step > n ? "done" : "";
-    return `<div class="wz-step ${cls}"><span class="w-dot">${WZ.step > n ? icon("check", 12) : n}</span><span class="w-lbl">${esc(s)}</span></div>` + (n < 3 ? `<div class="wz-line"></div>` : "");
-  }).join("") + `</div>`;
-}
-function renderWizard() {
-  let body = "", foot = "";
-  if (WZ.step === 1) {
-    body = wzStepsHtml() + wzStep1();
-    const probed = !!WZ.sshInfo;
-    const primary = probed
-      ? `<button class="btn primary" data-act="wz-ssh-install">${icon("shield", 14)} ${appH("m916")}</button>`
-      : `<button class="btn primary" data-act="wz-ssh-probe">${icon("server", 14)} ${appH("m907")}</button>`;
-    const back = probed ? `<button class="btn ghost" data-act="wz-ssh-reset">${appH("m917")}</button>` : "";
-    foot = `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button>${back}<div class="spacer"></div>${primary}`;
-  } else if (WZ.step === 2) {
-    body = wzStepsHtml() + wzStep2();
-    foot = `<button class="btn ghost" data-act="wz-back">${icon("chevL", 14)} ${appH("m213")}</button><button class="btn ghost" data-act="modal-close">${appH("m063")}</button>`;
-  } else {
-    body = wzStepsHtml() + wzStep3();
-    foot = `<button class="btn primary" data-act="modal-close">${appH("m033")}</button>`;
-  }
-  openModal(`${icon("plus", 18)} ${appH("m214")}`, body, foot, { narrow: true, onClose: () => { stopPoll("wz:token"); stopPoll("wz:cd"); stopPoll("wz:job"); } });
-}
-function wzStep1() {
-  const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
-  // The terminal reports its own architecture and distribution once it registers, and
-  // group/notes stay editable in the device card, so only the name is asked for here.
-  let h = `<div id="wz-err"></div>
-    <div class="field"><label>${appH("m219")}</label><input id="wz-alias" class="inp" placeholder="${appH("m220")}" value="${esc(WZ.alias)}" maxlength="60"><div class="f-hint">${appH("m995")}</div></div>`;
-  if (WZ.sshInfo) {
-    const i = WZ.sshInfo, f = WZ.sshForm;
-    h += `<div class="token-box col">
-      <div><b>${esc(i.hostname || f.host)}</b> · ${esc(f.user)}@${esc(f.host)}:${esc(f.port)}</div>
-      <div class="mono u-break12">${appH("m909")}: ${esc(i.fingerprint)}</div>
-      <div class="ssh-meta">
-        <span>${appH("m912")}: ${esc(i.arch || "—")}</span><span>${appH("m911")}: ${esc(i.os_release || "—")}</span>
-        <span>${appH("m913")}: ${esc(appT(i.sudo === "root" ? "m1002" : i.sudo === "passwordless" ? "m914" : i.sudo === "none" ? "m1003" : "m915"))}</span>
-        ${i.has_agent ? `<span class="badge ok">hifihub-agent</span>` : ""}
-      </div>
-      <div class="f-hint">${appH("m931")}</div>
-    </div>`;
-  } else {
-    const f = WZ.sshForm, key = f.auth === "key";
-    h += `<div class="f-row">
-      <div class="field"><label>${appH("m900")}</label><input id="wz-ssh-host" class="inp" placeholder="192.168.0.123" value="${esc(f.host)}" maxlength="253"></div>
-      <div class="field w-port"><label>${appH("m930")}</label><input id="wz-ssh-port" class="inp" value="${esc(f.port)}" inputmode="numeric" maxlength="5"></div>
-    </div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m901")}</label><input id="wz-ssh-user" class="inp" placeholder="pi" value="${esc(f.user)}" maxlength="64" autocomplete="username"></div>
-      <div class="field"><label>${appH("m902")}</label><select id="wz-ssh-auth" class="inp" data-change="wz-ssh-auth">${opt("password", appT("m903"), f.auth)}${opt("key", appT("m904"), f.auth)}</select></div>
-    </div>
-    ${key
-      ? `<div class="field"><label>${appH("m904")}</label><textarea id="wz-ssh-key" class="inp mono-note" rows="5" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
-         <input id="wz-ssh-passphrase" class="inp mt8" placeholder="${appH("m905")}" autocomplete="off"></div>`
-      : `<div class="field"><label>${appH("m903")}</label><input id="wz-ssh-pass" class="inp" type="password" autocomplete="current-password" placeholder="${appH("m903")}"></div>`}
-    <div class="f-hint">${appH("m906")}</div>`;
-  }
-  // Collapsed by default: the fields still read back from the DOM, so hiding them
-  // costs nothing unless the operator has an unusual network or schedule.
-  h += `<details class="settings-advanced" id="wz-adv"${WZ.adv ? " open" : ""}><summary>${appH("m994")}</summary>
-    <div class="f-row">
-      <div class="field"><label>${appH("m221")}</label><input id="wz-group" class="inp" placeholder="${appH("m222")}" value="${esc(WZ.group)}" maxlength="40"></div>
-      <div class="field"><label>${appH("m226")}</label><input id="wz-note" class="inp" placeholder="${appH("m227")}" value="${esc(WZ.note)}" maxlength="120"></div>
-    </div>
-    <div class="field"><label>${appH("m225")}</label><select id="wz-ttl" class="inp">${opt("600", appT("m215"), String(WZ.ttl))}${opt("1800", appT("m216"), String(WZ.ttl))}${opt("3600", appT("m217"), String(WZ.ttl))}${opt("86400", appT("m218"), String(WZ.ttl))}</select></div>
-    <div class="field"><label>${appH("m971")}</label><input id="wz-server" class="inp" placeholder="http://192.168.0.16:8080" value="${esc(WZ.serverURL || SERVER_BASE || location.origin)}" maxlength="200" autocomplete="off"><div class="f-hint">${appH("m972")}</div></div>
-  </details>`;
-  return h;
-}
-
-function wzStep2() {
-  const failed = WZ.job && WZ.job.state === "failed";
-  return `<div class="field"><label>${appH("m235")}</label>
-      <div class="f-hint">${appH("m237")} <span class="wz-count" id="wz-cd">--:--</span> ${appH("m238")}</div>
-    </div>
-    <div id="wz-prog">${sshProgressHtml()}</div>` + (failed ? "" : `<div class="waiting"><span class="w-pulse"></span><div class="u-flex1x"><div class="w-txt">${appH("m239")}</div><div class="w-sub">${appH("m240")}</div></div><span class="spin"></span></div>`);
-}
-const SSH_STAGE_LABEL = { connect: "m920", download: "m921", install: "m922", verify: "m923" };
-// The install job finishes before the registration token is redeemed, so the node id may
-// still be unknown here. Either way the entry is the flow the wizard already has: the
-// authorize action for a known terminal, otherwise the terminal list that offers it.
-function wzAuthEntry() {
-  return WZ.nodeId
-    ? `<button class="btn sm" data-act="wz-auth" data-id="${esc(WZ.nodeId)}">${appH("m242")}</button>`
-    : `<button class="btn sm" data-act="nav" data-view="nodes">${appH("m1030")}</button>`;
-}
-function sshProgressHtml() {
-  const names = ["connect", "download", "install", "verify"];
-  const job = WZ.job;
-  const steps = (job && job.steps && job.steps.length) ? job.steps : names.map(n => ({ name: n, state: "pending" }));
-  let h = `<div class="ssh-steps">` + steps.map(s => {
-    const mark = s.state === "done" ? icon("check", 13) : s.state === "running" ? `<span class="spin"></span>` : s.state === "failed" ? icon("alert", 13) : `<span class="sdot"></span>`;
-    const color = s.state === "done" ? "var(--green)" : s.state === "failed" ? "var(--red)" : s.state === "running" ? "var(--gold)" : "var(--muted)";
-    return `<div class="ssh-step" style="color:${color}"><span class="ssh-step-mark">${mark}</span><span class="ssh-step-label">${esc(appT(SSH_STAGE_LABEL[s.name] || s.name))}</span>${s.detail ? `<span class="mono ssh-step-detail">${esc(s.detail)}</span>` : ""}</div>`;
-  }).join("") + `</div>`;
-  if (job && job.state === "done") {
-    h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m927")}</span></div>`;
-    // A finished install only proves the agent is on the machine. Until the operator
-    // approves it, the terminal holds no seat, so it is excluded from update convergence
-    // and from playback — say so here rather than let the fleet table look stuck.
-    if (job.awaiting_authorization) h += `<div class="banner warn">${icon("shield", 15)}<div class="u-flex1x"><span>${appH("m1029")}</span>${wzAuthEntry()}</div></div>`;
-  }
-  if (job && job.state === "failed") {
-    h += `<div class="banner warn">${icon("alert", 15)}<div class="u-flex1x"><b>${appH("m924")}</b><div class="mono ssh-step-error">${esc(job.error || "")}</div></div></div>
-      <button class="btn sm block mt8" data-act="wz-ssh-retry">${icon("refresh", 14)} ${appH("m925")}</button>`;
-  }
-  return h;
-}
-function wzStep3() {
-  const n = WZ.node || { node_id: WZ.nodeId, alias: WZ.alias };
-  return `<div class="banner ok">${icon("check", 16)}<div><b>${esc(n.alias || shortId(n.node_id))}</b> ${appH("m241")}</div></div>
-    <div class="tiles c2">
-      <button class="tile" style="--tc:var(--green)" data-act="wz-auth" data-id="${esc(n.node_id)}"><span class="t-ic">${icon("shield", 16)}</span><span class="t-name">${appH("m242")}</span><span class="t-sub">${appH("m243")}</span></button>
-      <button class="tile" style="--tc:var(--amber)" data-act="wz-config" data-id="${esc(n.node_id)}"><span class="t-ic">${icon("sliders", 16)}</span><span class="t-name">${appH("m244")}</span><span class="t-sub">${appH("m245")}</span></button>
-      <button class="tile" style="--tc:var(--cyan)" data-act="wz-console" data-id="${esc(n.node_id)}"><span class="t-ic">${icon("terminal", 16)}</span><span class="t-name">${appH("m246")}</span><span class="t-sub">${appH("m247")}</span></button>
-      <button class="tile" style="--tc:var(--violet)" data-act="wz-detail" data-id="${esc(n.node_id)}"><span class="t-ic">${icon("eye", 16)}</span><span class="t-name">${appH("m248")}</span><span class="t-sub">${appH("m249")}</span></button>
-    </div>`;
-}
-function startWzPolls() {
-  poll("wz:cd", tickWzCountdown, 1000, true);
-  poll("wz:token", wzCheckToken, 2000);
-  if (WZ.jobId) poll("wz:job", wzCheckJob, 1500, true);
-}
-function tickWzCountdown() {
-  const el = $("#wz-cd"); if (!el) return;
-  const left = Math.max(0, WZ.expiresAt - Math.floor(Date.now() / 1000));
-  el.textContent = `${p2(Math.floor(left / 60))}:${p2(left % 60)}`;
-  el.classList.toggle("expired", left <= 0);
-  if (left <= 0) {
-    stopPoll("wz:token"); stopPoll("wz:cd");
-    const w = $(".waiting");
-    if (w) w.innerHTML = `${icon("clock", 18)}<div class="u-flex1x"><div class="w-txt txt-warn">${appH("m252")}</div><div class="w-sub">${appH("m253")}</div></div><button class="btn sm primary" data-act="wz-reissue">${appH("m254")}</button>`;
-  }
-}
-async function wzReissue() {
-  try {
-    const r = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl });
-    WZ.token = r.token; WZ.expiresAt = ts(r.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
-    renderWizard(); startWzPolls();
-  } catch (e) { toast(e.message, "err"); }
-}
-// Collapsed <details> children stay in the DOM, so every step-1 value can be read
-// back before a re-render; without this an install-method or credential-type switch
-// would silently discard what the operator already typed.
-function wzSync() {
-  const adv = $("#wz-adv"); if (adv) WZ.adv = adv.open;
-  WZ.alias = val("wz-alias").trim(); WZ.group = val("wz-group").trim(); WZ.note = val("wz-note").trim();
-  const ttl = Number(val("wz-ttl")); if (ttl) WZ.ttl = ttl;
-  syncServerURL();
-}
-function wzSshCreds() {
-  const f = WZ.sshForm, key = f.auth === "key";
-  const cred = key
-    ? { key: val("wz-ssh-key"), passphrase: val("wz-ssh-passphrase") }
-    : { password: val("wz-ssh-pass") };
-  f.host = val("wz-ssh-host").trim(); f.port = val("wz-ssh-port").trim(); f.user = val("wz-ssh-user").trim();
-  return cred;
-}
-async function wzSshProbe() {
-  wzSync();
-  const errEl = $("#wz-err");
-  const fail = m => { if (errEl) errEl.innerHTML = `<div class="f-err mb12">${esc(m)}</div>`; };
-  if (!WZ.alias) return fail(appT("m250"));
-  if (S.nodes.some(n => (n.alias || "").trim().toLowerCase() === WZ.alias.toLowerCase())) return fail(appT("m251"));
-  const cred = wzSshCreds(), f = WZ.sshForm;
-  if (!f.host) return fail(appT("m900"));
-  if (!f.user) return fail(appT("m901"));
-  if (!cred.password && !cred.key) return fail(appT("m903"));
-  const btn = $('[data-act="wz-ssh-probe"]');
-  if (btn) { btn.disabled = true; btn.innerHTML = `${icon("refresh", 14)} ${appH("m908")}`; }
-  try {
-    const r = await api("POST", "/nodes/ssh/probe", { host: f.host, port: Number(f.port) || 22, user: f.user,
-      password: cred.password || "", private_key: cred.key || "", passphrase: cred.passphrase || "" });
-    WZ.sshInfo = r; WZ.sshCred = cred; adoptServerURL(r); renderWizard();
-  } catch (e) {
-    if (btn) { btn.disabled = false; btn.innerHTML = `${icon("server", 14)} ${appH("m907")}`; }
-    fail(e.message);
-  }
-}
-async function wzSshInstall() {
-  const c = WZ.sshCred || {}, f = WZ.sshForm;
-  if (!WZ.sshInfo || (!c.password && !c.key)) { WZ.sshInfo = null; renderWizard(); return; }
-  wzSync();
-  try {
-    const tok = await api("POST", "/nodes/token", { ttl_seconds: WZ.ttl });
-    adoptServerURL(tok);
-    WZ.token = tok.token; WZ.expiresAt = ts(tok.expires_at) || (Math.floor(Date.now() / 1000) + WZ.ttl);
-    const job = await api("POST", "/nodes/ssh/install", { host: f.host, port: Number(f.port) || 22, user: f.user,
-      password: c.password || "", private_key: c.key || "", passphrase: c.passphrase || "",
-      fingerprint: WZ.sshInfo.fingerprint, server_url: serverBase(), token: WZ.token });
-    WZ.jobId = job.job_id; WZ.job = null; WZ.sshCred = null;
-    WZ.step = 2; renderWizard(); startWzPolls();
-  } catch (e) { toast(e.message, "err"); }
-}
-async function wzCheckJob() {
-  if (!WZ.jobId) return;
-  let r; try { r = await api("GET", `/nodes/ssh/jobs/${enc(WZ.jobId)}`); } catch (e) { return; }
-  WZ.job = r;
-  const el = $("#wz-prog"); if (el) el.innerHTML = sshProgressHtml();
-  if (r.state !== "running") stopPoll("wz:job");
-}
-function wzSshRetry() {
-  stopPoll("wz:job"); stopPoll("wz:token"); stopPoll("wz:cd");
-  WZ.jobId = ""; WZ.job = null; WZ.sshInfo = null; WZ.sshCred = null; WZ.step = 1;
-  renderWizard();
-}
-async function wzCheckToken() {
-  if (!WZ.token) return;
-  let r; try { r = await api("GET", `/nodes/token/${enc(WZ.token)}`); } catch (e) { return; }
-  if (r && r.used) {
-    stopPoll("wz:token"); stopPoll("wz:cd"); stopPoll("wz:job");
-    WZ.nodeId = r.node_id || WZ.nodeId;
-    try { await api("PATCH", `/nodes/${enc(WZ.nodeId)}`, { alias: WZ.alias, group: WZ.group, note: WZ.note }); } catch (e) { /* alias best-effort */ }
-    try { WZ.node = await api("GET", `/nodes/${enc(WZ.nodeId)}`); } catch (e) { WZ.node = { node_id: WZ.nodeId, alias: WZ.alias }; }
-    WZ.step = 3; renderWizard();
-    toast(appT("m255", { name: WZ.alias || shortId(WZ.nodeId) }), "ok");
-    refreshCurrent();
-  }
 }
 
 /* ---------- shared tile builder ---------- */
@@ -2304,1166 +2141,13 @@ async function queueClearPending(deviceKey) {
   await syncPlayUI();
 }
 
-/* ================= OS UPDATES ================= */
-const OSC = { id: "", state: null, sel: new Set(), busy: false, cmdId: "", cmdType: "", tries: 0, log: "", err: "", result: "" };
-async function openOsDrawer(id) {
-  OSC.id = id; OSC.state = null; OSC.sel = new Set(); OSC.busy = false;
-  OSC.cmdId = ""; OSC.cmdType = ""; OSC.tries = 0; OSC.log = ""; OSC.err = ""; OSC.result = "";
-  openDrawer(appH("m268"), esc(id), empty("refresh", appT("m269"), "", true), "", { ctx: { kind: "os", id }, back: { act: "node-open", id } });
-  try { OSC.state = await api("GET", `/nodes/${enc(id)}/osupdates`); }
-  catch (e) { OSC.err = e.message; }
-  // The copyable upgrade command rides on the system read, which the host drawer may
-  // already have loaded. Without it the footer states the limit instead of guessing.
-  if (isHostNode(id) && !S.nodeSystem[id]) {
-    try { S.nodeSystem[id] = await api("GET", `/nodes/${enc(id)}/system`); }
-    catch (e) { /* 无管理员权限时只少一个复制入口 */ }
-  }
-  if (drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === id) repaintOs();
-}
-function osGuard() { return drawerCtx && drawerCtx.kind === "os" && drawerCtx.id === OSC.id; }
-function repaintOs() { if (!osGuard()) return; setDrawerBody(osBody()); setDrawerFoot(osFoot()); }
-function osBody() {
-  const st = OSC.state || {}; const pkgs = st.packages || [];
-  let h = "";
-  if (OSC.err) h += `<div class="banner err">${icon("alert", 15)}<span>${esc(OSC.err)}</span></div>`;
-  if (st.reboot_required) h += `<div class="banner warn">${icon("power", 15)}<span>${appH("m270")}</span></div>`;
-  h += `<div class="kv mb12">` +
-    kvRow(appT("m271"), st.last_check ? fmtTime(st.last_check) + ` <span class="txt-faint">${ago(st.last_check)}</span>` : appH("m272")) +
-    kvRow(appT("m273"), `<span class="mono">${esc(typeof (pkgs.length) === "number" ? appN(pkgs.length) : (pkgs.length))}</span>`) + `</div>`;
-  if (OSC.busy) h += `<div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${appH("m275", { value: CMD_ZH[OSC.cmdType] || appT("m274") })}</div><div class="w-sub">${appH("m276")}</div></div><span class="spin">${icon("refresh", 16)}</span></div>`;
-  if (!OSC.busy && OSC.result) {
-    h += `<div class="banner ${OSC.result === "ok" ? "ok" : "err"}">${icon(OSC.result === "ok" ? "check" : "alert", 15)}<span>${appH("commandResult", { command: CMD_ZH[OSC.cmdType] || appT("m274"), result: appT(OSC.result === "ok" ? "m021" : "m277") })}</span></div>`;
-    if (OSC.log) h += `<div class="log-box mb12">${esc(OSC.log)}</div>`;
-  }
-  h += `<div class="d-sec"><span class="lbl">${appH("m278")}</span>`;
-  if (!pkgs.length) h += empty("check", st.last_check ? appT("m279") : appT("m280"), "", true);
-  else {
-    const allSel = pkgs.every(p => OSC.sel.has(p.name));
-    // The host has no upgrade verb to select packages for, so its list carries no
-    // checkboxes: a control with nothing to feed is worse than a shorter table.
-    const host = isHostNode(OSC.id);
-    const headCheck = host ? "" : `<th class="th-check"><label class="check"><input type="checkbox" data-change="os-pkg-all" ${allSel ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></th>`;
-    const rowCheck = p => host ? "" : `<td><label class="check"><input type="checkbox" data-change="os-pkg" data-name="${esc(p.name)}" ${OSC.sel.has(p.name) ? "checked" : ""} ${OSC.busy ? "disabled" : ""}><span class="box"></span></label></td>`;
-    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr>${headCheck}<th>${appH("m281")}</th><th>${appH("m282")}</th><th>${appH("m283")}</th></tr></thead><tbody>` +
-      pkgs.map(p => `<tr>${rowCheck(p)}<td class="cell-mono">${esc(p.name)}</td><td class="cell-mono sub">${esc(p.current || "—")}</td><td class="cell-mono txt-ok">${esc(p.candidate || "—")}</td></tr>`).join("") +
-      `</tbody></table></div>`;
-  }
-  h += `</div>`;
-  return h;
-}
-function osFoot() {
-  const n = OSC.sel.size;
-  const check = `<button class="btn ghost" data-act="os-check" ${OSC.busy ? "disabled" : ""}>${icon("refresh", 15)} ${appH("m256")}</button><div class="spacer"></div>`;
-  // On the server's own machine the upgrade is the operator's: the footer hands over the
-  // command instead of a verb the server will refuse.
-  if (isHostNode(OSC.id)) {
-    const cmd = ((S.nodeSystem[OSC.id] || {}).packages || {}).upgrade_command || "";
-    return cmd
-      ? check + `<button class="btn primary" data-act="tc-copy-apt" data-id="${esc(OSC.id)}">${icon("copy", 15)} ${appH("osHostCopyCmd")}</button>`
-      : check + `<div class="hint">${appH("osHostNoUpgrade")}</div>`;
-  }
-  return check + `<button class="btn primary" data-act="os-upgrade" ${OSC.busy || !n ? "disabled" : ""}>${icon("arrowUp", 15)} ${appH("m284", { count: n })}</button>`;
-}
-function isHostNode(id) { return (Array.isArray(S.nodes) ? S.nodes : []).some(n => n.node_id === id && n.local); }
-async function runOsCommand(type) {
-  if (OSC.busy) return;
-  const packages = type === "os-upgrade" ? Array.from(OSC.sel) : [];
-  if (type === "os-upgrade" && !packages.length) { toast(appT("m285"), "warn"); return; }
-  if (type === "os-upgrade") {
-    const ok = await confirmDlg({ title: appT("m286"), message: appT("m287", { id: OSC.id, count: appN(packages.length) }), okText: appT("m288"), danger: false });
-    if (!ok) return;
-  }
-  OSC.busy = true; OSC.cmdType = type; OSC.result = ""; OSC.log = ""; OSC.err = ""; OSC.tries = 0; OSC.cmdId = "";
-  repaintOs();
-  try {
-    const c = await api("POST", `/nodes/${enc(OSC.id)}/commands`, { type, params: { packages } });
-    OSC.cmdId = (c && c.id) || "";
-    poll("os:cmd", osPollCmd, 1500);
-  } catch (e) {
-    OSC.busy = false;
-    OSC.err = e.status === 409 ? appT("m289") : e.message;
-    repaintOs(); toast(OSC.err, "err");
-  }
-}
-async function osPollCmd() {
-  if (!osGuard() || !OSC.busy) { stopPoll("os:cmd"); return; }
-  OSC.tries++;
-  try {
-    const cs = await api("GET", `/nodes/${enc(OSC.id)}/commands`);
-    const list = Array.isArray(cs) ? cs : [];
-    const c = list.find(x => x.id === OSC.cmdId) ||
-      list.filter(x => x.type === OSC.cmdType).sort((a, b) => ts(b.created_at) - ts(a.created_at))[0];
-    const st = cmdStatus(c);
-    if (st === "ok" || st === "err") {
-      stopPoll("os:cmd");
-      OSC.busy = false; OSC.result = st;
-      let log = (c && c.log) || "";
-      if (!log && c && c.data) { try { log = JSON.stringify(typeof c.data === "string" ? JSON.parse(c.data) : c.data, null, 2); } catch (e) { log = String(c.data); } }
-      OSC.log = log;
-      if (st === "ok" && OSC.cmdType === "os-upgrade") OSC.sel.clear();
-      try { OSC.state = await api("GET", `/nodes/${enc(OSC.id)}/osupdates`); OSC.err = ""; } catch (e) { /* 保留旧状态 */ }
-      // A finished host check changes the copyable command's context too, so the block
-      // beside it refreshes rather than staying on the pre-check answer.
-      if (isHostNode(OSC.id)) { try { S.nodeSystem[OSC.id] = await api("GET", `/nodes/${enc(OSC.id)}/system`); } catch (e) { /* 保留旧值 */ } }
-      repaintOs();
-      toast(appT("commandResult", { command: CMD_ZH[OSC.cmdType] || appT("m274"), result: appT(st === "ok" ? "m033" : "m034") }), st === "ok" ? "ok" : "err");
-      refreshCurrent();
-    } else if (OSC.tries > 160) {
-      stopPoll("os:cmd"); OSC.busy = false;
-      OSC.err = appT("m290"); repaintOs();
-    }
-  } catch (e) { /* 瞬时错误，继续轮询 */ }
-}
-
-/* ================= NETDIAG ================= */
-const NETC = { id: "", state: null, busy: false, cmdId: "", tries: 0, err: "" };
-async function openNetDrawer(id) {
-  NETC.id = id; NETC.state = null; NETC.busy = false; NETC.cmdId = ""; NETC.tries = 0; NETC.err = "";
-  openDrawer(appH("m258"), esc(id), empty("wifi", appT("m291"), "", true), "", { ctx: { kind: "net", id }, back: { act: "node-open", id } });
-  try { NETC.state = await api("GET", `/nodes/${enc(id)}/netdiag`); }
-  catch (e) { NETC.err = e.message; }
-  if (drawerCtx && drawerCtx.kind === "net" && drawerCtx.id === id) repaintNet();
-}
-function netGuard() { return drawerCtx && drawerCtx.kind === "net" && drawerCtx.id === NETC.id; }
-function repaintNet() { if (!netGuard()) return; setDrawerBody(netBody()); setDrawerFoot(netFoot()); }
-function netBody() {
-  const st = NETC.state || {}; const rs = st.results || [];
-  let h = "";
-  if (NETC.err) h += `<div class="banner err">${icon("alert", 15)}<span>${esc(NETC.err)}</span></div>`;
-  h += `<div class="kv mb12">` +
-    kvRow(appT("m292"), st.at ? fmtTime(st.at) + ` <span class="txt-faint">${ago(st.at)}</span>` : appH("m293")) +
-    kvRow(appT("m294"), `<span class="mono">${esc(typeof (rs.length) === "number" ? appN(rs.length) : (rs.length))}</span>`) + `</div>`;
-  if (NETC.busy) h += `<div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${appH("m295")}</div><div class="w-sub">${appH("m296")}</div></div><span class="spin">${icon("refresh", 16)}</span></div>`;
-  h += `<div class="d-sec"><span class="lbl">${appH("m297")}</span>`;
-  if (!rs.length) h += empty("wifi", appT("m298"), "", true);
-  else {
-    h += `<div class="tbl-wrap"><table class="tbl min0"><thead><tr><th>${appH("m294")}</th><th>${appH("m299")}</th><th>${appH("m300")}</th><th>${appH("m301")}</th></tr></thead><tbody>` +
-      rs.map(r => `<tr><td>${esc(r.name || "—")}</td><td>${r.ok ? badge(appT("m302"), "ok") : badge(appT("m034"), "err")}</td><td class="cell-mono">${r.ms != null ? r.ms + " ms" : "—"}</td><td class="sub">${esc(r.detail || "—")}</td></tr>`).join("") +
-      `</tbody></table></div>`;
-  }
-  h += `</div>`;
-  return h;
-}
-function netFoot() {
-  return `<div class="hint">${appH("m303")}</div><div class="spacer"></div>` +
-    `<button class="btn cyan" data-act="net-run" ${NETC.busy ? "disabled" : ""}>${icon("activity", 15)} ${appH("m304")}</button>`;
-}
-async function runNetdiag() {
-  if (NETC.busy) return;
-  NETC.busy = true; NETC.err = ""; NETC.tries = 0; NETC.cmdId = "";
-  repaintNet();
-  try {
-    const c = await api("POST", `/nodes/${enc(NETC.id)}/commands`, { type: "netdiag", params: {} });
-    NETC.cmdId = (c && c.id) || "";
-    poll("net:cmd", netPollCmd, 1500);
-  } catch (e) { NETC.busy = false; NETC.err = e.message; repaintNet(); toast(e.message, "err"); }
-}
-async function netPollCmd() {
-  if (!netGuard() || !NETC.busy) { stopPoll("net:cmd"); return; }
-  NETC.tries++;
-  try {
-    const cs = await api("GET", `/nodes/${enc(NETC.id)}/commands`);
-    const list = Array.isArray(cs) ? cs : [];
-    const c = list.find(x => x.id === NETC.cmdId) ||
-      list.filter(x => x.type === "netdiag").sort((a, b) => ts(b.created_at) - ts(a.created_at))[0];
-    const st = cmdStatus(c);
-    if (st === "ok" || st === "err") {
-      stopPoll("net:cmd"); NETC.busy = false;
-      try {
-        NETC.state = await api("GET", `/nodes/${enc(NETC.id)}/netdiag`);
-        NETC.err = st === "err" ? ((c && c.log) || appT("m305")) : "";
-      } catch (e) { NETC.err = e.message; }
-      repaintNet();
-      toast(st === "ok" ? appT("m306") : appT("m307"), st === "ok" ? "ok" : "err");
-    } else if (NETC.tries > 160) {
-      stopPoll("net:cmd"); NETC.busy = false; NETC.err = appT("m308"); repaintNet();
-    }
-  } catch (e) { /* 瞬时错误，继续轮询 */ }
-}
-
-/* ================= CONSOLE ================= */
-function openConsole(id) {
-  const url = esc(`${API_BASE}/nodes/${enc(id)}/console/`);
-  openModal(appH("m309", { id: shortId(id) }),
-    `<div class="banner info mb12">${icon("terminal", 15)}<span>${appH("m310")}</span></div>` +
-    `<iframe class="console-frame" src="${url}" title="${appH("m311")}" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>`,
-    `<a class="btn ghost" href="${url}" target="_blank" rel="noopener">${icon("external", 15)} ${appH("m312")}</a><div class="spacer"></div>` +
-    `<button class="btn primary" data-act="modal-close">${appH("m040")}</button>`);
-}
-
-/* ================= NODE CONFIG ================= */
-const CFG = { id: "", node: null, boms: [], license: null, apps: [], nodes: [], offline: 45, busy: false };
-async function openConfig(id) {
-  Object.assign(CFG, { id, node: null, boms: [], license: null, apps: [], nodes: [], offline: 45, busy: false });
-  openModal(`${icon("sliders", 18)} ${appH("m313", { id: shortId(id) })}`, empty("refresh", appT("m314"), "", true), "");
-  let n;
-  try { n = await api("GET", `/nodes/${enc(id)}`); } catch (e) { closeModal(); toast(e.message, "err"); return; }
-  CFG.node = n; CFG.offline = clamp(Number(n.offline_after) || 45, 15, 86400);
-  const [boms, lic, apps, nodes] = await Promise.all([
-    api("GET", "/boms?status=published").catch(() => []),
-    readLicense().catch(() => null),
-    api("GET", `/nodes/${enc(id)}/apps`).catch(() => []),
-    readNodes().catch(() => [])
-  ]);
-  CFG.boms = Array.isArray(boms) ? boms : [];
-  CFG.license = lic;
-  CFG.apps = Array.isArray(apps) ? apps : (apps && apps.apps) || [];
-  CFG.nodes = Array.isArray(nodes) ? nodes : [];
-  if (!$(".modal") || CFG.id !== id) return;
-  setModalBody(cfgBody()); setModalFoot(cfgFoot());
-  paintCfgDrift(); paintCfgSeat();
-}
-function cfgBody() {
-  const n = CFG.node;
-  const pub = CFG.boms.filter(b => b.status === "published");
-  const cur = n.bom_id ? `${n.bom_id}@${n.bom_version || 0}` : "";
-  const bomOpts = [`<option value="" ${!cur ? "selected" : ""}>${appH("m315")}</option>`]
-    .concat(pub.map(b => { const v = `${b.bom_id}@${b.version}`; return `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(v)} · ${esc(b.role || appT("m316"))}</option>`; }));
-  if (cur && !pub.some(b => `${b.bom_id}@${b.version}` === cur)) bomOpts.push(`<option value="${esc(cur)}" selected>${appH("m317", { value: cur })}</option>`);
-  return `
-  <div class="m-sec"><span class="lbl">${appH("m318")}</span>
-    <div class="f-row">
-      <div class="field"><label>${appH("m219")}</label><input id="cfg-alias" class="inp" maxlength="60" value="${esc(n.alias || "")}"></div>
-      <div class="field"><label>${appH("m221")}</label><input id="cfg-group" class="inp" maxlength="40" value="${esc(n.group || "")}"></div>
-    </div>
-    <div class="field"><label>${appH("m226")}</label><input id="cfg-note" class="inp" maxlength="200" value="${esc(n.note || "")}"></div>
-    <div class="field"><label>${appH("m319")}</label>
-      <div class="stepper">
-        <button class="step-btn" data-act="cfg-off" data-d="-15">−15</button>
-        <span class="inp stepper-val" id="cfg-off-val">${esc(typeof (CFG.offline) === "number" ? appN(CFG.offline) : (CFG.offline))}s</span>
-        <button class="step-btn" data-act="cfg-off" data-d="15">+15</button>
-      </div>
-      <div class="f-hint">${appH("m320")}</div>
-    </div>
-  </div>
-  <div class="m-sec"><span class="lbl">${appH("m321")}</span>
-    <div class="field"><select id="cfg-bom" class="inp" data-change="cfg-bom">${bomOpts.join("")}</select></div>
-    <div id="cfg-drift"></div>
-  </div>
-  <div class="m-sec"><span class="lbl">${appH("m328")}</span>
-    <div class="f-row mb12">
-      <label class="switch"><input type="checkbox" id="cfg-pp" ${n.play_protect ? "checked" : ""}><span class="track"></span><span class="sw-lbl">${appH("m329")}</span></label>
-      <label class="switch"><input type="checkbox" id="cfg-aos" ${n.auto_os_update ? "checked" : ""}><span class="track"></span><span class="sw-lbl">${appH("m330")}</span></label>
-    </div>
-    <div class="field"><label>${appH("m331")}</label><input id="cfg-win" class="inp mono" placeholder="${appH("m332")}" value="${esc(n.os_window || "")}"><div class="f-hint">${appH("m333")}</div></div>
-  </div>
-  <div class="m-sec"><span class="lbl">${appH("m334")}</span><div id="cfg-seat"></div></div>
-  <div class="m-sec"><span class="lbl lbl-danger">${appH("m335")}</span>
-    <div class="banner err">${icon("alert", 15)}<span>${appH("m336")}</span></div>
-    <button class="btn danger" data-act="cfg-delete" data-id="${esc(n.node_id)}">${icon("trash", 15)} ${appH("m337")}</button>
-  </div>`;
-}
-function cfgFoot() {
-  return `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div>` +
-    `<button class="btn primary" data-act="cfg-save" ${CFG.busy ? "disabled" : ""}>${icon("check", 15)} ${appH("m338")}</button>`;
-}
-function paintCfgDrift() {
-  const el = $("#cfg-drift"); if (!el) return;
-  const sel = val("cfg-bom");
-  if (!sel) { el.innerHTML = `<div class="f-hint">${appH("m339")}</div>`; return; }
-  const at = sel.lastIndexOf("@");
-  const bid = sel.slice(0, at), bver = Number(sel.slice(at + 1)) || 0;
-  const bom = CFG.boms.find(b => b.bom_id === bid && b.version === bver);
-  const n = CFG.node;
-  let h = "";
-  if (n.bom_id === bid && (n.bom_version || 0) === bver) h += `<div class="banner ok">${icon("check", 15)}<span>${appH("m340")}</span></div>`;
-  else if (n.bom_id) h += `<div class="banner warn">${icon("alert", 15)}<span>${appH("m341")} <span class="mono">${esc(n.bom_id)}@${n.bom_version || 0}</span> ${appH("m342")} <span class="mono">${esc(sel)}</span>${appH("m343")}</span></div>`;
-  else h += `<div class="banner info">${icon("info", 15)}<span>${appH("m344")} <span class="mono">${esc(sel)}</span>${appH("m345")}</span></div>`;
-  if (bom) {
-    const want = new Map((bom.apps || []).map(a => [a.app_id, a.version || ""]));
-    const have = new Map(CFG.apps.map(a => [a.app_id || a.id, a.version || ""]));
-    const missing = [], mismatch = [], extra = [];
-    for (const [id, v] of want) {
-      if (!have.has(id)) missing.push(id + (v ? "@" + v : ""));
-      else if (v && have.get(id) !== v) mismatch.push(`${id} ${have.get(id)} → ${v}`);
-    }
-    for (const [id] of have) if (!want.has(id)) extra.push(id);
-    if (!missing.length && !mismatch.length && !extra.length) h += `<div class="f-hint txt-ok">${appH("m346")}</div>`;
-    else {
-      h += `<div class="f-hint">${appH("m347")}</div><div class="kv mt8">`;
-      if (missing.length) h += kvRow(appT("m348"), missing.map(x => `<span class="mono txt-warn">${esc(x)}</span>`).join("、"));
-      if (mismatch.length) h += kvRow(appT("m349"), mismatch.map(x => `<span class="mono txt-warn">${esc(x)}</span>`).join("、"));
-      if (extra.length) h += kvRow(appT("m350"), extra.map(x => `<span class="mono txt-info">${esc(x)}</span>`).join("、"));
-      h += `</div>`;
-    }
-  }
-  el.innerHTML = h;
-}
-function paintCfgSeat() {
-  const el = $("#cfg-seat"); if (!el) return;
-  const n = CFG.node, lic = CFG.license;
-  const used = CFG.nodes.filter(x => x.authorized).length;
-  const builtin = Number(lic && lic.builtin_seats) || 3;
-  const seats = Number(lic && lic.effective_seats) || builtin;
-  const licensed = lic && lic.status === "activated";
-  let h = "";
-  if (!lic || lic.status === "none") h += `<div class="banner info">${icon("shield", 15)}<span>${appH("m353", { count: builtin })}</span><button class="btn violet xs" data-act="goto-keys">${appH("m354")}</button></div>`;
-  else if (lic.status === "expired") h += `<div class="banner warn">${icon("alert", 15)}<span>${appH("m355", { count: builtin })}</span><button class="btn violet xs" data-act="goto-keys">${appH("m356")}</button></div>`;
-  const pct = clamp(used / seats * 100, 0, 100);
-  h += `<div class="seats"><div class="s-top"><span>${appH("m358")}${licensed ? "" : appH("m357")}</span><span class="mono">${esc(typeof (used) === "number" ? appN(used) : (used))} / ${esc(typeof (seats) === "number" ? appN(seats) : (seats))}</span></div><div class="seat-bar"><div class="seat-fill ${used > seats ? "over" : ""}" style="width:${pct}%"></div></div></div>`;
-  if (used >= seats && !n.authorized) h += `<div class="f-hint txt-warn">${appH("m360")}${licensed ? "" : appH("m359")}。</div>`;
-  h += `<div class="btn-row mt8">` +
-    (n.authorized
-      ? `${authBadge(n)}<button class="btn ghost sm" data-act="cfg-revoke" data-id="${esc(n.node_id)}">${icon("lock", 14)} ${appH("m361")}</button>`
-      : `${authBadge(n)}<button class="btn primary sm" data-act="cfg-auth" data-id="${esc(n.node_id)}">${icon("unlock", 14)} ${appH("m362")}</button>`) +
-    `</div>`;
-  el.innerHTML = h;
-}
-function cfgOffStep(d) {
-  CFG.offline = clamp(CFG.offline + d, 15, 86400);
-  const el = $("#cfg-off-val"); if (el) el.textContent = appN(CFG.offline) + "s";
-}
-async function cfgAuth(revoke) {
-  const id = CFG.id;
-  try {
-    await api("POST", `/nodes/${enc(id)}/${revoke ? "revoke" : "authorize"}`);
-    CFG.node.authorized = !revoke;
-    if (!revoke) CFG.node.authorized_at = Math.floor(Date.now() / 1000);
-    paintCfgSeat(); toast(revoke ? appT("m363") : appT("m364"), "ok");
-    refreshCurrent();
-  } catch (e) { toast(e.message, "err"); }
-}
-async function cfgSave() {
-  if (CFG.busy) return;
-  const alias = val("cfg-alias").trim();
-  if (!alias) { toast(appT("m365"), "warn"); const el = $("#cfg-alias"); if (el) el.focus(); return; }
-  const sel = val("cfg-bom");
-  let bom_id = "", bom_version = 0;
-  if (sel) { const at = sel.lastIndexOf("@"); bom_id = sel.slice(0, at); bom_version = Number(sel.slice(at + 1)) || 0; }
-  const body = {
-    alias, group: val("cfg-group").trim(), note: val("cfg-note").trim(),
-    offline_after: CFG.offline, bom_id, bom_version,
-    play_protect: checked("cfg-pp"), auto_os_update: checked("cfg-aos"), os_window: val("cfg-win").trim()
-  };
-  CFG.busy = true; setModalFoot(cfgFoot());
-  try {
-    await api("PATCH", `/nodes/${enc(CFG.id)}`, body);
-    toast(appT("m366"), "ok");
-    const id = CFG.id;
-    closeModal();
-    if (drawerCtx && drawerCtx.kind === "node" && drawerCtx.id === id) openNodeDrawer(id);
-    await refreshCurrent();
-  } catch (e) { toast(e.message, "err"); }
-  finally { CFG.busy = false; if ($(".modal")) setModalFoot(cfgFoot()); }
-}
-async function cfgDelete() {
-  const n = CFG.node; if (!n) return;
-  const ok = await confirmDlg({ title: appT("m367"), message: appT("m368", { name: n.alias || n.node_id }), okText: appT("m205") });
-  if (!ok) return;
-  await deleteNodes([n.node_id]);
-}
-
 /* ================= CATALOG ================= */
 // The catalog is an admin surface that now lives under 播放设备, so the terminal workspace
 // session decides what gets rendered: a read-only visitor sees the same inventory without
 // buttons that can only fail.
 function tcManage() { return typeof TC === "undefined" || TC.admin === true; }
-function shellCatalog() {
-  const manage = tcManage();
-  return `<section class="card stagger" style="--i:0">
-      ${secHead(`${icon("box", 17)} ${appH("m369")}`, manage ? `<button class="btn ghost sm" data-act="apt-sources">${icon("globe", 14)} ${appH("m532")}</button><button class="btn primary sm" data-act="app-create">${icon("plus", 14)} ${appH("m370")}</button>` : "")}
-      <div id="cat-apps"></div>
-    </section>
-    <div id="bom-report"></div>
-    <details class="settings-advanced mt16 stagger" style="--i:1">
-      <summary>${icon("layers", 16)} ${appH("m956")}</summary>
-      <section class="card mt12">
-        ${secHead(`${icon("layers", 17)} ${appH("m371")}`, manage ? `<button class="btn ghost sm" data-act="bom-import">${icon("upload", 14)} ${appH("m372")}</button><button class="btn primary sm" data-act="bom-new">${icon("plus", 14)} ${appH("m373")}</button>` : "")}
-        <div id="cat-boms"></div>
-      </section>
-    </details>`;
-}
-async function refreshCatalog() {
-  const apps = await api("GET", "/apps");
-  S.apps = Array.isArray(apps) ? apps : [];
-  const boms = await api("GET", "/boms").catch(() => []);
-  S.boms = Array.isArray(boms) ? boms : [];
-  const pub = await api("GET", "/boms?status=published").catch(() => []);
-  S.pubBoms = Array.isArray(pub) ? pub : [];
-  paintApps(); paintBoms();
-}
-function appOriginBadge(origin) {
-  const map = { distro: ["m934", "ok"], vendor: ["m935", "info"], self: ["m936", "warn"] };
-  const m = map[origin] || map.self;
-  return badge(appT(m[0]), m[1]);
-}
-function paintApps() {
-  const el = $("#cat-apps"); if (!el) return;
-  const list = S.apps.filter(a => hit(a.app_id, a.name, a.category, a.upstream, a.license, a.role, a.archs, a.notes));
-  if (!list.length) {
-    el.innerHTML = empty("box", S.apps.length ? appT("m374") : appT("m375"),
-      S.apps.length || !tcManage() ? "" : `<button class="btn primary" data-act="app-create">${icon("plus", 15)} ${appH("m370")}</button>`);
-    return;
-  }
-  const card = (a, i) => `
-    <div class="card lift app-card stagger" style="--i:${i % 9}" data-act="app-open" data-id="${esc(a.app_id)}" role="button" tabindex="0">
-      <div class="app-top"><span class="app-name">${esc(a.name || a.app_id)}</span>${catBadge(a.category)}</div>
-      ${a.role ? `<div class="app-meta mt8">${esc(a.role)}</div>` : ""}
-      <div class="app-meta"><span class="tag-mono">${esc(a.app_id)}</span>${appOriginBadge(a.origin)}${a.self_build_required ? badge(appT("m376"), "warn") : ""}${a.maintainer_state === "inactive" ? badge(appT("m377"), "err") : ""}</div>
-      ${a.archs ? `<div class="app-meta mt8">${icon("cpu", 13)} <span class="mono">${esc(a.archs)}</span></div>` : ""}
-      <div class="app-meta mt8">${icon("globe", 13)} ${esc(a.upstream || "—")} · ${esc(a.license || "—")}</div>
-      ${a.notes ? `<div class="app-meta mt8 txt-faint">${esc(a.notes)}</div>` : ""}
-      <div class="app-meta mt8">${appH("m378")} <span class="mono">${esc(a.default_channel || "stable")}</span><div class="spacer"></div><span class="txt-faint">${appH("m379")} ${icon("chevR", 13)}</span></div>
-    </div>`;
-  const pub = list.filter(a => a.origin === "distro" || a.origin === "vendor");
-  const self = list.filter(a => !(a.origin === "distro" || a.origin === "vendor"));
-  const group = (title, hint, items) => `<div class="settings-card-head mt16"><h3>${title} <span class="txt-faint">· ${appN(items.length)}</span></h3></div>
-    <div class="f-hint mb12">${hint}</div>` +
-    (items.length ? `<div class="grid cols-3">${items.map(card).join("")}</div>` : empty("box", appT("m941"), "", true));
-  el.innerHTML = group(appH("m932"), appH("m938"), pub) + group(appH("m933"), appH("m939"), self);
-}
-const APPV = { id: "", app: null, versions: [], busy: false };
-async function openAppModal(id) {
-  APPV.id = id; APPV.app = null; APPV.versions = []; APPV.busy = false;
-  openModal(`${icon("box", 18)} ${esc(shortId(id))}`, empty("refresh", appT("m380"), "", true), "");
-  try {
-    const [app, vs] = await Promise.all([api("GET", `/apps/${enc(id)}`), api("GET", `/apps/${enc(id)}/versions`).catch(() => [])]);
-    APPV.app = app; APPV.versions = Array.isArray(vs) ? vs : [];
-  } catch (e) { closeModal(); toast(e.message, "err"); return; }
-  if (!$(".modal") || APPV.id !== id) return;
-  setModalBody(appModalBody());
-  // A read-only visitor gets no write affordance at all: every one of these calls would
-  // come back 需要管理员登录, so the footer only carries the close button for them.
-  const manage = tcManage();
-  setModalFoot(`${manage ? `<button class="btn ghost" data-act="app-upload" data-id="${esc(id)}">${icon("upload", 15)} ${appH("m381")}</button><button class="btn ghost" data-act="app-import-local" data-id="${esc(id)}">${icon("download", 15)} ${appH("m382")}</button>` : ""}<div class="spacer"></div><button class="btn primary" data-act="modal-close">${appH("m040")}</button>`);
-}
-function lifecycleLabel(state) {
-  return ({ available: appT("m049"), deprecated: appT("m050"), revoked: appT("m051") })[state] || state;
-}
-function appModalBody() {
-  const a = APPV.app || {}, manage = tcManage();
-  let h = `<div class="kv mb12">` +
-    kvRow(appT("m383"), `<span class="mono">${esc(a.app_id || APPV.id)}</span>`) +
-    kvRow(appT("m384"), esc(a.name || "—")) +
-    kvRow(appT("m385"), catBadge(a.category)) +
-    kvRow(appT("m937"), manage ? `<select class="inp sel-w150" data-change="app-origin" data-id="${esc(APPV.id)}">
-      <option value="distro" ${a.origin === "distro" ? "selected" : ""}>${appH("m934")}</option>
-      <option value="vendor" ${a.origin === "vendor" ? "selected" : ""}>${appH("m935")}</option>
-      <option value="self" ${(a.origin || "self") === "self" ? "selected" : ""}>${appH("m936")}</option>
-    </select>` : appOriginBadge(a.origin)) +
-    kvRow(appT("m386"), esc(a.upstream || "—")) +
-    kvRow(appT("m387"), esc(a.license || "—")) +
-    kvRow(appT("m388"), `<span class="mono">${esc(a.default_channel || "stable")}</span>`) +
-    kvRow(appT("m389"), a.maintainer_state === "inactive" ? badge(appT("m390"), "err") : badge(appT("m391"), "ok")) +
-    `</div><div class="divider"></div><span class="lbl">${appH("m392", { count: appN(APPV.versions.length) })}</span>`;
-  if (!APPV.versions.length) return h + empty("upload", appT("m393"), manage ? `<button class="btn primary sm" data-act="app-upload" data-id="${esc(APPV.id)}">${icon("upload", 14)} ${appH("m394")}</button>` : "", true);
-  h += `<div class="tbl-wrap mt8"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m223")}</th><th>${appH("m396")}</th><th>${appH("m397")}</th><th>SHA256</th><th>${appH("m398")}</th>${manage ? `<th class="u-right">${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
-    APPV.versions.map(v => `<tr>
-      <td class="cell-mono">${esc(v.version)}<div class="sub">${esc(v.format || "")}</div></td>
-      <td class="cell-mono">${esc(v.arch || "—")}</td>
-      <td>${v.signed ? badge(appT("m400"), "ok") : badge(appT("m401"), "warn")}${v.banned ? " " + badge(appT("m402"), "err") : ""}</td>
-      <td>${manage ? `<select class="inp sel-w104" data-change="ver-lc" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}">
-        ${["available", "deprecated", "revoked"].map(s => `<option value="${s}" ${(v.lifecycle || "available") === s ? "selected" : ""}>${lifecycleLabel(s)}</option>`).join("")}
-      </select>` : badge(lifecycleLabel(v.lifecycle || "available"), v.lifecycle === "revoked" ? "err" : v.lifecycle === "deprecated" ? "warn" : "ok")}</td>
-      <td class="cell-mono sub" title="${esc(v.sha256 || "")}">${esc((v.sha256 || "—").slice(0, 10))}</td>
-      <td class="cell-mono sub">${fmtBytes(v.size)}</td>
-      ${manage ? `<td class="acts"><button class="btn ${v.banned ? "ghost" : "danger"} xs" data-act="ver-ban" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}" data-banned="${v.banned ? "0" : "1"}">${v.banned ? appH("m403") : appH("m404")}</button><button class="btn ghost xs" data-act="ver-del" data-id="${esc(APPV.id)}" data-ver="${esc(v.version)}" data-arch="${esc(v.arch)}" title="${appH("m1006")}" aria-label="${appH("m1006")}">${icon("trash", 14)}</button></td>` : ""}
-    </tr>`).join("") + `</tbody></table></div>`;
-  return h;
-}
 
-/* ---- local vendor package import ---- */
-const IMP = { id: "", analysis: null, busy: false, seq: 0 };
-function importArchOptions(selected) {
-  const archs = ["", "amd64", "arm64", "armhf", "armv7hf", "all"];
-  return archs.map(v => `<option value="${v}" ${v === selected ? "selected" : ""}>${v ? v : appH("m990")}</option>`).join("");
-}
-function importSignatureBadge(a) {
-  if (a.signature_provided) return badge(appT("m980"), "info");
-  if (a.signature_auto_sign) return badge(appT("m999"), "info");
-  if (!a.signature_required) return badge(appT("m1000"), "info");
-  return badge(appT("m981"), "warn");
-}
-function signatureDrawer(id, hint) {
-  return `<details class="settings-advanced"><summary>${appH("m998")}</summary>` +
-    `<div class="field mt8"><label>${appH("m414")}</label><input id="${id}" type="file" class="inp" accept=".asc,.sig,.gpg"><div class="f-hint">${hint}</div></div>` +
-    `</details>`;
-}
-function importWarning(key) {
-  let text;
-  switch (key) {
-    case "version_unrecognized": text = appT("m984"); break;
-    case "arch_unrecognized": text = appT("m985"); break;
-    case "archive_scan_truncated": text = appT("m986"); break;
-    case "data_archive_missing": text = appT("m987"); break;
-    default: text = appT("m993");
-  }
-  return `<div class="banner warn">${icon("alert", 15)}<span>${esc(text)}</span></div>`;
-}
-function importFoot(id) {
-  const review = !!IMP.analysis;
-  const label = IMP.busy ? appH(review ? "m991" : "m973") : appH(review ? "m975" : "m420");
-  const disabled = IMP.busy ? "disabled" : "";
-  return `<button class="btn ghost" data-act="app-open" data-id="${esc(id)}" ${disabled}>${icon("chevL", 14)} ${appH("m064")}</button>` +
-    (review ? `<button class="btn ghost" data-act="app-import-local" data-id="${esc(id)}" ${disabled}>${appH("m976")}</button>` : "") +
-    `<div class="spacer"></div><button class="btn primary" id="imp-btn" data-act="app-import-local-submit" data-id="${esc(id)}" ${disabled}>${icon(review ? "check" : "upload", 15)} ${label}</button>`;
-}
-function importPickerBody(error = "") {
-  return `
-    <div id="imp-err">${error ? `<div class="banner err">${icon("alert", 15)}<span>${esc(error)}</span></div>` : ""}</div>
-    <div class="field"><label>${appH("m406")}</label><input id="imp-file" type="file" class="inp" accept=".deb,.tar.bz2,.tbz2"><div class="f-hint">${appH("m407")} ${appH("m408")}</div></div>
-    ${signatureDrawer("imp-sig-file", appH("m415"))}
-    <div class="banner info">${icon("shield", 15)}<span>${appH("m419")}</span></div>`;
-}
-function importReviewBody() {
-  const a = IMP.analysis;
-  const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(importWarning).join("");
-  const units = Array.isArray(a.units) ? a.units.join(", ") : "";
-  const deps = Array.isArray(a.deps_pkgs) ? a.deps_pkgs.join(", ") : "";
-  const sigNote = a.signature_required && !a.signature_provided
-    ? `<div class="banner ${a.signature_auto_sign ? "info" : "warn"} mb12">${icon(a.signature_auto_sign ? "shield" : "alert", 15)}<span>${appH(a.signature_auto_sign ? "m996" : "m982")}</span></div>`
-    : "";
-  return `
-    <div id="imp-err"></div>
-    <div class="banner info mb12">${icon("check", 15)}<span>${appH("m974")}</span></div>
-    <div class="kv mb12">
-      ${kvRow(appT("m977"), `<span class="mono">${esc(a.filename || "—")}</span>`)}
-      ${kvRow(appT("m398"), `<span class="mono">${fmtBytes(a.size)}</span>`)}
-      ${kvRow("SHA256", `<span class="mono sub">${esc(a.sha256 || "—")}</span>`)}
-      ${kvRow(appT("m978"), esc(fmtTime(a.expires_at)))}
-      ${kvRow(appT("m979"), importSignatureBadge(a))}
-    </div>
-    ${warnings}
-    ${sigNote}
-    <div class="divider"></div>
-    <span class="lbl">${appH("m992")}</span>
-    <div class="f-row mt8">
-      <div class="field"><label>${appH("m409")}</label><input id="imp-ver" class="inp mono" value="${esc(a.version || "")}" placeholder="${appH("m410")}" maxlength="128"></div>
-      <div class="field"><label>${appH("m411")}</label><select id="imp-arch" class="inp">${importArchOptions(a.arch)}</select></div>
-    </div>
-    <div class="field"><label>${appH("m412")}</label><select id="imp-fmt" class="inp" disabled><option value="tar.bz2" ${a.format === "tar.bz2" ? "selected" : ""}>tar.bz2</option><option value="deb" ${a.format === "deb" ? "selected" : ""}>${appH("m413")}</option></select></div>
-    ${signatureDrawer("imp-sig-file", appH("m983"))}
-    <div class="field"><label>systemd units</label><input id="imp-units" class="inp mono" value="${esc(units)}" placeholder="${appH("m416")}"></div>
-    <div class="field"><label>${appH("m417")}</label><input id="imp-deps" class="inp mono" value="${esc(deps)}" placeholder="${appH("m418")}"></div>`;
-}
-function setImportBusy(busy) {
-  IMP.busy = busy;
-  setModalFoot(importFoot(IMP.id));
-  const btn = $("#imp-btn");
-  if (!btn) return;
-  btn.disabled = busy;
-  const review = !!IMP.analysis;
-  btn.innerHTML = `${icon(review ? "check" : "upload", 15)} ${appH(busy ? (review ? "m991" : "m973") : (review ? "m975" : "m420"))}`;
-}
-function openImportLocal(id) {
-  IMP.id = id; IMP.analysis = null; IMP.busy = false; IMP.seq++;
-  openModal(`${icon("download", 18)} ${appH("m405", { id: shortId(id) })}`, importPickerBody(), importFoot(id), { narrow: true });
-}
-async function submitImportLocal(id) {
-  if (IMP.busy || IMP.id !== id) return;
-  const seq = IMP.seq, modal = modalSeq;
-  const fail = m => { const err = $("#imp-err"); if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  if (!IMP.analysis) {
-    const input = $("#imp-file"), file = input && input.files && input.files[0];
-    if (!file) return fail(appT("m421"));
-    if (file.size > 512 * 1024 * 1024) return fail(appT("m988"));
-    const sigInput = $("#imp-sig-file"), sig = sigInput && sigInput.files && sigInput.files[0];
-    if (sig && sig.size > 1024 * 1024) return fail(appT("m989"));
-    const fd = new FormData();
-    fd.append("artifact", file);
-    if (sig) fd.append("signature", sig);
-    setImportBusy(true);
-    try {
-      const analysis = await apiForm(`/apps/${enc(id)}/versions/import-upload`, fd, { timeout: 600000 });
-      if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
-      IMP.analysis = analysis;
-      setModalBody(importReviewBody());
-      setModalFoot(importFoot(id));
-      setImportBusy(false);
-    } catch (e) {
-      if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
-      setImportBusy(false);
-      fail(e.message);
-    }
-    return;
-  }
-
-  const version = val("imp-ver").trim(), arch = val("imp-arch"), format = IMP.analysis.format;
-  if (!version) return fail(appT("m422"));
-  if (!arch) return fail(appT("m990"));
-  const sigInput = $("#imp-sig-file"), sig = sigInput && sigInput.files && sigInput.files[0];
-  if (sig && sig.size > 1024 * 1024) return fail(appT("m989"));
-  const meta = {
-    token: IMP.analysis.token, version, arch, format, lifecycle: "available", capabilities: [],
-    units: splitList(val("imp-units")),
-    deps_pkgs: val("imp-deps").split(/[,，]/).map(x => x.trim()).filter(Boolean),
-    occupies_dac: false, airplay2_enabled: false
-  };
-  setImportBusy(true);
-  try {
-    let v;
-    if (sig) {
-      const fd = new FormData();
-      fd.append("meta", JSON.stringify(meta));
-      fd.append("signature", sig);
-      v = await apiForm(`/apps/${enc(id)}/versions/import-upload/commit`, fd, { timeout: 120000 });
-    } else {
-      v = await api("POST", `/apps/${enc(id)}/versions/import-upload/commit`, meta, { timeout: 120000 });
-    }
-    if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
-    toast(appT("m423", { version: v.version, value: v.arch }), "ok");
-    IMP.analysis = null; IMP.busy = false;
-    openAppModal(id);
-  } catch (e) {
-    if (seq !== IMP.seq || modal !== modalSeq || IMP.id !== id) return;
-    setImportBusy(false);
-    if (e.code === "import_upload_expired" || e.code === "import_upload_token_invalid") {
-      IMP.analysis = null;
-      setModalBody(importPickerBody(e.message));
-      setModalFoot(importFoot(id));
-      return;
-    }
-    fail(e.message);
-  }
-}
-
-/* ---- app create / upload ---- */
-function openCreateApp() {
-  openModal(`${icon("plus", 18)} ${appH("m370")}`, `
-    <div id="ap-err"></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m424")}</label><input id="ap-id" class="inp mono" placeholder="${appH("m425")}" maxlength="64"><div class="f-hint">${appH("m426")}</div></div>
-      <div class="field"><label>${appH("m427")}</label><input id="ap-name" class="inp" placeholder="${appH("m428")}" maxlength="80"></div>
-    </div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m385")}</label><select id="ap-cat" class="inp"><option value="renderer">${appH("m041")}</option><option value="dependency">${appH("m042")}</option><option value="tool">${appH("m043")}</option></select></div>
-      <div class="field"><label>${appH("m937")}</label><select id="ap-origin" class="inp"><option value="self">${appH("m936")}</option><option value="distro">${appH("m934")}</option><option value="vendor">${appH("m935")}</option></select></div>
-      <div class="field"><label>${appH("m388")}</label><select id="ap-channel" class="inp"><option value="stable">stable</option><option value="beta">beta</option><option value="nightly">nightly</option></select></div>
-    </div>
-    <div class="field"><label>${appH("m429")}</label><input id="ap-up" class="inp mono" placeholder="https://…"></div>
-    <div class="field"><label>${appH("m430")}</label><input id="ap-lic" class="inp" placeholder="${appH("m431")}"></div>
-    <div class="field"><label>${appH("compRole")}</label><input id="ap-role" class="inp" maxlength="120" placeholder="${appH("compRole")}"></div>
-    <div class="field"><label>${appH("compArchs")}</label><input id="ap-archs" class="inp mono" maxlength="120" placeholder="x86_64 / arm64 / armhf"></div>
-    <div class="field"><label>${appH("compNotes")}</label><input id="ap-notes" class="inp" maxlength="200"></div>
-    <div class="divider"></div>
-    <div class="field"><label>${appH("m1009")}</label><input id="ap-pkg" class="inp mono" maxlength="80" placeholder="${appH("m1010")}"><div class="f-hint">${appH("m1011")}</div><div class="f-hint">${appH("m1012")}</div><div class="f-hint" id="ap-src-note">${aptDistroNote()}</div></div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary" data-act="app-create-submit">${icon("check", 15)} ${appH("m432")}</button>`, { narrow: true });
-  preloadAptSources();
-}
-// Installer sources keep their own modal, opened from the button next to 添加组件. The create form
-// only borrows their codenames, so it reads the list once to make its hint true.
-function aptSourceDistros() {
-  const out = [];
-  for (const s of S.aptSources || []) {
-    for (const d of s.distros || []) {
-      const v = String(d).toLowerCase();
-      if (!out.includes(v)) out.push(v);
-    }
-  }
-  return out;
-}
-function aptDistroNote() {
-  const distros = aptSourceDistros();
-  return distros.length ? appH("m1014", { list: distros.join(" · ") }) : appH("m1015");
-}
-async function preloadAptSources() {
-  const note = () => { const el = $("#ap-src-note"); if (el) el.innerHTML = aptDistroNote(); };
-  if (!tcManage()) return;
-  if (Array.isArray(S.aptSources)) return note();
-  try {
-    const sources = await api("GET", "/apt-sources");
-    if (!Array.isArray(sources)) throw new Error(appT("m534"));
-    S.aptSources = sources;
-  } catch (e) {
-    return;
-  }
-  note();
-}
-async function submitCreateApp() {
-  const err = $("#ap-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const id = val("ap-id").trim(), name = val("ap-name").trim(), pkg = val("ap-pkg").trim();
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) return fail(appT("m433"));
-  if (!name) return fail(appT("m434"));
-  try {
-    await api("POST", "/apps", { app_id: id, name, category: val("ap-cat"), origin: val("ap-origin"), upstream: val("ap-up").trim(), license: val("ap-lic").trim(), default_channel: val("ap-channel"), maintainer_state: "active", role: val("ap-role").trim(), archs: val("ap-archs").trim(), notes: val("ap-notes").trim() });
-    toast(appT("m435", { id: id }), "ok");
-    if (pkg) {
-      const distros = aptSourceDistros();
-      try {
-        await api("POST", `/apps/${enc(id)}/versions`, {
-          version: "apt", arch: "all", format: "apt", apt_package: pkg,
-          distro_support: distros.length ? distros : ["bookworm", "trixie", "bullseye"], signed: true
-        });
-        toast(appT("m1013", { name: pkg }), "ok");
-      } catch (e2) { toast(appT("m1016", { msg: e2.message }), "err"); }
-    }
-    await refreshCatalog(); openAppModal(id);
-  } catch (e) { fail(e.message); toast(e.message, "err"); }
-}
-const UP = { id: "", busy: false };
-function openUpload(id) {
-  UP.id = id; UP.busy = false;
-  openModal(`${icon("upload", 18)} ${appH("m436", { id: shortId(id) })}`, `
-    <div id="up-err"></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m437")}</label><input id="up-ver" class="inp mono" placeholder="${appH("m438")}" maxlength="40"></div>
-      <div class="field"><label>${appH("m411")}</label><select id="up-arch" class="inp"><option>amd64</option><option>arm64</option><option>armhf</option><option>armv7hf</option></select></div>
-    </div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m439")}</label><select id="up-format" class="inp"><option value="deb">deb</option><option value="rpm">rpm</option><option value="tar">${appH("m440")}</option><option value="binary">${appH("m441")}</option></select></div>
-      <div class="field"><label>${appH("m397")}</label><select id="up-lc" class="inp"><option value="available">${appH("m049")}</option><option value="deprecated">${appH("m050")}</option></select></div>
-    </div>
-    <div class="field"><label>${appH("m442")}</label><input id="up-file" type="file" class="inp"></div>
-    ${signatureDrawer("up-sig", appH("m1001"))}
-    <div class="field"><label>${appH("m444")}</label><input id="up-caps" class="inp mono" placeholder="airplay, raop"></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m445")}</label><input id="up-units" class="inp mono" placeholder="shairport-sync.service"></div>
-      <div class="field"><label>${appH("m446")}</label><input id="up-deps" class="inp mono" placeholder="libasound2, avahi-daemon"></div>
-    </div>
-    <div class="f-row mb12">
-      <label class="switch"><input type="checkbox" id="up-dac"><span class="track"></span><span class="sw-lbl">${appH("m447")}</span></label>
-      <label class="switch"><input type="checkbox" id="up-ap2"><span class="track"></span><span class="sw-lbl">${appH("m448")}</span></label>
-    </div>
-    <div class="banner info">${icon("shield", 15)}<span>${appH("m449")}</span></div>`,
-    `<button class="btn ghost" data-act="app-open" data-id="${esc(id)}">${icon("chevL", 14)} ${appH("m064")}</button><div class="spacer"></div><button class="btn primary" data-act="up-submit" id="up-btn">${icon("upload", 15)} ${appH("m450")}</button>`, { narrow: true });
-}
-async function submitVersion() {
-  if (UP.busy) return;
-  const err = $("#up-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const version = val("up-ver").trim(), arch = val("up-arch");
-  const f = $("#up-file"), file = f && f.files && f.files[0];
-  if (!version) return fail(appT("m451"));
-  if (!file) return fail(appT("m452"));
-  const meta = {
-    version, arch, format: val("up-format"), lifecycle: val("up-lc") || "available",
-    capabilities: splitList(val("up-caps")), units: splitList(val("up-units")), deps_pkgs: splitList(val("up-deps")),
-    occupies_dac: checked("up-dac"), airplay2_enabled: checked("up-ap2")
-  };
-  const fd = new FormData();
-  fd.append("meta", JSON.stringify(meta));
-  fd.append("artifact", file, file.name);
-  const sf = $("#up-sig"), sig = sf && sf.files && sf.files[0];
-  if (sig) fd.append("signature", sig, sig.name);
-  UP.busy = true;
-  const btn = $("#up-btn"); if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin">${icon("refresh", 15)}</span> ${appH("m453")}`; }
-  try {
-    await apiForm(`/apps/${enc(UP.id)}/versions`, fd, { timeout: 120000 });
-    toast(appT("m454", { version: version, value: arch }), "ok");
-    const id = UP.id; UP.busy = false;
-    await refreshCatalog(); openAppModal(id);
-  } catch (e) {
-    UP.busy = false; fail(e.message); toast(e.message, "err");
-    if (btn) { btn.disabled = false; btn.innerHTML = `${icon("upload", 15)} ${appH("m450")}`; }
-  }
-}
-async function verBan(ds) {
-  if (!tcManage()) return;
-  const id = ds.id, ver = ds.ver, arch = ds.arch, banned = ds.banned === "1";
-  if (banned) {
-    const ok = await confirmDlg({ title: appT("m455"), message: appT("m456", { id: id, version: ver, value: arch }), okText: appT("m404") });
-    if (!ok) return;
-  }
-  try {
-    await api("POST", `/apps/${enc(id)}/versions/${enc(ver)}/${enc(arch)}/ban`, { banned });
-    const v = APPV.versions.find(x => x.version === ver && x.arch === arch); if (v) v.banned = banned;
-    if ($(".modal") && APPV.id === id) setModalBody(appModalBody());
-    toast(banned ? appT("m457") : appT("m458"), "ok");
-  } catch (e) { toast(e.message, "err"); }
-}
-async function verDel(ds) {
-  if (!tcManage()) return;
-  const id = ds.id, ver = ds.ver, arch = ds.arch;
-  const ok = await confirmDlg({ title: appT("m1006", { version: ver, arch: arch }), message: appT("m1007"), okText: appT("m531") });
-  if (!ok) return;
-  try {
-    await api("DELETE", `/apps/${enc(id)}/versions/${enc(ver)}/${enc(arch)}`);
-    APPV.versions = APPV.versions.filter(v => !(v.version === ver && v.arch === arch));
-    if ($(".modal") && APPV.id === id) setModalBody(appModalBody());
-    toast(appT("m1008", { version: ver, arch: arch }), "ok");
-    refreshCatalog().catch(() => {});
-  } catch (e) { toast(e.message, "err"); }
-}
-async function verLifecycle(ds, lc) {
-  if (!tcManage()) return;
-  const id = ds.id, ver = ds.ver, arch = ds.arch;
-  try {
-    await api("POST", `/apps/${enc(id)}/versions/${enc(ver)}/${enc(arch)}/lifecycle`, { lifecycle: lc });
-    const v = APPV.versions.find(x => x.version === ver && x.arch === arch); if (v) v.lifecycle = lc;
-    toast(appT("m459", { value: ({ available: appT("m049"), deprecated: appT("m050"), revoked: appT("m051") })[lc] || lc }), "ok");
-  } catch (e) { toast(e.message, "err"); if ($(".modal") && APPV.id === id) setModalBody(appModalBody()); }
-}
-async function setAppOrigin(id, origin) {
-  if (!tcManage()) return;
-  try {
-    const app = await api("PATCH", `/apps/${enc(id)}`, { origin });
-    if (APPV.app) APPV.app = app;
-    toast(appT("m940"), "ok");
-    refreshCatalog().catch(() => {});
-  } catch (e) { toast(e.message, "err"); if ($(".modal") && APPV.id === id) setModalBody(appModalBody()); }
-}
-
-/* ================= BOM ================= */
-function paintBoms() {
-  const el = $("#cat-boms"); if (!el) return;
-  const list = S.boms.filter(b => hit(b.bom_id, b.role, b.status)).sort((a, b) => a.bom_id === b.bom_id ? b.version - a.version : String(a.bom_id).localeCompare(String(b.bom_id)));
-  if (!list.length) {
-    el.innerHTML = empty("layers", S.boms.length ? appT("m460") : appT("m461"),
-      S.boms.length || !tcManage() ? "" : `<button class="btn primary" data-act="bom-new">${icon("plus", 15)} ${appH("m373")}</button>`);
-    return;
-  }
-  const manage = tcManage();
-  el.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>BOM</th><th>${appH("m462")}</th><th>${appH("m048")}</th><th>${appH("m463")}</th><th>${appH("m464")}</th>${manage ? `<th>${appH("m399")}</th>` : ""}</tr></thead><tbody>` +
-    list.map(b => `<tr>
-      <td class="cell-mono">${esc(b.bom_id)}<span class="txt-faint">@</span><span class="txt-info">${b.version}</span></td>
-      <td>${esc(b.role || "—")}</td>
-      <td class="cell-mono sub">${appH("m468", { count: appN((b.apps || []).length) })}</td>
-      <td>${b.status === "published" ? badge(appT("m465"), "ok") : badge(appT("m466"), "warn")}</td>
-      <td class="sub nowrap">${ago(b.updated_at || b.created_at)}</td>
-      ${manage ? `<td class="acts">
-        <button class="btn ghost xs" data-act="bom-edit" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${icon("edit", 12)} ${appH("m469")}</button>
-        <button class="btn ghost xs" data-act="bom-validate" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m470")}</button>
-        ${b.status !== "published" ? `<button class="btn primary xs" data-act="bom-publish" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m467")}</button>` : ""}
-        <button class="btn ghost xs" data-act="bom-history" data-id="${esc(b.bom_id)}" title="${appH("m471")}">${icon("audit", 12)} ${appH("m472")}</button>
-        <button class="btn ghost xs" data-act="bom-export" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m473")}">${icon("download", 12)}</button>
-        <button class="btn ghost xs" data-act="bom-rollback" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m474")}">${icon("undo", 12)}</button>
-        <button class="btn danger xs" data-act="bom-delete" data-id="${esc(b.bom_id)}" title="${appH("m1017")}" aria-label="${appH("m1017")}">${icon("trash", 12)}</button>
-      </td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
-}
-const BOMH = { id: "", versions: [] };
-async function openBomHistory(id) {
-  BOMH.id = id; BOMH.versions = [];
-  openModal(`${icon("audit", 18)} ${appH("m475", { id: id })}`, empty("refresh", appT("m476"), "", true),
-    `<div class="spacer"></div><button class="btn primary" data-act="modal-close">${appH("m040")}</button>`);
-  try {
-    const vs = await api("GET", `/boms/${enc(id)}/versions`);
-    BOMH.versions = Array.isArray(vs) ? vs : [];
-  } catch (e) { closeModal(); toast(e.message, "err"); return; }
-  if (!$(".modal") || BOMH.id !== id) return;
-  setModalBody(bomHistoryHtml());
-}
-function bomHistoryHtml() {
-  const vs = BOMH.versions;
-  if (!vs.length) return empty("layers", appT("m477"));
-  return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${appH("m395")}</th><th>${appH("m463")}</th><th>${appH("m048")}</th><th>${appH("m464")}</th><th class="u-right">${appH("m399")}</th></tr></thead><tbody>` +
-    vs.map(b => `<tr>
-      <td class="cell-mono">v<span class="txt-info">${b.version}</span></td>
-      <td>${b.status === "published" ? badge(appT("m465"), "ok") : badge(appT("m466"), "warn")}</td>
-      <td class="cell-mono sub">${appH("m468", { count: appN((b.apps || []).length) })}</td>
-      <td class="sub nowrap">${ago(b.updated_at || b.created_at)}</td>
-      <td class="acts">
-        <button class="btn ghost xs" data-act="bom-hist" data-do="edit" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${icon("edit", 12)} ${appH("m469")}</button>
-        <button class="btn ghost xs" data-act="bom-hist" data-do="validate" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m470")}</button>
-        ${b.status !== "published" ? `<button class="btn primary xs" data-act="bom-hist" data-do="publish" data-id="${esc(b.bom_id)}" data-ver="${b.version}">${appH("m467")}</button>` : ""}
-        <button class="btn ghost xs" data-act="bom-hist" data-do="export" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m473")}">${icon("download", 12)}</button>
-        <button class="btn ghost xs" data-act="bom-hist" data-do="rollback" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m474")}">${icon("undo", 12)} ${appH("m478")}</button>
-        <button class="btn danger xs" data-act="bom-ver-delete" data-id="${esc(b.bom_id)}" data-ver="${b.version}" title="${appH("m1020", { version: b.version })}" aria-label="${appH("m1020", { version: b.version })}">${icon("trash", 12)}</button>
-      </td></tr>`).join("") + `</tbody></table></div>`;
-}
-function bomHistAct(ds) {
-  closeModal();
-  const d = { id: ds.id, ver: ds.ver };
-  if (ds.do === "edit") return openBomEditor(ds.id, ds.ver);
-  if (ds.do === "validate") return bomValidate(d);
-  if (ds.do === "publish") return bomPublish(d);
-  if (ds.do === "export") return bomExport(d);
-  if (ds.do === "rollback") return bomRollback(d);
-}
-function reportHtml(rep) {
-  const errs = (rep && rep.errors) || [], warns = (rep && rep.warnings) || [];
-  let h = `<div class="report">`;
-  if (!errs.length && !warns.length) h += `<div class="line ok">${icon("check", 14)}<span>${appH("m479")}</span></div>`;
-  errs.forEach(x => h += `<div class="line err">${icon("alert", 14)}<span>${esc(x)}</span></div>`);
-  warns.forEach(x => h += `<div class="line warn">${icon("info", 14)}<span>${esc(x)}</span></div>`);
-  return h + `</div>`;
-}
-function showBomReport(title, rep) {
-  const el = $("#bom-report");
-  if (el) el.innerHTML = `<section class="card mt16"><div class="sec-head"><div class="sec-title">${icon("shield", 16)} ${esc(title)}</div><div class="spacer"></div><button class="icon-btn" data-act="bom-report-close" aria-label="${appH("m040")}">${icon("x", 16)}</button></div>${reportHtml(rep)}</section>`;
-  else openModal(`${icon("shield", 18)} ${esc(title)}`, reportHtml(rep), `<div class="spacer"></div><button class="btn primary" data-act="modal-close">${appH("m040")}</button>`, { narrow: true });
-}
-async function bomValidate(ds) {
-  try {
-    const rep = await api("POST", `/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/validate?arch=amd64`);
-    showBomReport(appT("m480", { id: ds.id, version: ds.ver }), rep);
-    toast((rep && rep.errors && rep.errors.length) ? appT("m481") : appT("m482"), (rep && rep.errors && rep.errors.length) ? "warn" : "ok");
-  } catch (e) { toast(e.message, "err"); }
-}
-async function bomPublish(ds) {
-  const ok = await confirmDlg({ title: appT("m483"), message: appT("m484", { id: ds.id, version: ds.ver }), okText: appT("m467"), danger: false });
-  if (!ok) return;
-  try {
-    const r = await api("POST", `/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/publish?arch=amd64`);
-    toast(appT("m485", { id: ds.id, version: ds.ver }), "ok");
-    showBomReport(appT("m486", { id: ds.id, version: ds.ver }), r && r.report);
-    await refreshCatalog();
-  } catch (e) {
-    toast(e.message, "err");
-    if (e.data && e.data.report) showBomReport(appT("m487", { id: ds.id, version: ds.ver }), e.data.report);
-  }
-}
-function openBomImport() {
-  openModal(`${icon("upload", 18)} ${appH("m488")}`, `
-    <div id="bi-err"></div>
-    <div class="field"><label>${appH("m489")}</label><input id="bi-file" type="file" class="inp" data-change="bi-file" accept=".json,application/json"></div>
-    <div class="field"><label>BOM JSON *</label><textarea id="bi-json" class="inp" rows="12" placeholder='{"bom_id":"hifi-default","role":"renderer","apps":[{"app_id":"shairport-sync","version":"4.3.2"}]}'></textarea><div class="f-hint">${appH("m490")}</div></div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary" data-act="bom-import-submit">${icon("upload", 15)} ${appH("m372")}</button>`, { narrow: true });
-}
-async function submitBomImport() {
-  const err = $("#bi-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  let obj;
-  try { obj = JSON.parse(val("bi-json")); } catch (e) { return fail(appT("m491") + e.message); }
-  const bom = obj && obj.bom && typeof obj.bom === "object" ? obj.bom : obj;
-  if (!bom || !bom.bom_id) return fail(appT("m492"));
-  try {
-    const b = await api("POST", "/boms/import", { bom });
-    toast(appT("m493", { id: b.bom_id, version: b.version }), "ok");
-    closeModal(); await refreshCatalog();
-  } catch (e) { fail(e.message); toast(e.message, "err"); }
-}
-async function bomExport(ds) { await download(`/boms/${enc(ds.id)}/versions/${enc(ds.ver)}/export`, `${ds.id}@${ds.ver}.json`); }
-async function bomRollback(ds) {
-  const ok = await confirmDlg({ title: appT("m495"), message: appT("m496", { id: ds.id, version: ds.ver }), okText: appT("m497"), danger: false });
-  if (!ok) return;
-  try {
-    const b = await api("POST", `/boms/${enc(ds.id)}/rollback`, { version: Number(ds.ver) });
-    toast(appT("m498", { id: ds.id, version: ds.ver, version2: b && b.version }), "ok");
-    await refreshCatalog();
-  } catch (e) { toast(e.message, "err"); }
-}
-// bomDelete removes a whole template. The server refuses while a terminal, an
-// unfinished job or an open rollout still references it, and that refusal is what
-// the toast reports, so nothing here tries to predict it.
-async function bomDelete(ds) {
-  if (!tcManage()) return;
-  const ok = await confirmDlg({ title: appT("m1017"), message: appT("m1018", { id: ds.id }), okText: appT("m531"), danger: true });
-  if (!ok) return;
-  try {
-    await api("DELETE", `/boms/${enc(ds.id)}`);
-    if ($(".modal") && BOMH.id === ds.id) closeModal();
-    toast(appT("m1019", { id: ds.id }), "ok");
-    refreshCatalog().catch(() => {});
-  } catch (e) { toast(e.message, "err"); }
-}
-// bomDeleteVersion drops one entry from the history. The version the fleet is
-// bound to is refused server-side, so the row simply stays when that happens.
-async function bomDeleteVersion(ds) {
-  if (!tcManage()) return;
-  const ok = await confirmDlg({ title: appT("m1020", { version: ds.ver }), message: appT("m1021", { id: ds.id, version: ds.ver }), okText: appT("m531"), danger: true });
-  if (!ok) return;
-  try {
-    await api("DELETE", `/boms/${enc(ds.id)}/versions/${enc(ds.ver)}`);
-    if (BOMH.id === ds.id) {
-      BOMH.versions = BOMH.versions.filter(v => String(v.version) !== String(ds.ver));
-      if ($(".modal")) {
-        if (BOMH.versions.length) setModalBody(bomHistoryHtml());
-        else closeModal();
-      }
-    }
-    toast(appT("m1022", { id: ds.id, version: ds.ver }), "ok");
-    refreshCatalog().catch(() => {});
-  } catch (e) { toast(e.message, "err"); }
-}
-
-/* ---- BOM editor ---- */
-const BOMD = { id: "", isNew: true, version: 0, busy: false };
-async function openBomEditor(id, ver) {
-  Object.assign(BOMD, { id: id || "", isNew: !id, version: 0, busy: false });
-  let b = null;
-  if (id) {
-    openModal(`${icon("layers", 18)} ${appH("m499", { id: shortId(id) })}`, empty("refresh", appT("m500"), "", true), "");
-    try { b = await api("GET", `/boms/${enc(id)}/versions/${enc(ver)}`); } catch (e) { closeModal(); toast(e.message, "err"); return; }
-    if (!$(".modal")) return;
-    BOMD.version = b.version;
-  }
-  const rows = b && (b.apps || []).length ? b.apps.map(a => ({ app_id: a.app_id || "", version: a.version || "", channel: a.channel || "" })) : [{ app_id: "", version: "", channel: "" }];
-  const vars = b && b.variables ? JSON.stringify(b.variables, null, 2) : "{}";
-  const units = b ? (b.units_enabled || []).join(", ") : "";
-  const body = `
-    <div id="bom-ed-err"></div>
-    <div class="f-row">
-      <div class="field"><label>BOM ID *</label><input id="b-id" class="inp mono" maxlength="64" placeholder="${appH("m503")}" value="${esc(b ? b.bom_id : "")}" ${b ? "disabled" : ""}></div>
-      <div class="field"><label>${appH("m462")}</label><input id="b-role" class="inp" maxlength="40" placeholder="${appH("m504")}" value="${esc(b ? b.role || "" : "")}"></div>
-    </div>
-    <div class="banner violet">${icon("info", 15)}<span>${appH("m505")}${b ? appH("m501", { version: b.version, version2: b.version + 1 }) : appH("m502")}${appH("m506")}</span></div>
-    <div class="m-sec"><span class="lbl">${appH("m507")}</span>
-      <datalist id="app-ids">${S.apps.map(a => `<option value="${esc(a.app_id)}">${esc(a.name || "")}</option>`).join("")}</datalist>
-      <div id="bom-rows">${bomRowsHtml(rows)}</div>
-      <button class="btn ghost sm" data-act="bom-row-add">${icon("plus", 13)} ${appH("m508")}</button>
-    </div>
-    <div class="m-sec"><span class="lbl">${appH("m509")}</span>
-      <div class="field"><textarea id="b-vars" class="inp" rows="5">${esc(vars)}</textarea><div class="f-hint">${appH("m510")}</div></div>
-    </div>
-    <div class="m-sec"><span class="lbl">${appH("m511")}</span>
-      <div class="field"><input id="b-units" class="inp mono" placeholder="shairport-sync.service, upmpdcli.service" value="${esc(units)}"></div>
-    </div>
-    <div id="bom-ed-report"></div>`;
-  const foot = `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div>` +
-    `<button class="btn ghost" data-act="bom-validate-ed">${icon("shield", 14)} ${appH("m512")}</button>` +
-    `<button class="btn ghost" data-act="bom-save-ed">${icon("check", 14)} ${appH("m513")}</button>` +
-    `<button class="btn primary" data-act="bom-publish-ed">${icon("send", 14)} ${appH("m514")}</button>`;
-  if (b) { setModalBody(body); setModalFoot(foot); }
-  else openModal(`${icon("plus", 18)} ${appH("m373")}`, body, foot);
-}
-function bomRowsHtml(rows) {
-  return rows.map((r, i) => `<div class="bom-row" data-i="${i}">
-    <div class="bom-src-row">
-      <input class="inp mono b-app bom-src-app" list="app-ids" placeholder="${appH("m383")}" value="${esc(r.app_id)}">
-      <select class="inp b-ch bom-src-ch">
-        ${["", "stable", "beta", "nightly"].map(c => `<option value="${c}" ${r.channel === c ? "selected" : ""}>${c || appH("m378")}</option>`).join("")}
-      </select>
-    </div>
-    <input class="inp mono b-ver" placeholder="${appH("m515")}" value="${esc(r.version)}">
-    <button class="row-del" data-act="bom-row-del" data-i="${i}" title="${appH("m516")}" aria-label="${appH("m516")}">${icon("x", 14)}</button>
-  </div>`).join("");
-}
-function readBomRows() {
-  return $$("#bom-rows .bom-row").map(row => ({
-    app_id: ($(".b-app", row) || {}).value || "",
-    version: ($(".b-ver", row) || {}).value || "",
-    channel: ($(".b-ch", row) || {}).value || ""
-  }));
-}
-function collectBomRows() {
-  return readBomRows().filter(r => r.app_id.trim()).map(r => {
-    const o = { app_id: r.app_id.trim() };
-    if (r.version.trim()) o.version = r.version.trim();
-    if (r.channel) o.channel = r.channel;
-    return o;
-  });
-}
-function bomRowAdd() { const rows = readBomRows(); rows.push({ app_id: "", version: "", channel: "" }); const el = $("#bom-rows"); if (el) el.innerHTML = bomRowsHtml(rows); }
-function bomRowDel(i) { const rows = readBomRows(); rows.splice(i, 1); if (!rows.length) rows.push({ app_id: "", version: "", channel: "" }); const el = $("#bom-rows"); if (el) el.innerHTML = bomRowsHtml(rows); }
-async function bomSave(silent) {
-  const err = $("#bom-ed-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; throw new Error(m); };
-  const id = BOMD.isNew ? val("b-id").trim() : BOMD.id;
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) fail(appT("m517"));
-  const apps = collectBomRows();
-  if (!apps.length) fail(appT("m518"));
-  let variables = {};
-  const rawVars = val("b-vars").trim();
-  if (rawVars) {
-    let obj; try { obj = JSON.parse(rawVars); } catch (e) { fail(appT("m519") + e.message); }
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) fail(appT("m520"));
-    for (const k of Object.keys(obj)) variables[k] = String(obj[k] ?? "");
-  }
-  const payload = { bom_id: id, role: val("b-role").trim(), apps, variables, units_enabled: splitList(val("b-units")) };
-  const b = await api("POST", "/boms", payload);
-  BOMD.id = b.bom_id; BOMD.version = b.version; BOMD.isNew = false;
-  const idEl = $("#b-id"); if (idEl) { idEl.value = b.bom_id; idEl.disabled = true; }
-  if (!silent) { toast(appT("m521", { id: b.bom_id, version: b.version }), "ok"); closeModal(); await refreshCatalog(); }
-  return b;
-}
-async function bomValidateEd() {
-  if (BOMD.busy) return; BOMD.busy = true;
-  try {
-    const b = await bomSave(true);
-    const rep = await api("POST", `/boms/${enc(b.bom_id)}/versions/${b.version}/validate?arch=amd64`);
-    const el = $("#bom-ed-report"); if (el) el.innerHTML = `<span class="lbl">${appH("m522", { version: b.version })}</span>` + reportHtml(rep);
-    toast((rep && rep.errors && rep.errors.length) ? appT("m523", { version: b.version }) : appT("m524", { version: b.version }), (rep && rep.errors && rep.errors.length) ? "warn" : "ok");
-    await refreshCatalog();
-  } catch (e) { toast(e.message, "err"); }
-  finally { BOMD.busy = false; }
-}
-async function bomPublishEd() {
-  if (BOMD.busy) return; BOMD.busy = true;
-  try {
-    const b = await bomSave(true);
-    try {
-      const r = await api("POST", `/boms/${enc(b.bom_id)}/versions/${b.version}/publish?arch=amd64`);
-      toast(appT("m525", { id: b.bom_id, version: b.version }), "ok");
-      closeModal(); await refreshCatalog();
-      showBomReport(appT("m486", { id: b.bom_id, version: b.version }), r && r.report);
-    } catch (e) {
-      toast(e.message, "err");
-      const el = $("#bom-ed-report");
-      if (el) el.innerHTML = `<span class="lbl">${appH("m526", { version: b.version })}</span>` + reportHtml(e.data && e.data.report);
-      await refreshCatalog();
-    }
-  } catch (e) { toast(e.message, "err"); }
-  finally { BOMD.busy = false; }
-}
-
-/* ================= APT SOURCE MANAGEMENT ================= */
-// Sources are a sibling entry next to 添加组件, not a card of their own: they only matter when a
-// component is added, so the page keeps one small button and the modal keeps the whole form.
-function aptSourceRows() {
-  const list = S.aptSources || [];
-  if (!list.length) return empty("globe", appT("m527"), "", true);
-  return list.map(s => `<div class="key-row">
-    <div class="key-ic">${icon("globe", 16)}</div>
-    <div class="key-info">
-      <div class="key-name">${esc(s.name)} ${(s.distros || []).length ? s.distros.map(d => badge(d, "info")).join(" ") : badge(appT("m528"), "info")}</div>
-      <div class="key-fp">${esc(s.url)} · ${esc(s.components || "main")}</div>
-      <div class="key-meta">${s.key_url ? appH("m529") + esc(s.key_url) : appH("m530")}</div>
-    </div>${tcManage() ? `<button class="row-del" data-act="apt-src-del" data-id="${esc(s.id)}" title="${appH("m531")}">${icon("trash", 15)}</button>` : ""}
-  </div>`).join("");
-}
-async function openAptSources() {
-  openModal(`${icon("globe", 18)} ${appH("m532")}`, empty("refresh", appT("m533"), "", true),
-    `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`,
-    // The settings 组件与软件包 card lists the same registry inline; refresh it
-    // once the editor closes so the two views never disagree.
-    { onClose: () => { if (typeof settingsRefreshAptSources === "function" && typeof settingsHere === "function" && settingsHere()) void settingsRefreshAptSources(); } });
-  const root = $("#modal-root .modal");
-  try {
-    const sources = await api("GET", "/apt-sources");
-    if ($("#modal-root .modal") !== root) return;
-    if (!Array.isArray(sources)) throw new Error(appT("m534"));
-    S.aptSources = sources;
-    const manage = tcManage();
-    setModalBody(`
-    <div id="apt-src-err"></div>
-    <div id="apt-src-list">${aptSourceRows()}</div>
-    ${manage ? `
-    <div class="f-row mt12">
-      <div class="field"><label>${appH("m427")}</label><input id="apt-src-name" class="inp" maxlength="80" placeholder="${appH("m535")}"></div>
-      <div class="field"><label>${appH("m536")}</label><input id="apt-src-distros" class="inp mono" placeholder="${appH("m537")}"></div>
-    </div>
-    <div class="field"><label>${appH("m538")}</label><input id="apt-src-url" class="inp mono" placeholder="https://…/debian/"></div>
-    <div class="f-row">
-      <div class="field"><label>${appH("m539")}</label><input id="apt-src-comp" class="inp mono" placeholder="${appH("m540")}"></div>
-      <div class="field"><label>${appH("m541")}</label><input id="apt-src-key" class="inp mono" placeholder="${appH("m542")}"></div>
-    </div>` : ""}
-    <div class="banner info">${icon("info", 15)}<span>${appH("m543")}</span></div>`);
-    setModalFoot(`<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>${manage ? `<div class="spacer"></div><button class="btn primary" data-act="apt-src-add">${icon("plus", 15)} ${appH("m544")}</button>` : ""}`);
-  } catch (e) {
-    if ($("#modal-root .modal") !== root) return;
-    setModalBody(empty("alert", appT("m545") + e.message, `<button class="btn" data-act="apt-sources">${appH("m546")}</button>`, true));
-  }
-}
-async function reloadAptSources() {
-  const list = $("#apt-src-list"); if (!list) return;
-  const sources = await api("GET", "/apt-sources");
-  if (!Array.isArray(sources)) throw new Error(appT("m534"));
-  S.aptSources = sources;
-  if ($("#apt-src-list") === list) list.innerHTML = aptSourceRows();
-}
-async function submitAptSource() {
-  if (!tcManage()) return;
-  const err = $("#apt-src-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const name = val("apt-src-name").trim(), url = val("apt-src-url").trim();
-  if (!name) return fail(appT("m547"));
-  if (!/^https?:\/\//.test(url)) return fail(appT("m548"));
-  try {
-    await api("POST", "/apt-sources", {
-      name, url, components: val("apt-src-comp").trim(), key_url: val("apt-src-key").trim(),
-      distros: splitList(val("apt-src-distros")).map(d => d.toLowerCase())
-    });
-    toast(appT("m549", { name: name }), "ok");
-    for (const id of ["apt-src-name", "apt-src-url", "apt-src-comp", "apt-src-key", "apt-src-distros"]) {
-      const el = $("#" + id); if (el) el.value = "";
-    }
-    await reloadAptSources();
-  } catch (e) { fail(e.message); }
-}
-async function aptSrcDel(id) {
-  if (!tcManage()) return;
-  const root = $("#modal-root .modal"), list = $("#apt-src-list");
-  const s = (S.aptSources || []).find(x => x.id === id);
-  const ok = await confirmDlg({ title: appT("m550"), message: appT("m551", { name: s ? s.name : id }), okText: appT("m531") });
-  if (!ok) return;
-  try {
-    await api("DELETE", `/apt-sources/${enc(id)}`);
-    toast(appT("m552"), "ok");
-    if ($("#modal-root .modal") !== root || $("#apt-src-list") !== list) return;
-    await reloadAptSources();
-  } catch (e) { toast(e.message, "err"); }
-}
+/* ---- job drawer (stays eager: the overview strip and the terminal both open it) ---- */
 const jobNodes = j => (Array.isArray(j.node_ids) && j.node_ids.length) ? j.node_ids : (j.node_id ? [j.node_id] : []);
 function currentPhase(j) {
   const ph = j.phases || [];
@@ -3536,7 +2220,7 @@ async function jobAdvance(id) {
     const j = await api("POST", `/jobs/${enc(id)}/advance`);
     const st = jobState(j);
     toast(st === "waiting_idle" ? appT("m570") : appT("m571", { value: JOB_ZH[st] || st }), st === "waiting_idle" ? "info" : "ok");
-    await repaintJob(id); refreshTerminalCenter();
+    await repaintJob(id); if (typeof refreshTerminalCenter === "function") refreshTerminalCenter();
   } catch (e) { toast(e.message, "err"); }
 }
 async function jobRbComplete(id) {
@@ -3545,7 +2229,7 @@ async function jobRbComplete(id) {
   try {
     await api("POST", `/jobs/${enc(id)}/rollback-complete`, { recovered: true });
     toast(appT("m574"), "ok");
-    await repaintJob(id); refreshTerminalCenter();
+    await repaintJob(id); if (typeof refreshTerminalCenter === "function") refreshTerminalCenter();
   } catch (e) { toast(e.message, "err"); }
 }
 
@@ -3828,417 +2512,16 @@ async function updRetry(id) {
   } catch (e) { toast(e.message, "err"); }
 }
 
-/* ================= KEYS & LICENSE ================= */
-function shellKeys() {
-  return `<div class="grid cols-2">
-      <section class="card stagger" style="--i:0" id="lic-card"></section>
-      <section class="card stagger" style="--i:1" id="gpg-card"></section>
-    </div>
-    <div class="banner info mt16">${icon("server", 16)}<span>${appH("m682")}</span><button class="btn ghost sm" data-act="tc-goto">${appH("m683")}</button></div>`;
-}
-async function refreshKeys() {
-  // The seat summary rides the console-wide single-flight /nodes reader so a repaint and the
-  // loader cannot send the same request twice.
-  const [lic, keys, nodes] = await Promise.all([
-    readLicense().catch(() => null),
-    api("GET", "/keys").catch(() => []),
-    readNodes().catch(() => [])
-  ]);
-  S.license = lic; S.keys = Array.isArray(keys) ? keys : []; S.nodes = Array.isArray(nodes) ? nodes : [];
-  paintLicense(); paintKeys();
-}
-function seatsHtml(used, seats) {
-  const pct = seats > 0 ? clamp(used / seats * 100, 0, 100) : 0;
-  return `<div class="seats"><div class="s-top"><span>${appH("m358")}</span><span class="mono">${esc(typeof (used) === "number" ? appN(used) : (used))} / ${esc(typeof (seats || "∞") === "number" ? appN(seats || "∞") : (seats || "∞"))}</span></div><div class="seat-bar"><div class="seat-fill ${seats && used > seats ? "over" : ""}" style="width:${pct}%"></div></div></div>`;
-}
-function paintLicense() {
-  const el = $("#lic-card"); if (!el) return;
-  const lic = S.license;
-  const used = S.nodes.filter(n => n.authorized && !n.local).length;
-  const builtin = Number(lic && lic.builtin_seats) || 3;
-  const activated = !!(lic && lic.status === "activated");
-  const expired = !!(lic && lic.status === "expired");
-  const seats = activated ? (Number(lic.effective_seats) || builtin) : builtin;
-  let h = secHead(`${icon("shield", 17)} ${appH("m430")}`);
-  h += `<div class="mb12">${activated ? badge(appT("m694"), "ok") : expired ? badge(appT("m695"), "err") : badge(appT("m687"), "ok")}</div>`;
-  h += seatsHtml(used, seats);
-  if (expired) h += `<div class="banner warn mt16">${icon("alert", 15)}<span>${appH("m702", { count: builtin })}</span></div>`;
-  else if (activated) h += `<div class="banner info mt16">${icon("shield", 15)}<span>${appH("m957", { count: seats })}</span></div>`;
-  else h += `<div class="banner info mt16">${icon("shield", 15)}<span>${appH("m693", { count: builtin })}</span></div>`;
-  if (activated || expired) {
-    h += `<div class="kv mt16">` +
-      kvRow(appT("m696"), `<span class="mono">${esc(lic.key || "—")}</span>`) +
-      kvRow(appT("m697"), esc(lic.account || "—")) +
-      kvRow(appT("m698"), `<span class="mono">${esc(typeof (lic.seats || "∞") === "number" ? appN(lic.seats || "∞") : (lic.seats || "∞"))}</span>`) +
-      kvRow(appT("m699"), fmtTime(lic.activated_at)) +
-      kvRow(appT("m700"), lic.expires_at ? fmtTime(lic.expires_at) : appH("m701")) +
-      `</div>`;
-  }
-  h += `<details class="settings-advanced mt16"><summary>${appH("m954")}</summary>
-    <div class="f-hint">${appH("m955")}</div>
-    <div class="acts mt8">${activated ? `<button class="btn ghost sm" data-act="lic-receipt">${icon("download", 14)} ${appH("m684")}</button>` : ""}<button class="btn violet sm" data-act="lic-open">${icon("key", 14)} ${activated ? appH("m685") : appH("m686")}</button></div>
-  </details>`;
-  el.innerHTML = h;
-}
-function paintKeys() {
-  const el = $("#gpg-card"); if (!el) return;
-  let h = secHead(`${icon("key", 17)} ${appH("m704")}`, `<button class="btn violet sm" data-act="key-import">${icon("upload", 14)} ${appH("m706")}</button>`);
-  if (!S.keys.length) {
-    h += empty("key", appT("m707"), `<button class="btn violet" data-act="key-import">${icon("upload", 15)} ${appH("m706")}</button>`);
-    h += `<div class="banner info mt16">${icon("shield", 15)}<span>${appH("m708")}</span></div>`;
-  } else {
-    h += S.keys.map(k => `<div class="key-row">
-      <span class="key-ic">${icon("key", 17)}</span>
-      <div class="key-info">
-        <div class="key-name">${esc(k.name || appT("m709"))}</div>
-        <div class="key-fp">${esc(k.fingerprint || "—")}</div>
-        <div class="key-meta">${esc(k.email || "—")} · ${esc(k.algo || "—")} · ${fmtTime(k.created_at)}</div>
-      </div>
-    </div>`).join("");
-  }
-  el.innerHTML = h;
-}
+/* 阶段 D2c: shellKeys/refreshKeys moved into the lazy admin bundle, but the node
+   authorization action is reachable from the terminal tiles and the add-node wizard,
+   so it stays eager and probes the keys refresher before calling it. */
 async function nodeAuth(id, revoke) {
   try {
     await api("POST", `/nodes/${enc(id)}/${revoke ? "revoke" : "authorize"}`);
     toast(revoke ? appT("m363") : appT("m712"), "ok");
-    await refreshCurrent();
+    if (S.view === "keys" && typeof refreshKeys === "function") await refreshKeys();
+    else await refreshCurrent();
   } catch (e) { toast(e.message, "err"); }
-}
-
-/* ---- license activation & GPG ---- */
-function fileToText(input, cb) {
-  const f = input && input.files && input.files[0]; if (!f) return;
-  const r = new FileReader();
-  r.onload = () => cb(String(r.result || ""));
-  r.onerror = () => toast(appT("m713"), "err");
-  r.readAsText(f);
-}
-function openLicenseActivate() {
-  openModal(`${icon("key", 18)} ${appH("m686")}`, `
-    <div id="lic-err"></div>
-    <div class="banner violet">${icon("shield", 15)}<span>${appH("m714")}</span></div>
-    <div class="field"><label>${appH("m715")}</label><input id="lic-pfile" type="file" class="inp" data-change="lic-pfile" accept=".json,application/json"></div>
-    <div class="field"><label>${appH("m716")}</label><textarea id="lic-payload" class="inp" rows="7" placeholder='{"key":"ZEP-XXXX-XXXX","account":"studio@zephyr.hk","seats":8,"expires_at":1893456000}'></textarea></div>
-    <div class="field"><label>${appH("m717")}</label><input id="lic-sfile" type="file" class="inp" data-change="lic-sfile" accept=".asc,.sig,.gpg,.txt"></div>
-    <div class="field"><label>${appH("m718")}</label><textarea id="lic-sig" class="inp" rows="6" placeholder="-----BEGIN PGP SIGNATURE-----&#10;…&#10;-----END PGP SIGNATURE-----"></textarea><div class="f-hint">${appH("m719")}</div></div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn violet" data-act="lic-submit">${icon("check", 15)} ${appH("m720")}</button>`, { narrow: true });
-}
-async function licSubmit() {
-  const err = $("#lic-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const payloadText = val("lic-payload").trim(), sigText = val("lic-sig").trim();
-  if (!payloadText) return fail(appT("m721"));
-  let p; try { p = JSON.parse(payloadText); } catch (e) { return fail(appT("m722") + e.message); }
-  if (!p || !p.key) return fail(appT("m723"));
-  if (!(Number(p.seats) >= 1)) return fail(appT("m724"));
-  try {
-    await api("POST", "/license/activate", { payload_b64: b64utf8(payloadText), sig_b64: b64utf8(sigText) });
-    toast(appT("m725"), "ok");
-    closeModal();
-    // The activation changed the license, so the shared read must not serve the pre-activation body.
-    invalidateLicenseRead();
-    if (S.view === "keys") await refreshKeys(); else await refreshCurrent();
-    globalTick();
-  } catch (e) { fail(e.message); toast(e.message, "err"); }
-}
-function openKeyImport() {
-  openModal(`${icon("upload", 18)} ${appH("m726")}`, `
-    <div id="gpg-err"></div>
-    <div class="field"><label>${appH("m727")}</label><input id="gpg-file" type="file" class="inp" data-change="gpg-file" accept=".asc,.gpg,.pub,.txt"></div>
-    <div class="field"><label>${appH("m728")}</label><textarea id="gpg-armored" class="inp" rows="10" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----&#10;…&#10;-----END PGP PUBLIC KEY BLOCK-----"></textarea><div class="f-hint">${appH("m729")}</div></div>`,
-    `<button class="btn ghost" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn violet" data-act="key-import-submit">${icon("upload", 15)} ${appH("m372")}</button>`, { narrow: true });
-}
-async function keyImportSubmit() {
-  const err = $("#gpg-err");
-  const fail = m => { if (err) err.innerHTML = `<div class="banner err">${icon("alert", 15)}<span>${esc(m)}</span></div>`; };
-  const armored = val("gpg-armored").trim();
-  if (!armored.includes("BEGIN PGP PUBLIC KEY BLOCK")) return fail(appT("m730"));
-  try {
-    const r = await api("POST", "/keys/import", { armored });
-    const n = r && Array.isArray(r.imported) ? r.imported.length : 0;
-    toast(n ? appT("m731", { count: n }) : appT("m732"), "ok");
-    closeModal(); await refreshKeys();
-  } catch (e) { fail(e.message); toast(e.message, "err"); }
-}
-async function keyTrust(id) {
-  const ok = await confirmDlg({ title: appT("m711"), message: appT("m733"), okText: appT("m711"), danger: false });
-  if (!ok) return;
-  try {
-    await api("POST", `/keys/${enc(id)}/trust-root`);
-    toast(appT("m734"), "ok");
-    await refreshKeys();
-  } catch (e) { toast(e.message, "err"); }
-}
-
-/* ================= AUDIT ================= */
-function shellAudit() {
-  return `<section class="card stagger" style="--i:0">
-      ${secHead(`${icon("audit", 17)} ${appH("m068")}`, `<button class="btn ghost sm" data-act="audit-export" data-fmt="csv">${icon("download", 14)} CSV</button><button class="btn ghost sm" data-act="audit-export" data-fmt="json">${icon("download", 14)} JSON</button>`)}
-      <div class="chips mb12" id="au-chips"></div>
-      <div id="au-table"></div>
-    </section>`;
-}
-async function refreshAudit() {
-  const rows = await api("GET", "/audit?limit=200");
-  S.audit = Array.isArray(rows) ? rows : [];
-  paintAudit();
-}
-function auditActionBadge(a) {
-  const s = String(a || "");
-  const k = /delete|revoke|ban|rollback|fail|deny/.test(s) ? "err" : /create|import|activate|authorize|publish|add|register|advance/.test(s) ? "ok" : /update|patch|config|set|trust/.test(s) ? "violet" : "info";
-  return badge(s || "—", k);
-}
-function auditChipsHTML() {
-  const counts = {};
-  S.audit.forEach(r => { counts[r.action] = (counts[r.action] || 0) + 1; });
-  const top = Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 10);
-  return `<button class="chip ${S.auditFilter === "all" ? "active" : ""}" data-act="audit-filter" data-f="all">${appH("m738")} <span class="cnt">${esc(typeof (S.audit.length) === "number" ? appN(S.audit.length) : (S.audit.length))}</span></button>` +
-    top.map(a => `<button class="chip ${S.auditFilter === a ? "active" : ""}" data-act="audit-filter" data-f="${esc(a)}">${esc(a)} <span class="cnt">${esc(typeof (counts[a]) === "number" ? appN(counts[a]) : (counts[a]))}</span></button>`).join("");
-}
-function auditTableHTML() {
-  let list = S.audit.slice();
-  if (S.auditFilter !== "all") list = list.filter(r => r.action === S.auditFilter);
-  list = list.filter(r => hit(r.actor, r.action, r.target, r.detail, r.ip, r.result));
-  list.sort((a, b) => ts(b.at) - ts(a.at));
-  if (!list.length) return empty("audit", S.audit.length ? appT("m739") : appT("m740"), "", true);
-  return `<div class="tbl-wrap audit-tbl"><table class="tbl"><thead><tr><th>${appH("m741")}</th><th>${appH("m742")}</th><th>${appH("m743")}</th><th>${appH("m744")}</th><th>${appH("m299")}</th><th>${appH("m300")}</th></tr></thead><tbody>` +
-    list.map(r => `<tr>
-      <td class="sub nowrap">${fmtTime(r.at)}</td>
-      <td>${esc(r.actor || "—")}<div class="sub mono">${esc(r.ip || "")}</div></td>
-      <td>${auditActionBadge(r.action)}</td>
-      <td><span class="mono audit-target">${esc(r.target || "—")}</span>${r.detail ? `<div class="sub audit-detail">${esc(r.detail)}</div>` : ""}</td>
-      <td>${resultBadge(r.result)}</td>
-      <td class="cell-mono sub">${r.duration_ms != null ? r.duration_ms + " ms" : "—"}</td>
-    </tr>`).join("") + `</tbody></table></div>`;
-}
-function paintAudit() {
-  const chips = $("#au-chips"), tbl = $("#au-table");
-  if (!chips || !tbl) return;
-  chips.innerHTML = auditChipsHTML();
-  tbl.innerHTML = auditTableHTML();
-}
-/* ---- the drawer's own reading of the same log ----
-   The table above stores what the middleware saw: an HTTP verb and a request path.
-   The drawer is the entry an operator actually opens, so it answers what was done,
-   to which device, and how much machine chatter was folded out of the window. */
-const AUD = { rows: [], total: 0, telemetry: 0, filter: "all", loading: false, done: false };
-const AUD_PAGE = 200;
-const AUD_GROUPS = {
-  play: "auditGroupPlay", queue: "auditGroupQueue", device: "auditGroupDevice",
-  library: "auditGroupLibrary", deploy: "auditGroupDeploy", terminal: "auditGroupTerminal",
-  access: "auditGroupAccess", settings: "auditGroupSettings", auth: "auditGroupAuth", other: "auditGroupOther"
-};
-// First match wins, so the specific paths sit above the general ones: without this,
-// a queue skip and a BOM build are both just "POST".
-const AUD_OPS = [
-  [/\/queue\/(next|prev)$/, "queue", "auditOpQueueSkip"],
-  [/\/queue\/jump$/, "queue", "auditOpQueueJump"],
-  [/\/queue\/(enqueue|batch)$/, "queue", "auditOpQueueAdd"],
-  [/\/queue\/remove$/, "queue", "auditOpQueueRemove"],
-  [/\/queue\/move$/, "queue", "auditOpQueueMove"],
-  [/\/queue\/mode$/, "queue", "auditOpQueueSet"],
-  [/\/queue$/, "queue", "auditOpQueueSet"],
-  [/\/play$/, "play", "auditOpPlay"],
-  [/\/(pause|resume|stop|seek)$/, "play", "auditOpPlayControl"],
-  [/\/volume$/, "play", "auditOpVolume"],
-  [/\/sleep$/, "play", "auditOpSleep"],
-  [/\/handoff$/, "play", "auditOpHandoff"],
-  [/\/devices?\/[^/]+\/(activate)$/, "device", "auditOpDeviceActivate"],
-  [/\/devices?\/[^/]+\/(dsp|dsd)$/, "device", "auditOpDeviceSound"],
-  [/\/devices?\//, "device", "auditGroupDevice"],
-  [/\/device$/, "device", "auditOpDeviceSwitch"],
-  [/\/server-endpoint$/, "device", "auditOpEndpoint"],
-  [/\/apt-sources\/apply$/, "terminal", "auditOpPackage"],
-  [/\/play\/pair/, "access", "auditOpPair"],
-  [/\/play\/grants/, "access", "auditOpGrant"],
-  [/\/upgrade$/, "deploy", "auditOpUpgrade"],
-  [/\/(boms|apps|apt-apps|apt-sources|repo)\b/, "deploy", "auditOpPackage"],
-  [/\/(rollouts|jobs|update)\b/, "deploy", "auditOpRollout"],
-  [/\/(mounts|library|tracks|playlists|favorites|covers)\b/, "library", "auditGroupLibrary"],
-  [/\/(keys|license)\b/, "settings", "auditOpKeys"],
-  [/\/alerts\b/, "settings", "auditOpAlerts"],
-  [/\/settings\b/, "settings", "auditGroupSettings"],
-  [/\/ssh\b/, "terminal", "auditOpSSH"],
-  [/\/commands\/[^/]+\/result$/, "terminal", "auditOpCommandResult"],
-  [/\/(discovery|commands)\b/, "terminal", "auditOpNode"],
-  [/\/nodes\/token\b/, "terminal", "auditOpToken"],
-  [/\/(authorize|revoke|restore)$/, "terminal", "auditOpNode"],
-  [/\/nodes\b/, "terminal", "auditOpNode"]
-];
-const AUD_ACTS = { node_auth: ["auth", "auditGroupAuth"], agent_claim: ["terminal", "auditOpNode"], reset: ["settings", "auditOpReset"] };
-function auditPath(r) {
-  const m = String(r && r.detail || "").match(/(\/api\/v\d+\/[^\s]+)/);
-  return m ? m[1].replace(/^\/api\/v\d+/, "") : String(r && r.target || "");
-}
-function auditIsTelemetry(r) {
-  const p = auditPath(r);
-  return /\/(heartbeat|snapshot)$/.test(p) || /^(heartbeat|snapshot)$/.test(String(r && r.action));
-}
-// Rows the drawer folds by default. The server already drops heartbeats and snapshots
-// out of an operations page; what is left here is a terminal retrying with a stale
-// secret, which repeats thousands of times without being an operation either.
-function auditFolded(r) { return AUD.filter !== "telemetry" && (auditIsTelemetry(r) || String(r && r.action) === "node_auth"); }
-function auditKind(r) {
-  const named = AUD_ACTS[String(r && r.action)];
-  if (named) return named;
-  if (auditIsTelemetry(r)) return ["other", "auditTelemetry"];
-  const p = auditPath(r);
-  for (const [re, g, key] of AUD_OPS) if (re.test(p)) return [g, key];
-  return ["other", "auditGroupOther"];
-}
-function auditObject(r) {
-  const t = String(r && r.target || "");
-  const n = t ? S.nodes.find(x => x.node_id === t) : null;
-  if (n) return n.alias || shortId(t);
-  if (/^n-/.test(t) || t === "local") return t === "local" ? appT("auditLocalNode") : shortId(t);
-  const segs = (t.startsWith("/") ? t : auditPath(r)).split("/").filter(Boolean);
-  return segs.length ? segs[segs.length - 1] : "—";
-}
-function auditDrawerChipsHTML() {
-  const counts = {};
-  let visible = 0;
-  AUD.rows.forEach(r => { if (auditFolded(r)) return; const g = auditKind(r)[0]; counts[g] = (counts[g] || 0) + 1; visible++; });
-  const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-  const chip = (f, label, n) => `<button class="chip ${AUD.filter === f ? "active" : ""}" data-act="audit-filter" data-f="${esc(f)}">${label}${n === undefined ? "" : ` <span class="cnt">${appN(n)}</span>`}</button>`;
-  return chip("all", appH("m738"), visible) +
-    keys.map(g => chip(g, appH(AUD_GROUPS[g]), counts[g])).join("") +
-    chip("telemetry", appH("auditTelemetry"), AUD.telemetry);
-}
-function auditDrawerRow(r) {
-  const [g, key] = auditKind(r);
-  const tone = g === "auth" ? "warn" : /delete|remove|revoke|ban|rollback/.test(String(r.action || "") + auditPath(r)) ? "err"
-    : g === "deploy" || g === "settings" || g === "access" ? "violet" : "info";
-  const raw = `<details class="a-meta"><summary>${appH("auditRaw")}</summary><div>${esc(r.detail || r.action || "")}</div><div class="mono">${esc(r.actor || "—")}${r.ip ? ` · ${esc(r.ip)}` : ""}</div></details>`;
-  return `<tr>
-      <td class="sub nowrap">${fmtTime(r.at)}</td>
-      <td>${badge(appT(key), tone)}</td>
-      <td><span class="audit-target">${esc(auditObject(r))}</span>${raw}</td>
-      <td>${resultBadge(r.result)}</td>
-      <td class="cell-mono sub">${r.duration_ms != null ? r.duration_ms + " ms" : "—"}</td>
-    </tr>`;
-}
-function auditDrawerTableHTML() {
-  let list = AUD.rows.filter(r => !auditFolded(r));
-  if (AUD.filter !== "all" && AUD.filter !== "telemetry") list = list.filter(r => auditKind(r)[0] === AUD.filter);
-  if (AUD.filter === "telemetry") list = AUD.rows.filter(auditIsTelemetry);
-  if (S.search.trim()) list = list.filter(r => hit(r.actor, r.action, r.target, r.detail, r.ip, r.result, appT(auditKind(r)[1]), auditObject(r)));
-  list.sort((a, b) => ts(b.at) - ts(a.at));
-  let h = "";
-  if (AUD.filter === "telemetry") h += `<div class="banner info">${icon("info", 15)}<span>${appH("auditTelemetryNote")}</span></div>`;
-  else {
-    const kept = AUD.rows.filter(r => !auditFolded(r)).length;
-    h += `<div class="banner info">${icon("audit", 15)}<span>${appT("auditFolded", { count: AUD.telemetry + AUD.rows.length - kept })}</span><button class="btn ghost sm" data-act="audit-filter" data-f="telemetry">${appH("auditShowTelemetry")}</button></div>`;
-  }
-  if (!list.length) { h += empty("audit", AUD.rows.length ? appT("m739") : appT("m740"), "", true); return h; }
-  h += `<div class="tbl-wrap audit-tbl"><table class="tbl"><thead><tr><th>${appH("m741")}</th><th>${appH("auditColAction")}</th><th>${appH("auditColObject")}</th><th>${appH("m299")}</th><th>${appH("m300")}</th></tr></thead><tbody>` +
-    list.map(auditDrawerRow).join("") + `</tbody></table></div>`;
-  if (AUD.loading) h += `<div class="f-hint">${appH("auditLoading")}</div>`;
-  else if (!AUD.done) h += `<div class="chips mt12"><button class="btn ghost sm" data-act="audit-more">${icon("arrowDown", 14)} ${appH("auditMore")}</button><span class="sub">${esc(appT("auditShownOf", { shown: AUD.rows.length, total: AUD.total }))}</span></div>`;
-  return h;
-}
-function auditScope() { return AUD.filter === "telemetry" ? "telemetry" : "ops"; }
-async function auditLoad(more) {
-  if (AUD.loading) return;
-  AUD.loading = true;
-  paintAuditDrawer();
-  const offset = more ? AUD.rows.length : 0;
-  try {
-    const r = await api("GET", `/audit?scope=${auditScope()}&limit=${AUD_PAGE}&offset=${offset}&totals=1`);
-    const rows = r && Array.isArray(r.rows) ? r.rows : [];
-    AUD.rows = more ? AUD.rows.concat(rows) : rows;
-    AUD.total = Number(r && r.total) || AUD.rows.length;
-    AUD.telemetry = Number(r && r.telemetry) || 0;
-    AUD.done = rows.length < AUD_PAGE;
-  } catch (e) {
-    AUD.done = true;
-    toast(e.message, "err");
-  }
-  AUD.loading = false;
-  paintAuditDrawer();
-}
-function paintAuditDrawer() {
-  if (!drawerCtx || drawerCtx.kind !== "audit") return;
-  const chips = $("#au-d-chips"), tbl = $("#au-d-table");
-  if (!chips || !tbl) return;
-  setDrawerTitle(`${icon("audit", 18)} ${appH("m068")}`, appT("auditShownOf", { shown: AUD.rows.length, total: AUD.total }));
-  chips.innerHTML = auditDrawerChipsHTML();
-  tbl.innerHTML = auditDrawerTableHTML();
-}
-async function openAuditDrawer() {
-  AUD.rows = []; AUD.total = 0; AUD.telemetry = 0; AUD.filter = "all"; AUD.done = false; AUD.loading = false;
-  openDrawer(`${icon("audit", 18)} ${appH("m068")}`, appT("auditDrawerSub"), `<div class="chips mb12" id="au-d-chips"></div><div id="au-d-table"></div>`,
-    `<button class="btn ghost sm" data-act="audit-export" data-fmt="csv">${icon("download", 14)} CSV</button><button class="btn ghost sm" data-act="audit-export" data-fmt="json">${icon("download", 14)} JSON</button>`,
-    { ctx: { kind: "audit" }, wide: true });
-  await auditLoad(false);
-}
-function auditMore() {
-  if (AUD.done || AUD.loading) return;
-  auditLoad(true);
-}
-async function auditExport(fmt) {
-  await download(`/audit/export?format=${fmt === "json" ? "json" : "csv"}`, "audit." + (fmt === "json" ? "json" : "csv"));
-}
-
-/* ================= ALERTS ================= */
-function openAlerts() {
-  openDrawer(`${icon("bell", 18)} ${appH("m746")}`, appH("m747"), alertsHtml(), "", { ctx: { kind: "alerts" } });
-}
-function paintAlerts() {
-  if (!drawerCtx || drawerCtx.kind !== "alerts") return;
-  setDrawerBody(alertsHtml());
-}
-function alertsHtml() {
-  const counts = { open: 0, ack: 0, resolved: 0 };
-  S.alerts.forEach(a => { const s = a.status === "acked" ? "ack" : a.status; if (counts[s] != null) counts[s]++; });
-  let h = `<div class="btn-row mb12">
-      <button class="btn cyan sm" data-act="alert-scan">${icon("refresh", 14)} ${appH("m748")}</button>
-      <button class="btn ghost sm" data-act="alert-ack-all" ${counts.open ? "" : "disabled"}>${icon("check", 14)} ${appH("m749")}</button>
-    </div>
-    <div class="chips mb12">` +
-    [["open", appT("m053"), counts.open], ["ack", appT("m054"), counts.ack], ["resolved", appT("m055"), counts.resolved], ["all", appT("m738"), S.alerts.length]]
-      .map(x => `<button class="chip ${S.alertFilter === x[0] ? "active" : ""}" data-act="alert-filter" data-f="${x[0]}">${esc(x[1])} <span class="cnt">${esc(appN(x[2]))}</span></button>`).join("") +
-    `</div>`;
-  let list = S.alerts.slice();
-  if (S.alertFilter !== "all") list = list.filter(a => (a.status === "acked" ? "ack" : a.status) === S.alertFilter);
-  list = list.filter(a => hit(a.message, a.kind, a.node_id, a.severity));
-  list.sort((a, b) => ts(b.at) - ts(a.at));
-  if (!list.length) return h + empty("bell", S.alerts.length ? appT("m750") : appT("m751"), "", true);
-  h += list.map(a => {
-    const st = a.status === "acked" ? "ack" : a.status;
-    return `<div class="alert-item sev-${esc(a.severity || "info")}">
-      <div class="a-top">${sevBadge(a.severity)}${alertStatusBadge(a)}<span class="badge muted">${esc(a.kind || "alert")}</span><span class="spacer"></span><span class="txt-faint u-fs11">${ago(a.at)}</span></div>
-      <div class="a-msg">${esc(I18n.has("app.alert_" + a.kind) ? appT("alert_" + a.kind) : a.message || "—")}</div>
-      ${a.message && I18n.has("app.alert_" + a.kind) ? `<details class="a-meta"><summary>${appH("originalDiagnostic")}</summary><div>${esc(a.message)}</div></details>` : ""}
-      <div class="a-meta">${a.node_id ? `<button class="btn ghost xs" data-act="node-open" data-id="${esc(a.node_id)}">${icon("server", 12)} ${esc(shortId(a.node_id))}</button>` : ""}<span class="txt-faint">${fmtTime(a.at)}</span></div>
-      <div class="a-btns">
-        ${st === "open" ? `<button class="btn ghost xs" data-act="alert-ack" data-id="${esc(a.id)}">${icon("eye", 12)} ${appH("m062")}</button>` : ""}
-        ${st !== "resolved" ? `<button class="btn primary xs" data-act="alert-resolve" data-id="${esc(a.id)}">${icon("check", 12)} ${appH("m752")}</button>` : ""}
-      </div>
-    </div>`;
-  }).join("");
-  return h;
-}
-async function refetchAlerts() {
-  const seq = ++alertsSeq;
-  try {
-    adoptAlerts(await api("GET", "/alerts"), seq);
-  } catch (e) { /* 连接状态由 api 层处理 */ }
-}
-async function alertAct(id, act) {
-  try {
-    await api("POST", `/alerts/${enc(id)}/${act}`);
-    toast(act === "ack" ? appT("m753") : appT("m754"), "ok");
-    await refetchAlerts();
-  } catch (e) { toast(e.message, "err"); }
-}
-async function alertAckAll() {
-  try { await api("POST", "/alerts/ack-all"); toast(appT("m755"), "ok"); await refetchAlerts(); }
-  catch (e) { toast(e.message, "err"); }
-}
-async function alertScan() {
-  try { await api("POST", "/alerts/scan"); toast(appT("m756"), "ok"); await refetchAlerts(); }
-  catch (e) { toast(e.message, "err"); }
 }
 
 /* ================= MUSIC LIBRARY ================= */
@@ -5222,836 +3505,111 @@ async function queueAfter(deviceKey) {
 }
 
 /* ================= PLAYER CONSOLE ================= */
-// The 单曲 tab no longer pulls the whole /tracks dump: it walks a paged
-// browse window (ADD_PAGE_SIZE rows per page) that only fills when the panel
-// is opened, plus a debounced server-side search. The window state lives on
-// PLY.addWin so a re-open or a library change can invalidate it wholesale.
-const ADD_PAGE_SIZE = 200;
+// 阶段 D2c 子轮一：加轨分页窗口（ADD_PAGE_SIZE 与其说明注释）随 plyAddLoad 迁入
+// frontend/packages/control/player.js。const PLY 与 newAddWindow 留在主干：PLY 被频谱
+// 宿主段、EQ 面板簇与 ACT/CHG 的 pb 系键共享（设备事件流守卫），newAddWindow 在 PLY
+// 初始化时顶层求值；岛侧按自由标识符引用（classic 顶层 const 是全局词法绑定）。
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
 const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
-// Rolling waterfall spectrum for the player console backdrop, driven by the live
-// spectrum of the track the server is streaming. It paints behind the controls
-// in the page palette, caps its frame rate and DPR, pauses with the hidden tab,
-// and leaves one static frame when reduced motion is preferred.
-const PLY_FX_FRAME_MS = 33;
-const PLY_FX_POLL_MS = 250;
-const PLY_FX_BANDS = 48;
-// Interpolation between polls: each sample re-anchors a reference that glides
-// across ~1.2 poll periods, and every band chases that reference with an
-// asymmetric (fast attack, slow release) time constant carrying a deterministic
-// per-band spread, so the band never runs-and-freezes on the poll heartbeat nor
-// moves every band in lockstep.
-const PLY_FX_TWEEN_MS = 300;
-const PLY_FX_TAU_UP = 140;
-const PLY_FX_TAU_DOWN = 380;
-// Height map gamma: above 1 keeps quiet bands low, but the waterfall reads energy
-// through colour over time rather than through a peak height, so it stays mild —
-// 1.35 pushed the mid-band majority into the bottom of the palette and the strip
-// looked like flat mud instead of music.
-const PLY_FX_GAMMA = 1.15;
-// Waterfall strip — the offscreen history buffer the backdrop is painted from.
-// 180 columns at the 250 ms poll pitch is about 45 s of spectrum; the 48 server
-// bands are resampled to 96 rows so the frequency axis interpolates instead of
-// banding, and colour is quantised into a 24 step lookup table so neighbouring
-// columns of similar energy reuse one fillStyle.
-const PLY_FX_STRIP_COLS = 180;
-const PLY_FX_STRIP_ROWS = 96;
-const PLY_FX_LUT = 24;
-// Where the band sits inside the card and how far its oldest end dissolves. The
-// erase masks are built from these same numbers, so the feather can never drift
-// off the edge it is supposed to soften.
-const PLY_FX_BAND_TOP = 0.12;
-const PLY_FX_BAND_H = 0.8;
-const PLY_FX_FADE_X = 0.1;
-// Selectable backdrop styles. The waterfall is the shipped default; the other two
-// paint the same eased spectrum as a row of thin bars or as a mirrored soft-glow
-// curve. Which one the console draws is a browser preference (Settings › 偏好),
-// never a server setting, and an unknown stored value falls back to the default.
-const PLY_FX_STYLES = ["waterfall", "bars", "curve"];
-const PLY_FX_STYLE_DEFAULT = "waterfall";
-const PLY_FX_STYLE_KEY = "zephyr-player-backdrop";
-// The Settings picker's choices, in the order the card lists them: label names the effect and
-// desc says what its picture will do. app.js renders none of this; the copy lives beside
-// PLY_FX_STYLES so an effect and its description cannot drift apart.
-const XP_BACKDROP = [
-  { style: "waterfall", label: "瀑布频谱", desc: "频段随时间沉积成历史色带，保留峰值余辉与网格。" },
-  { style: "bars", label: "简约细柱", desc: "一排细分柱随频段高低起伏，单色淡渐变，无网格无余辉。" },
-  { style: "curve", label: "镜面柔光曲线", desc: "平滑曲线下的实色渐变，加一层中线倒影与柔光描边。" }
-];
-// 简约细柱: one slot per PLY_FX_BAR_PITCH CSS pixels, the bar itself taking
-// PLY_FX_BAR_DUTY of it, so the row stays thin and closely spaced at any width.
-// Bars stand on PLY_FX_BAR_BASE and a full-energy bar reaches PLY_FX_BAR_SPAN of
-// the card height; the floor keeps the row visible on a silent track.
-const PLY_FX_BAR_PITCH = 9;
-const PLY_FX_BAR_DUTY = 0.42;
-const PLY_FX_BAR_BASE = 0.94;
-const PLY_FX_BAR_SPAN = 0.62;
-const PLY_FX_BAR_MIN = 1.5;
-const PLY_FX_BAR_MAX = 220;
-// 镜面柔光曲线: a Catmull-Rom spline over PLY_FX_CURVE_POINTS samples of the band
-// array, filled below, edged with a thin highlight above, and mirrored below its
-// own baseline at PLY_FX_CURVE_MIRROR of the amplitude. PLY_FX_CURVE_GLOW is the
-// single shadowBlur pass — the one thing worth dropping on a weak device.
-const PLY_FX_CURVE_POINTS = 72;
-const PLY_FX_CURVE_BASE = 0.62;
-const PLY_FX_CURVE_SPAN = 0.34;
-const PLY_FX_CURVE_MIRROR = 0.34;
-const PLY_FX_CURVE_GLOW = true;
-function plyFxStyle() {
-  try {
-    const stored = typeof localStorage !== "undefined" ? String(localStorage.getItem(PLY_FX_STYLE_KEY) || "") : "";
-    return PLY_FX_STYLES.indexOf(stored) >= 0 ? stored : PLY_FX_STYLE_DEFAULT;
-  } catch (e) { return PLY_FX_STYLE_DEFAULT; }
-}
-// Persist the choice and switch a live console on the spot. A storage failure is
-// reported rather than swallowed: the switch still applies for this session.
-function plyFxSetStyle(style) {
-  const next = PLY_FX_STYLES.indexOf(style) >= 0 ? style : PLY_FX_STYLE_DEFAULT;
-  let saved = false;
-  try {
-    if (typeof localStorage !== "undefined") { localStorage.setItem(PLY_FX_STYLE_KEY, next); saved = true; }
-  } catch (e) { /* private mode keeps it for the session */ }
-  if (PLY.fx) plyFxApplyStyle(PLY.fx, next);
-  return { style: next, saved };
-}
-function plyFxApplyStyle(fx, style) {
-  if (!fx || fx.style === style) return;
-  fx.style = style;
-  // Every per-style resource is dropped, not reused: the strip, the palette table
-  // and the gradients belong to one renderer only.
-  fx.strip = null; fx.lut = []; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
-  fx.barFill = null; fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
-  fx.curveA = null; fx.curvePts = null;
-  fx.bars = 0;
-  plyFxResize(fx);
-}
-function plyFxNeutralBands(count) {
-  const n = Math.max(4, Math.floor(Number(count) || PLY_FX_BANDS));
-  const out = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const f = n > 1 ? i / (n - 1) : 0;
-    out[i] = clamp(0.16 + Math.exp(-Math.pow((f - 0.42) / 0.34, 2)) * 0.16, 0, 1);
-  }
-  return out;
-}
-function plyFxParseBands(data) {
-  const raw = data && Array.isArray(data.bands) ? data.bands : null;
-  if (!raw || raw.length < 4) return null;
-  const out = new Array(raw.length);
-  for (let i = 0; i < raw.length; i++) {
-    const v = Number(raw[i]);
-    if (!Number.isFinite(v)) return null;
-    out[i] = clamp(v, 0, 1);
-  }
-  return out;
-}
-// Cosine-interpolated band lookup over a band array at normalised frequency f, so a
-// 24 band spectrum is read the same way wherever it is resampled — strip rows today,
-// anything else that wants a continuous frequency tomorrow.
-function plyFxBandAt(bands, f) {
-  const n = bands ? bands.length : 0;
-  if (!n) return 0;
-  if (n === 1) return bands[0];
-  const p = clamp(Number(f) || 0, 0, 1) * (n - 1);
-  const i = Math.floor(p), t = p - i;
-  const a = bands[i], b = bands[Math.min(i + 1, n - 1)];
-  const u = (1 - Math.cos(t * Math.PI)) / 2;
-  return a + (b - a) * u;
-}
-// One column of the strip: 96 rows, row 0 on top being the high end, so the
-// waterfall reads low-freq-down like the site visualizer. Rows sample the band
-// array continuously (see plyFxBandAt) and take their colour from the palette
-// lookup table; the alpha baked into the table entry is what keeps quiet bands
-// nearly transparent.
-function plyFxColumn(fx, bands) {
-  const strip = fx.strip;
-  if (!strip) return;
-  const ctx = strip.ctx, lut = fx.lut;
-  if (!ctx || !lut || !lut.length) return;
-  const rows = PLY_FX_STRIP_ROWS;
-  const last = PLY_FX_STRIP_COLS - 1;
-  const n = bands ? bands.length : 0;
-  // Paint into a reset column. The leading column is rewritten on every frame
-  // until the eased values catch up (plyFxRepaintHead), and source-over would
-  // stack each of those passes onto the last one: the head alone would reach
-  // full opacity within a few frames and the fresh edge would glow brighter
-  // than the history it grows out of.
-  ctx.clearRect(last, 0, 1, rows);
-  let prev = "";
-  for (let y = 0; y < rows; y++) {
-    const f = (rows - 1 - y) / (rows - 1);
-    let v = n ? plyFxBandAt(bands, f) : 0;
-    v = Math.pow(clamp(v, 0, 1), PLY_FX_GAMMA);
-    const css = lut[Math.min(lut.length - 1, Math.round(v * (lut.length - 1)))];
-    if (css !== prev) { ctx.fillStyle = css; prev = css; }
-    ctx.fillRect(last, y, 1, 1);
-  }
-}
-// One column of history shift. The buffer has to be moved, not merged: drawing a
-// canvas onto itself at dx = -1 with the default source-over composite paints the
-// shifted copy *over* whatever is already in those pixels, so each column would
-// collect the alpha of its successor on every poll and the strip would saturate to
-// an opaque smear within a couple of minutes. "copy" replaces the destination,
-// which additionally leaves the vacated leading column transparent for the sample.
-function plyFxScrollStrip(fx) {
-  const strip = fx.strip;
-  if (!strip) return false;
-  const ctx = strip.ctx;
-  try {
-    ctx.globalCompositeOperation = "copy";
-    ctx.drawImage(strip.canvas, -1, 0);
-    ctx.globalCompositeOperation = "source-over";
-  } catch (e) {
-    ctx.globalCompositeOperation = "source-over";
-    return false;
-  }
-  return true;
-}
-// Called on every poll: scroll the whole history one column left and write the new
-// sample at the right edge, painted from the eased values so the edge the eye
-// watches glides instead of teleporting. The timestamp lets frames slide the strip
-// sub-pixel rather than jumping a whole column four times a second.
-function plyFxAppendColumn(fx) {
-  const strip = fx.strip;
-  if (!strip) return;
-  if (!plyFxScrollStrip(fx)) return;
-  plyFxColumn(fx, fx.shown && fx.shown.length ? fx.shown : fx.target);
-  fx.colAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
-  strip.idle = false;
-  strip.cleared = false;
-}
-// Leading-edge touch-up. Only the last column ever changes between polls, and
-// only while the eased display values are still chasing the measurement, so a
-// frame costs 96 one-pixel rectangles at most rather than a full strip rebuild.
-function plyFxRepaintHead(fx) {
-  const strip = fx.strip;
-  if (!strip || strip.idle) return;
-  const shown = fx.shown;
-  const target = fx.target;
-  if (!Array.isArray(shown) || !Array.isArray(target) || shown.length !== target.length) return;
-  let same = true;
-  for (let i = 0; i < shown.length; i++) {
-    if (Math.abs(shown[i] - target[i]) > 0.004) { same = false; break; }
-  }
-  if (same) { strip.idle = true; return; }
-  plyFxColumn(fx, shown);
-}
-// Refilling the strip is the one time a frame paints every column: the clear
-// button, a disconnected device and a stale server node must not leave a frozen
-// picture of the last track. `cleared` is separate from `idle` (which only means the
-// leading column has caught up) so returning to neutral is work done once, not on
-// every idle poll.
-function plyFxResetStrip(fx) {
-  const strip = fx.strip;
-  if (!strip || strip.cleared) return;
-  const neutral = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
-  try {
-    strip.ctx.clearRect(0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS);
-  } catch (e) {}
-  for (let i = 0; i < PLY_FX_STRIP_COLS; i++) {
-    // Rinse, do not overwrite: scrolling between writes is what carries the neutral
-    // column across the whole buffer and pushes the old track out of it.
-    if (!plyFxScrollStrip(fx)) break;
-    plyFxColumn(fx, neutral);
-  }
-  fx.colAt = 0;
-  strip.idle = true;
-  strip.cleared = true;
-}
-function plyFxClearSpectrum(fx) {
-  if (!fx) return;
-  fx.identity = ""; fx.hasData = false; fx.playing = false; fx.paused = false;
-  fx.target = null; fx.level = 0; fx.seq = 0;
-  fx.targetFrom = null; fx.targetRef = null; fx.targetAt = 0;
-  fx.shown = plyFxNeutralBands(fx.bandCount || PLY_FX_BANDS);
-  plyFxResetStrip(fx);
-  if (!fx.motion) plyFxDraw(fx, 0);
-}
-function plyFxApplySpectrum(fx, data) {
-  if (!fx) return;
-  const bands = plyFxParseBands(data);
-  const session = data && data.session_id ? String(data.session_id) : "";
-  const track = data && data.track_id ? String(data.track_id) : "";
-  const identity = session && track ? session + ":" + track : "";
-  if (!bands || !identity) { plyFxClearSpectrum(fx); return; }
-  const changed = fx.identity !== identity;
-  fx.identity = identity;
-  fx.hasData = true;
-  fx.playing = data.playing !== false && !data.paused;
-  fx.paused = !!data.paused;
-  fx.level = clamp(Number(data.level) || 0, 0, 1);
-  fx.seq = Number(data.seq) || 0;
-  fx.bandCount = bands.length;
-  fx.target = bands;
-  if (changed || !Array.isArray(fx.shown) || fx.shown.length !== bands.length) {
-    fx.shown = bands.slice();
-    fx.targetFrom = null;
-  } else if (fx.motion && fx.playing) {
-    // A track's ongoing samples re-anchor the moving reference on wherever the
-    // curves actually are: the new poll stays the destination, but the frames
-    // glide to it across the poll gap instead of chasing a teleported step.
-    fx.targetFrom = fx.shown.slice();
-    fx.targetAt = fx.lastT || (typeof performance === "object" && performance.now ? performance.now() : 0);
-    fx.targetRef = null;
-  }
-  // Reduced motion skips the chase: the static frame shows the measurement itself.
-  if (!fx.motion) fx.shown = bands.slice();
-  // The sample enters the history exactly once per poll, as the strip's new leading
-  // column, painted from the eased values. Frames never rewrite history — they
-  // re-touch that one column until it has caught up (plyFxRepaintHead), which keeps
-  // the poll cadence and the frame cadence independent of each other.
-  plyFxAppendColumn(fx);
-  if (!fx.motion) plyFxDraw(fx, 0);
-}
-function plyFxMarkIdle(fx, paused) {
-  if (!fx) return;
-  fx.playing = false;
-  if (paused) {
-    fx.paused = true;
-    if (!fx.motion) plyFxDraw(fx, 0);
-    return;
-  }
-  if (fx.identity || fx.hasData) plyFxClearSpectrum(fx);
-  else fx.paused = false;
-}
-function plyFxRgba(color, alpha) {
-  const raw = String(color || "").trim();
-  const hex = raw.startsWith("#") ? raw.slice(1) : "";
-  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
-    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
-    const n = parseInt(full, 16);
-    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
-  }
-  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
-  return `rgba(246,168,33,${alpha})`;
-}
-function plyFxPalette(cv) {
-  const read = name => {
-    try {
-      const styles = typeof getComputedStyle === "function" ? getComputedStyle(cv) : null;
-      return styles ? String(styles.getPropertyValue(name) || "").trim() : "";
-    } catch (e) { return ""; }
-  };
-  return {
-    amber: read("--amber") || "#f6a821",
-    cyan: read("--cyan") || "#34d3eb",
-    magenta: read("--magenta") || "#ff5db1",
-    violet: read("--violet") || "#9b8cff",
-    faint: read("--faint") || "#5f6f85"
-  };
-}
-function plyFxRgb(color) {
-  const raw = String(color || "").trim();
-  const hex = raw.startsWith("#") ? raw.slice(1) : "";
-  if (/^[0-9a-f]{3}$/i.test(hex) || /^[0-9a-f]{6}$/i.test(hex)) {
-    const full = hex.length === 3 ? hex.replace(/./g, ch => ch + ch) : hex;
-    const n = parseInt(full, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
-  const rgb = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-  return [246, 168, 33];
-}
-// Energy-to-colour table for the strip, in the page palette: silence is almost
-// transparent slate, then faint → amber → cyan → magenta as energy climbs. The
-// strip is painted row by row rather than with a gradient, so the scale has to be
-// quantised — 24 steps is finer than the eye separates within a column and far
-// cheaper than a per-pixel lookup. The alpha ladder is deliberately shallow at the
-// bottom and reaches most of the way to opaque at the top: the element itself is
-// still dimmed below, and a table that topped out at 0.78 left a backdrop nobody
-// could see over the queue list.
-function plyFxColorLut(p) {
-  const stops = [
-    [0, plyFxRgb(p.faint), 0.06],
-    [0.35, plyFxRgb(p.amber), 0.42],
-    [0.68, plyFxRgb(p.cyan), 0.72],
-    [1, plyFxRgb(p.magenta), 0.9]
-  ];
-  const lut = new Array(PLY_FX_LUT);
-  for (let i = 0; i < PLY_FX_LUT; i++) {
-    const t = PLY_FX_LUT > 1 ? i / (PLY_FX_LUT - 1) : 0;
-    let s = 0;
-    while (s < stops.length - 2 && t > stops[s + 1][0]) s++;
-    const a = stops[s], b = stops[s + 1];
-    const u = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
-    const ch = k => Math.round(a[1][k] + (b[1][k] - a[1][k]) * u);
-    const alpha = a[2] + (b[2] - a[2]) * u;
-    lut[i] = `rgba(${ch(0)},${ch(1)},${ch(2)},${alpha.toFixed(3)})`;
-  }
-  return lut;
-}
-// The offscreen history buffer. Nothing about it depends on element size — a
-// column is one poll, a row is one resampled frequency — so it survives resizes
-// and only the compositing scale changes.
-function plyFxStrip() {
-  if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
-  try {
-    const cv = document.createElement("canvas");
-    cv.width = PLY_FX_STRIP_COLS;
-    cv.height = PLY_FX_STRIP_ROWS;
-    const ctx = typeof cv.getContext === "function" ? cv.getContext("2d") : null;
-    if (!ctx) return null;
-    // The buffer stays pixel-exact; the main canvas smooths when it scales it up.
-    try { ctx.imageSmoothingEnabled = false; } catch (e) {}
-    // A fresh buffer is empty rather than neutral: the history grows in from the
-    // right edge, and only a reset (which needs to wash real columns out) paints a
-    // full neutral strip.
-    return { canvas: cv, ctx, idle: false, cleared: false };
-  } catch (e) { return null; }
-}
-function plyFxBuild(fx) {
-  const cv = fx.canvas;
-  let rect;
-  try { rect = cv.getBoundingClientRect(); } catch (e) { rect = null; }
-  const w = Math.max(0, Number(rect && rect.width) || 0);
-  const h = Math.max(0, Number(rect && rect.height) || 0);
-  if (!w || !h) return false;
-  const dpr = Math.min(Math.max(1, Number(window.devicePixelRatio) || 1), 2);
-  const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
-  if (cv.width !== pw) cv.width = pw;
-  if (cv.height !== ph) cv.height = ph;
-  fx.w = w; fx.h = h; fx.dpr = dpr;
-  const ctx = fx.ctx, p = fx.palette;
-  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
-  fx.style = style;
-  // Only the waterfall needs the colour table, the erase masks and the history
-  // buffer. Building them for another style would be dead weight, and leaving the
-  // buffer attached would let the poll keep painting columns nobody can see, so the
-  // non-waterfall branch drops them and builds just what its own renderer reads.
-  if (style !== "waterfall") {
-    fx.lut = []; fx.strip = null; fx.fadeX = null; fx.fadeY = null; fx.grid = "";
-    const base = h * PLY_FX_BAR_BASE;
-    if (style === "bars") {
-      // One gradient for the whole row, spanning the tallest bar the card can show.
-      // A bar's height then carries its energy and its colour comes from where that
-      // height reaches on the ladder: short bars stay faint slate, tall ones climb
-      // through amber into cyan. Faint -> amber -> cyan only, no magenta: the row is
-      // meant to read as one quiet object, not as a spectrum to be decoded.
-      const g = ctx.createLinearGradient(0, base - h * PLY_FX_BAR_SPAN, 0, base);
-      g.addColorStop(0, plyFxRgba(p.cyan, 0.4));
-      g.addColorStop(0.5, plyFxRgba(p.amber, 0.24));
-      g.addColorStop(1, plyFxRgba(p.faint, 0.08));
-      fx.barFill = g;
-      fx.bars = Math.max(8, Math.min(PLY_FX_BAR_MAX, Math.round(w / PLY_FX_BAR_PITCH)));
-    } else {
-      const span = h * PLY_FX_CURVE_SPAN, top = h * PLY_FX_CURVE_BASE - span;
-      const fill = ctx.createLinearGradient(0, top, 0, h);
-      fill.addColorStop(0, plyFxRgba(p.magenta, 0.3));
-      fill.addColorStop(0.28, plyFxRgba(p.cyan, 0.22));
-      fill.addColorStop(0.62, plyFxRgba(p.amber, 0.12));
-      fill.addColorStop(1, plyFxRgba(p.faint, 0.03));
-      fx.curveFill = fill;
-      const mirror = ctx.createLinearGradient(0, h * PLY_FX_CURVE_BASE, 0, h * PLY_FX_CURVE_BASE + span * PLY_FX_CURVE_MIRROR);
-      mirror.addColorStop(0, plyFxRgba(p.cyan, 0.18));
-      mirror.addColorStop(1, plyFxRgba(p.faint, 0));
-      fx.curveMirror = mirror;
-      fx.curveLine = plyFxRgba(p.cyan, 0.5);
-      fx.curveGlow = plyFxRgba(p.amber, 0.34);
-      // Sample amplitudes and the traced points, both reused by every pass of every
-      // frame: one frame allocates nothing.
-      fx.curveA = new Float64Array(PLY_FX_CURVE_POINTS);
-      fx.curvePts = new Float64Array(PLY_FX_CURVE_POINTS * 2);
-    }
-    return true;
-  }
-  fx.bars = 0; fx.barFill = null;
-  fx.curveFill = null; fx.curveLine = null; fx.curveGlow = null; fx.curveMirror = null;
-  fx.curveA = null; fx.curvePts = null;
-  fx.lut = plyFxColorLut(p);
-  if (!fx.strip) fx.strip = plyFxStrip();
-  // Two erase gradients, applied with destination-out over the composited strip.
-  // destination-out removes exactly as much of the band as the mask paints opaque,
-  // so the mask has to be the *inverse* of the visible shape: opaque where the band
-  // must vanish, transparent where it must survive. The left edge is where the
-  // oldest columns leave the screen, so it dissolves there and the rest of the band
-  // is kept whole; top and bottom feather so the band has no hard edge. Fading the
-  // band as a whole, instead of dimming each column by its age, is what keeps
-  // neighbouring columns continuous — and it costs two fills per frame.
-  const fadeBottom = PLY_FX_BAND_TOP + PLY_FX_BAND_H;
-  const fadeX = ctx.createLinearGradient(0, 0, w, 0);
-  fadeX.addColorStop(0, "rgba(0,0,0,1)");
-  fadeX.addColorStop(PLY_FX_FADE_X, "rgba(0,0,0,0)");
-  fadeX.addColorStop(1, "rgba(0,0,0,0)");
-  fx.fadeX = fadeX;
-  const fadeY = ctx.createLinearGradient(0, 0, 0, h);
-  fadeY.addColorStop(0, "rgba(0,0,0,1)");
-  fadeY.addColorStop(PLY_FX_BAND_TOP, "rgba(0,0,0,0)");
-  fadeY.addColorStop(fadeBottom, "rgba(0,0,0,0)");
-  fadeY.addColorStop(1, "rgba(0,0,0,1)");
-  fx.fadeY = fadeY;
-  fx.grid = plyFxRgba(p.faint, 0.16);
-  return true;
-}
-// 简约细柱: the eased band array read as one row of thin bars. Where the waterfall
-// paints a history, this paints the instant — no offscreen buffer, no grid, no peak
-// trail, one fillRect per slot coloured by the shared gradient. The bars are placed on
-// a fixed pitch so the row keeps an even rhythm at any width, and the whole row rides
-// one global alpha that follows the track level: silence leaves a barely there comb,
-// loud music fills it in.
-function plyFxDrawBars(fx) {
-  const ctx = fx.ctx, w = fx.w, h = fx.h;
-  if (!fx.barFill || !fx.bars) return;
-  const base = h * PLY_FX_BAR_BASE, span = h * PLY_FX_BAR_SPAN;
-  const pitch = w / fx.bars, bw = Math.max(1, pitch * PLY_FX_BAR_DUTY);
-  ctx.globalAlpha = 0.72 + 0.28 * clamp(fx.level, 0, 1);
-  ctx.fillStyle = fx.barFill;
-  for (let i = 0; i < fx.bars; i++) {
-    const f = fx.bars > 1 ? i / (fx.bars - 1) : 0;
-    const v = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
-    const bh = Math.min(span, PLY_FX_BAR_MIN + v * span);
-    ctx.fillRect(i * pitch + (pitch - bw) / 2, base - bh, bw, bh);
-  }
-  ctx.globalAlpha = 1;
-}
-// Trace the curve as a Catmull-Rom spline through the sample points, expressed in the
-// usual cubic Bezier segments: each handle is a sixth of the slope across its
-// neighbours, so the line passes through every band and still has no corner between
-// them. mirror folds the amplitude back below the baseline for the reflection pass.
-function plyFxCurvePath(fx, w, base, span, mirror) {
-  const ctx = fx.ctx, n = PLY_FX_CURVE_POINTS, a = fx.curveA, pts = fx.curvePts;
-  for (let i = 0; i < n; i++) {
-    pts[i * 2] = n > 1 ? i / (n - 1) * w : 0;
-    pts[i * 2 + 1] = mirror ? base + a[i] * span * mirror : base - a[i] * span;
-  }
-  ctx.beginPath();
-  ctx.moveTo(pts[0], pts[1]);
-  for (let i = 0; i + 1 < n; i++) {
-    const i0 = Math.max(0, i - 1) * 2, i1 = i * 2, i2 = (i + 1) * 2, i3 = Math.min(n - 1, i + 2) * 2;
-    ctx.bezierCurveTo(
-      pts[i1] + (pts[i2] - pts[i0]) / 6, pts[i1 + 1] + (pts[i2 + 1] - pts[i0 + 1]) / 6,
-      pts[i2] - (pts[i3] - pts[i1]) / 6, pts[i2 + 1] - (pts[i3 + 1] - pts[i1 + 1]) / 6,
-      pts[i2], pts[i2 + 1]
-    );
-  }
-}
-// 镜面柔光曲线: one smooth curve across the card, filled solid below, edged with a thin
-// bright highlight, and mirrored translucently about its own baseline. Four passes total
-// — body, mirror, glow stroke, highlight stroke — and the glow is the only expensive
-// one: PLY_FX_CURVE_GLOW turns that pass off on its own, leaving the rest intact.
-function plyFxDrawCurve(fx) {
-  const ctx = fx.ctx, w = fx.w, h = fx.h;
-  if (!fx.curveFill || !fx.curveA) return;
-  const base = h * PLY_FX_CURVE_BASE, span = h * PLY_FX_CURVE_SPAN, a = fx.curveA;
-  for (let i = 0; i < PLY_FX_CURVE_POINTS; i++) {
-    const f = PLY_FX_CURVE_POINTS > 1 ? i / (PLY_FX_CURVE_POINTS - 1) : 0;
-    a[i] = Math.pow(clamp(plyFxBandAt(fx.shown, f), 0, 1), PLY_FX_GAMMA);
-  }
-  plyFxCurvePath(fx, w, base, span, 0);
-  ctx.lineTo(w, h);
-  ctx.lineTo(0, h);
-  ctx.closePath();
-  ctx.fillStyle = fx.curveFill;
-  ctx.fill();
-  plyFxCurvePath(fx, w, base, span, PLY_FX_CURVE_MIRROR);
-  ctx.lineTo(w, base);
-  ctx.lineTo(0, base);
-  ctx.closePath();
-  ctx.globalAlpha = 0.6;
-  ctx.fillStyle = fx.curveMirror;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  plyFxCurvePath(fx, w, base, span, 0);
-  ctx.lineJoin = "round";
-  if (PLY_FX_CURVE_GLOW) {
-    ctx.shadowColor = fx.curveGlow;
-    ctx.shadowBlur = Math.max(6, h * 0.05);
-  }
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = fx.curveGlow;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-  ctx.shadowColor = "rgba(0,0,0,0)";
-  ctx.lineWidth = 1.1;
-  ctx.strokeStyle = fx.curveLine;
-  ctx.stroke();
-}
-function plyFxDraw(fx, t) {
-  const ctx = fx.ctx, w = fx.w, h = fx.h;
-  if (!ctx || !w || !h) return;
-  const count = fx.bandCount || PLY_FX_BANDS;
-  if (!Array.isArray(fx.shown) || fx.shown.length !== count) fx.shown = plyFxNeutralBands(count);
-  const target = fx.hasData && Array.isArray(fx.target) && fx.target.length === fx.shown.length
-    ? fx.target : plyFxNeutralBands(fx.shown.length);
-  const now = Number(t) || 0;
-  const dt = now && fx.lastT ? clamp(now - fx.lastT, 1, 200) : 0;
-  if (dt > 0 && fx.motion && fx.playing) {
-    // Chase the gliding reference, not the raw sample; with no re-anchored
-    // reference yet (first painted frame) the raw target is the destination.
-    let ref = target;
-    if (Array.isArray(fx.targetFrom) && fx.targetFrom.length === fx.shown.length) {
-      const el = clamp((now - fx.targetAt) / PLY_FX_TWEEN_MS, 0, 1);
-      const u = (1 - Math.cos(el * Math.PI)) / 2;
-      if (!Array.isArray(fx.targetRef) || fx.targetRef.length !== fx.shown.length) fx.targetRef = new Array(fx.shown.length);
-      for (let i = 0; i < fx.shown.length; i++) fx.targetRef[i] = fx.targetFrom[i] + (target[i] - fx.targetFrom[i]) * u;
-      ref = fx.targetRef;
-    }
-    // Asymmetric attack/release plus a deterministic per-band spread: bands
-    // rise quickly and settle slowly, and none of them start or stop together.
-    for (let i = 0; i < fx.shown.length; i++) {
-      const diff = ref[i] - fx.shown[i];
-      const spread = 0.75 + 0.5 * (((i * 7919 + 17) % 100) / 100);
-      const tau = (diff >= 0 ? PLY_FX_TAU_UP : PLY_FX_TAU_DOWN) * spread;
-      fx.shown[i] += diff * (1 - Math.exp(-dt / tau));
-    }
-  } else if (!fx.motion || !fx.playing) {
-    for (let i = 0; i < fx.shown.length; i++) fx.shown[i] = target[i];
-  }
-  fx.lastT = now;
-  ctx.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const style = PLY_FX_STYLES.indexOf(fx.style) >= 0 ? fx.style : PLY_FX_STYLE_DEFAULT;
-  if (style === "bars") { plyFxDrawBars(fx); return; }
-  if (style === "curve") { plyFxDrawCurve(fx); return; }
-  const strip = fx.strip;
-  if (strip) {
-    // Keep the leading column in step with the easing; history is never rewritten.
-    plyFxRepaintHead(fx);
-    const top = h * PLY_FX_BAND_TOP, bh = h * PLY_FX_BAND_H;
-    // Sub-pixel scroll: the strip advances a whole column per poll but frames run
-    // far faster, so the composite is offset by the fraction of the poll gap that
-    // has elapsed. Nothing is playing, or motion is off, and the age means nothing
-    // — the history sits still at the edge instead of creeping.
-    const live = fx.motion && fx.playing && fx.hasData;
-    const shift = live ? clamp((now - fx.colAt) / PLY_FX_POLL_MS, 0, 1) : 0;
-    const colW = w / PLY_FX_STRIP_COLS;
-    // Peaks brighten the band the way the main stroke used to carry them, while the
-    // floor stays visible so a quiet track never blanks the console.
-    ctx.globalAlpha = 0.68 + 0.32 * fx.level;
-    ctx.drawImage(strip.canvas, 0, 0, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS,
-      -shift * colW, top, w + shift * colW, bh);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = fx.fadeX;
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = fx.fadeY;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "source-over";
-  }
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = fx.grid;
-  for (let i = 1; i <= 3; i++) {
-    const y = Math.round(h * i / 4) + 0.5;
-    ctx.beginPath(); ctx.moveTo(w * 0.04, y); ctx.lineTo(w * 0.96, y); ctx.stroke();
-  }
-}
-function plyFxResize(fx) {
-  if (!plyFxBuild(fx)) return false;
-  plyFxDraw(fx, fx.last || 0);
-  return true;
-}
-function plyFxPause(fx) {
-  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
-  fx.raf = 0; fx.last = 0;
-  if (fx.w && fx.h) plyFxDraw(fx, 0);
-}
-function plyFxPlay(fx) {
-  if (fx.raf || !fx.motion || typeof requestAnimationFrame !== "function") return;
-  fx.last = 0;
-  fx.raf = requestAnimationFrame(fx.frame);
-}
-function plyFxStop() {
-  // No canvas release needed: the strip is an unattached element and both contexts
-  // die with PLY.fx, which drops the whole graph for the collector.
-  stopPoll("ply:fx");
-  const fx = PLY.fx;
-  if (!fx) return;
-  PLY.fx = null;
-  if (fx.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fx.raf);
-  if (fx.resizeObs && typeof fx.resizeObs.disconnect === "function") fx.resizeObs.disconnect();
-  if (fx.onResize && typeof window !== "undefined" && typeof window.removeEventListener === "function") window.removeEventListener("resize", fx.onResize);
-  if (fx.mq) {
-    try {
-      if (typeof fx.mq.removeEventListener === "function") fx.mq.removeEventListener("change", fx.onMotion);
-      else if (typeof fx.mq.removeListener === "function") fx.mq.removeListener(fx.onMotion);
-    } catch (e) {}
-  }
-}
-function plyFxStart(target) {
-  plyFxStop();
-  const cv = target || $("#ply-fx");
-  if (!cv || typeof cv.getContext !== "function") return null;
-  let ctx = null;
-  try { ctx = cv.getContext("2d"); } catch (e) { ctx = null; }
-  if (!ctx) return null;
-  const fx = {
-    canvas: cv, ctx, raf: 0, last: 0, w: 0, h: 0, dpr: 1, style: plyFxStyle(),
-    palette: plyFxPalette(cv), lut: [], fadeX: null, fadeY: null, strip: null, colAt: 0, grid: "",
-    bars: 0, barFill: null, curveA: null, curvePts: null,
-    curveFill: null, curveLine: null, curveGlow: null, curveMirror: null,
-    resizeObs: null, onResize: null, mq: null, onMotion: null, motion: true,
-    bandCount: PLY_FX_BANDS, identity: "", hasData: false, playing: false, paused: false,
-    level: 0, seq: 0, target: null, shown: plyFxNeutralBands(PLY_FX_BANDS), lastT: 0,
-    targetFrom: null, targetRef: null, targetAt: 0
-  };
-  fx.frame = ts => {
-    if (PLY.fx !== fx) return;
-    fx.raf = 0;
-    if (fx.canvas && fx.canvas.isConnected === false) { plyFxStop(); return; }
-    if (!fx.motion || typeof requestAnimationFrame !== "function") return;
-    fx.raf = requestAnimationFrame(fx.frame);
-    if (typeof document !== "undefined" && document.hidden) { fx.last = 0; return; }
-    if (!fx.w || !fx.h) { if (!plyFxBuild(fx)) return; }
-    if (!fx.last) fx.last = ts - PLY_FX_FRAME_MS;
-    if (ts - fx.last < PLY_FX_FRAME_MS) return;
-    fx.last = ts;
-    plyFxDraw(fx, ts);
-  };
-  const mq = typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  fx.mq = mq;
-  fx.motion = !(mq && mq.matches);
-  fx.onMotion = () => {
-    fx.motion = !(mq && mq.matches);
-    if (fx.motion) plyFxPlay(fx); else plyFxPause(fx);
-  };
-  if (mq) {
-    try {
-      if (typeof mq.addEventListener === "function") mq.addEventListener("change", fx.onMotion);
-      else if (typeof mq.addListener === "function") mq.addListener(fx.onMotion);
-    } catch (e) {}
-  }
-  PLY.fx = fx;
-  plyFxResize(fx);
-  if (typeof ResizeObserver === "function") {
-    try {
-      fx.resizeObs = new ResizeObserver(() => { if (PLY.fx === fx) plyFxResize(fx); });
-      fx.resizeObs.observe(cv);
-    } catch (e) { fx.resizeObs = null; }
-  }
-  if (!fx.resizeObs && typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    fx.onResize = () => { if (PLY.fx === fx) plyFxResize(fx); };
-    window.addEventListener("resize", fx.onResize);
-  }
-  plyFxPlay(fx);
-  return fx;
-}
-function plyFxPollStart() {
-  stopPoll("ply:fx");
-  if (!PLY.fx || !PLY.deviceKey) return;
-  poll("ply:fx", refreshPlayerSpectrum, PLY_FX_POLL_MS, true);
-}
-async function refreshPlayerSpectrum() {
-  const fx = PLY.fx, deviceKey = PLY.deviceKey;
-  if (!fx || !deviceKey || !$("#ply-body")) return;
-  const connected = deviceKey === PB.deviceKey && playerBarConnected();
-  const p = S.play[deviceKey] || {};
-  if (!connected || !p.playing) {
-    if (PLY.fx === fx && PLY.deviceKey === deviceKey) plyFxMarkIdle(fx, connected && p.state === "paused");
-    return;
-  }
-  const id = PLY.nodeId || playbackNodeID(deviceKey);
-  const res = await api("GET", `/nodes/${enc(id)}/spectrum?device_key=${enc(deviceKey)}`).catch(() => null);
-  if (PLY.fx !== fx || PLY.deviceKey !== deviceKey || !$("#ply-body")) return;
-  if (!res || res.active === false) { plyFxClearSpectrum(fx); return; }
-  plyFxApplySpectrum(fx, res);
-}
-async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
-  clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
-  PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
-  openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
-    fullscreen: true,
-    onClose: () => { plyFxStop(); if (PLY.deviceKey === deviceKey) { PLY.deviceKey = ""; PLY.nodeId = ""; } }
+/* 阶段 C (方案 §4.4)：播放器背景板的滚动瀑布引擎（由终端实时频谱驱动）住在
+ * frontend/packages/core/spectrum.js。下面的别名是控制台对外的稳定表面——播放屏、
+ * experience.js 与各 harness 仍旧调老名字，重绑 plyFxStart 也照样经此到达 openPlayer。
+ *
+ * 阶段 D2c 子轮二（方案 §5/§7）：引擎不再以 /spectrum.js 经典资产出屏，改由
+ * /dist/islands.js 岛包携带（frontend/shells/web/islands.js 里那条纯副作用 import）。
+ * 岛模块在全部 classic 脚本之后、DOMContentLoaded 的 boot 之前求值，因此本段不能再用
+ * 「求值即绑定」的顶层 const——那会在引擎就位之前就去读 SpectrumFx，直接 ReferenceError。
+ * 惰性化口径（符号名一个不动）：
+ *  - 别名改成顶层 let 声明。classic 脚本的顶层 let 仍是全局词法绑定，experience.js 与
+ *    各 harness 按 XP_BACKDROP / PLY_FX_* 自由标识符读取的口径不变，TDZ 也在本脚本求值
+ *    结束时关闭，岛侧调 bind 时已可安全赋值；
+ *  - SpectrumFx.init 的宿主注入与全部别名赋值收拢进 plyFxHostBind()，由岛侧在引擎
+ *    import 之后显式调用。不变量照旧：实例只经 get/set 闭包挂在 PLY.fx 槽上，换主题走
+ *    retheme 重建全部色面而瀑布历史条带存活；下面 29 个 plyFx* 转发器本来就是延迟求值
+ *    （调用时才解析 SpectrumFx），不必动。
+ *  - 段尾那行 typeof 兜底只为 vm harness 服务：假 DOM 里没有岛模块执行，脚本仍旧按
+ *    index.html 的顺序先吃引擎再吃 app.js，所以这里补一次同样的握手；浏览器里此刻引擎
+ *    尚未定义，该行恒为空转。bind 本身幂等，两侧都调到也不会多建一次实例。
+ */
+let PLY_FX_FRAME_MS, PLY_FX_POLL_MS, PLY_FX_BANDS, PLY_FX_TWEEN_MS, PLY_FX_TAU_UP, PLY_FX_TAU_DOWN,
+    PLY_FX_GAMMA, PLY_FX_STRIP_COLS, PLY_FX_STRIP_ROWS, PLY_FX_LUT, PLY_FX_BAND_TOP, PLY_FX_BAND_H,
+    PLY_FX_FADE_X, PLY_FX_STYLES, PLY_FX_STYLE_DEFAULT, PLY_FX_STYLE_KEY, XP_BACKDROP,
+    PLY_FX_BAR_PITCH, PLY_FX_BAR_DUTY, PLY_FX_BAR_BASE, PLY_FX_BAR_SPAN, PLY_FX_BAR_MIN, PLY_FX_BAR_MAX,
+    PLY_FX_CURVE_POINTS, PLY_FX_CURVE_BASE, PLY_FX_CURVE_SPAN, PLY_FX_CURVE_MIRROR, PLY_FX_CURVE_GLOW;
+function plyFxHostBind() {
+  SpectrumFx.init({
+    get: () => PLY.fx,
+    set: fx => { PLY.fx = fx; },
+    stopPoll: key => stopPoll(key),
+    q: sel => $(sel)
   });
-  PLY.deviceKey = deviceKey; PLY.nodeId = playbackNodeID(deviceKey); PLY.eq = null;
-  const root = $("#ply-body");
-  await selectPlayerBar(deviceKey);
-  if (!S.playlists.length) await loadAddPlaylists();
-  if ($("#ply-body") !== root || PLY.deviceKey !== deviceKey) return;
-  root.innerHTML = playerShell();
-  plyFxStart();
-  plyFxPollStart();
-  PLY.qHtml = "";
-  const queueHost = $("#ply-qlist");
-  if (queueHost && typeof queueHost.addEventListener === "function") {
-    queueHost.addEventListener("scroll", () => {
-      if (PLY.deviceKey !== deviceKey) return;
-      const repaint = () => {
-        PLY.qRaf = 0;
-        if (PLY.deviceKey !== deviceKey || !PLY.qData || !$("#ply-qlist")) return;
-        paintQueueViewport(queueHost, deviceKey, PLY.qData.q, PLY.qData.connected, false, true);
-      };
-      if (typeof requestAnimationFrame === "function" && !PLY.qRaf) PLY.qRaf = requestAnimationFrame(repaint);
-      else if (!PLY.qRaf) repaint();
-    }, { passive: true });
-  }
-  paintPlayerLive();
-  if (PLY.eqOpen) loadPlayerEQ();
+  PLY_FX_FRAME_MS = SpectrumFx.PLY_FX_FRAME_MS;
+  PLY_FX_POLL_MS = SpectrumFx.PLY_FX_POLL_MS;
+  PLY_FX_BANDS = SpectrumFx.PLY_FX_BANDS;
+  PLY_FX_TWEEN_MS = SpectrumFx.PLY_FX_TWEEN_MS;
+  PLY_FX_TAU_UP = SpectrumFx.PLY_FX_TAU_UP;
+  PLY_FX_TAU_DOWN = SpectrumFx.PLY_FX_TAU_DOWN;
+  PLY_FX_GAMMA = SpectrumFx.PLY_FX_GAMMA;
+  PLY_FX_STRIP_COLS = SpectrumFx.PLY_FX_STRIP_COLS;
+  PLY_FX_STRIP_ROWS = SpectrumFx.PLY_FX_STRIP_ROWS;
+  PLY_FX_LUT = SpectrumFx.PLY_FX_LUT;
+  PLY_FX_BAND_TOP = SpectrumFx.PLY_FX_BAND_TOP;
+  PLY_FX_BAND_H = SpectrumFx.PLY_FX_BAND_H;
+  PLY_FX_FADE_X = SpectrumFx.PLY_FX_FADE_X;
+  PLY_FX_STYLES = SpectrumFx.PLY_FX_STYLES;
+  PLY_FX_STYLE_DEFAULT = SpectrumFx.PLY_FX_STYLE_DEFAULT;
+  PLY_FX_STYLE_KEY = SpectrumFx.PLY_FX_STYLE_KEY;
+  // The backdrop card's copy ships with the engine (experience.js reads this global).
+  XP_BACKDROP = SpectrumFx.XP_BACKDROP;
+  PLY_FX_BAR_PITCH = SpectrumFx.PLY_FX_BAR_PITCH;
+  PLY_FX_BAR_DUTY = SpectrumFx.PLY_FX_BAR_DUTY;
+  PLY_FX_BAR_BASE = SpectrumFx.PLY_FX_BAR_BASE;
+  PLY_FX_BAR_SPAN = SpectrumFx.PLY_FX_BAR_SPAN;
+  PLY_FX_BAR_MIN = SpectrumFx.PLY_FX_BAR_MIN;
+  PLY_FX_BAR_MAX = SpectrumFx.PLY_FX_BAR_MAX;
+  PLY_FX_CURVE_POINTS = SpectrumFx.PLY_FX_CURVE_POINTS;
+  PLY_FX_CURVE_BASE = SpectrumFx.PLY_FX_CURVE_BASE;
+  PLY_FX_CURVE_SPAN = SpectrumFx.PLY_FX_CURVE_SPAN;
+  PLY_FX_CURVE_MIRROR = SpectrumFx.PLY_FX_CURVE_MIRROR;
+  PLY_FX_CURVE_GLOW = SpectrumFx.PLY_FX_CURVE_GLOW;
 }
-function playerShell() {
-  const deviceKey = PLY.deviceKey, id = PLY.nodeId;
-  return `<div class="ply">
-    <canvas id="ply-fx" class="ply-fx" aria-hidden="true"></canvas>
-    <div class="ply-main">
-    <section class="ply-now" aria-label="${appH("m864")}">
-      <div id="ply-cover" class="ply-cover"></div>
-      <div class="ply-meta">
-        <div class="ply-heading">
-          <div class="ply-heading-text">
-            <div class="ply-title" id="ply-title">—</div>
-            <div class="ply-artist truncate" id="ply-artist"></div>
-          </div>
-          <div class="ply-fav">${typeof favoritePlayerShell === "function" ? favoritePlayerShell("ply") : ""}</div>
-        </div>
-        <div class="ply-album" id="ply-album"></div>
-        <div class="ply-tags" id="ply-tags"></div>
-        <div class="ply-badges" id="ply-badges" role="status"></div>
-        <div id="ply-buffer"></div>
-      </div>
-    </section>
-    <section class="ply-queue-col${PLY.qFull ? " q-full" : ""}" id="ply-queue-col" aria-label="${appH("m869")}">
-    <div class="sec-head">
-      <button type="button" class="sec-title ply-q-toggle${PLY.qFull ? " active" : ""}" id="ply-q-title" data-act="ply-q-fullscreen" aria-expanded="${PLY.qFull}" title="${appH(PLY.qFull ? "plyQCollapse" : "plyQExpand")}">${icon("layers", 16)} ${appH("m869")} <span class="txt-faint" id="ply-qcnt"></span><span class="ply-q-exp-ic" aria-hidden="true">${icon(PLY.qFull ? "collapse" : "expand", 14)}</span></button>
-      <div class="spacer"></div>
-      <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
-      <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
-      <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <button class="btn xs ghost" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</button>
-    </div>
-    <div id="ply-handoff" class="ply-handoff hidden"></div>
-    <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
-      <div class="ply-add-tabs" role="tablist">
-        <button type="button" id="ply-add-tab-tracks" class="btn xs ghost ${PLY.addTab === "tracks" ? "active" : ""}" data-act="ply-add-tab" data-tab="tracks" role="tab" aria-selected="${PLY.addTab === "tracks"}">${appH("plyAddTracksTab")}</button>
-        <button type="button" id="ply-add-tab-playlists" class="btn xs ghost ${PLY.addTab === "playlists" ? "active" : ""}" data-act="ply-add-tab" data-tab="playlists" role="tab" aria-selected="${PLY.addTab === "playlists"}">${appH("plyAddPlaylistsTab")}</button>
-      </div>
-      <div id="ply-add-tracks" class="ply-add-source ${PLY.addTab === "tracks" ? "" : "hidden"}">
-        <input id="ply-add-search" class="inp" data-voice placeholder="${appH("m873")}" value="" autocomplete="off">
-        <div class="ply-add-list" id="ply-add-list"></div>
-        <div class="acts mt8"><span class="f-hint" id="ply-add-cnt"></span><div class="spacer"></div><button class="btn primary sm" id="ply-add-go" data-act="ply-add-go" disabled>${icon("plus", 14)} ${appH("m811")}</button></div>
-      </div>
-      <div id="ply-add-playlists" class="ply-add-source ${PLY.addTab === "playlists" ? "" : "hidden"}"></div>
-    </div>
-    <div id="ply-qlist" class="ply-queue"></div>
-    </section>
-    </div>
-    <div class="ply-dock">
-      <div class="ply-dock-row">
-        <div class="ply-transport">
-          <button class="btn" id="ply-prev" data-act="queue-prev" data-id="${esc(deviceKey)}" title="${appH("m158")}">${icon("chevL", 18)}</button>
-          <button class="btn primary ply-big" id="ply-pp" data-act="play-pause" data-id="${esc(deviceKey)}" title="${appH("m868")}">${icon("play", 20)}</button>
-          <button class="btn" id="ply-next" data-act="queue-next" data-id="${esc(deviceKey)}" title="${appH("m160")}">${icon("chevR", 18)}</button>
-          <button class="btn danger" id="ply-stop" data-act="play-stop" data-id="${esc(deviceKey)}" title="${appH("m390")}">${icon("stop", 16)}</button>
-        </div>
-        <div class="ply-seek">
-          <span class="ply-time mono" id="ply-el">00:00</span>
-          <input type="range" id="ply-seek" min="0" max="0" step="500" value="0" data-change="ply-seek" disabled>
-          <span class="ply-time mono" id="ply-total">00:00</span>
-        </div>
-        <div class="ply-controls">
-          <div class="ply-src">${devicePopoverHtml("ply")}</div>
-          <div class="ply-aux">
-            ${volumePopoverHtml("ply")}
-            <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
-            ${pbModeShell("ply")}
-            ${sleepPopoverHtml("ply", deviceKey)}
-          </div>
-        </div>
-      </div>
-      <div id="ply-eq" class="ply-eq hidden"></div>
-    </div>
-  </div>`;
-}
+// vm harness 的兜底握手（浏览器里引擎尚未就位，此行空转），口径见上方注释块。
+if (typeof SpectrumFx !== "undefined") plyFxHostBind();
+function plyFxStyle() { return SpectrumFx.plyFxStyle(); }
+function plyFxSetStyle(style) { return SpectrumFx.plyFxSetStyle(style); }
+function plyFxApplyStyle(fx, style) { return SpectrumFx.plyFxApplyStyle(fx, style); }
+function plyFxNeutralBands(count) { return SpectrumFx.plyFxNeutralBands(count); }
+function plyFxParseBands(data) { return SpectrumFx.plyFxParseBands(data); }
+function plyFxBandAt(bands, f) { return SpectrumFx.plyFxBandAt(bands, f); }
+function plyFxColumn(fx, bands) { return SpectrumFx.plyFxColumn(fx, bands); }
+function plyFxScrollStrip(fx) { return SpectrumFx.plyFxScrollStrip(fx); }
+function plyFxAppendColumn(fx) { return SpectrumFx.plyFxAppendColumn(fx); }
+function plyFxRepaintHead(fx) { return SpectrumFx.plyFxRepaintHead(fx); }
+function plyFxResetStrip(fx) { return SpectrumFx.plyFxResetStrip(fx); }
+function plyFxClearSpectrum(fx) { return SpectrumFx.plyFxClearSpectrum(fx); }
+function plyFxApplySpectrum(fx, data) { return SpectrumFx.plyFxApplySpectrum(fx, data); }
+function plyFxMarkIdle(fx, paused) { return SpectrumFx.plyFxMarkIdle(fx, paused); }
+function plyFxRgba(color, alpha) { return SpectrumFx.plyFxRgba(color, alpha); }
+function plyFxPalette(cv) { return SpectrumFx.plyFxPalette(cv); }
+function plyFxRgb(color) { return SpectrumFx.plyFxRgb(color); }
+function plyFxColorLut(p) { return SpectrumFx.plyFxColorLut(p); }
+function plyFxStrip() { return SpectrumFx.plyFxStrip(); }
+function plyFxBuild(fx) { return SpectrumFx.plyFxBuild(fx); }
+function plyFxDrawBars(fx) { return SpectrumFx.plyFxDrawBars(fx); }
+function plyFxCurvePath(fx, w, base, span, mirror) { return SpectrumFx.plyFxCurvePath(fx, w, base, span, mirror); }
+function plyFxDrawCurve(fx) { return SpectrumFx.plyFxDrawCurve(fx); }
+function plyFxDraw(fx, t) { return SpectrumFx.plyFxDraw(fx, t); }
+function plyFxResize(fx) { return SpectrumFx.plyFxResize(fx); }
+function plyFxPause(fx) { return SpectrumFx.plyFxPause(fx); }
+function plyFxPlay(fx) { return SpectrumFx.plyFxPlay(fx); }
+function plyFxStop() { return SpectrumFx.plyFxStop(); }
+function plyFxStart(target) { return SpectrumFx.plyFxStart(target); }
+// 阶段 D2c 子轮一：openPlayer 与 playerShell 已迁入 frontend/packages/control/player.js
+//（屏幕簇开屏段）。阶段 D2c 子轮二：频谱宿主接线 plyFxPollStart / refreshPlayerSpectrum
+// 也跟着开屏段迁进同一个岛文件（openPlayer 是唯一的调用点）；本段只剩主干这一份稳定
+// 表面——plyFxHostBind()（SpectrumFx.init 注入 + PLY_FX_* 别名）与 29 个 plyFx* 转发器，
+// 引擎正文随 /dist/islands.js 携带。EQ 面板簇仍留主干，岛侧对 plyFxStart/plyFxStop/
+// loadPlayerEQ/paintEqToggle 的调用按自由标识符解析回这些函数声明。
 
 const EQ_FREQ = ["25", "40", "63", "100", "160", "250", "400", "630", "1k", "1.6k", "2.5k", "4k", "6.3k", "10k", "16k", "20k"];
 const EQ_PRESET_KEYS = {
@@ -6861,176 +4419,12 @@ function eqSyncControls() {
   // 预设是一次性换整条链，滑杆逐个同步完再重画总曲线。
   paintEqCurve();
 }
-function plyTag(label, value, attrs = "") {
-  const body = `<span>${esc(label)}</span><b>${esc(value)}</b>`;
-  return attrs
-    ? `<button type="button" class="ply-tag ply-link" ${attrs}>${body}</button>`
-    : `<span class="ply-tag">${body}</span>`;
-}
-// The console mirrors the browse filters the library already serves, so a field
-// here is a shortcut into the same list rather than a new query surface.
-function plyDrill(act, name) {
-  return `data-act="${act}" data-name="${esc(name)}" title="${appH("plyFieldJump", { name })}"`;
-}
-function fmtKHz(rate) {
-  return rate ? (Number.isInteger(rate / 1000) ? appN(rate / 1000) : appFixed(rate / 1000, 1)) + " kHz" : "—";
-}
-function plyAudioSpec(rate, bits, channels) {
-  return [fmtKHz(rate), bits ? appN(bits) + " bit" : "—", channels ? appN(channels) + " ch" : "—"].join(" / ");
-}
-// V2/T1: the terminal reports its real output clock as output_rate and the server
-// only captures it once confirmed (>0), so the source → output pair is the visible
-// bit-perfect / resample evidence.
-function ratePairTip(p) {
-  const src = Number(p.source_rate) || 0, out = Number(p.output_rate) || 0;
-  return src && out ? appT("ratePair", { value: fmtKHz(src), value2: fmtKHz(out) }) : "";
-}
-function underrunTip(nodeArch) {
-  const base = appT("plyUnderrunTip");
-  return nodeArch === "android" ? base + " · " + appT("plyUnderrunAndroidNote") : base;
-}
-// The console shows only the terminal's own buffer_ms on a two-second scale. The server's
-// end-to-end projection (buffered_ms, queue_ms, hw_ms) stays in the status payload for
-// reporting and pacing, but is deliberately not surfaced in the interface.
-const PLY_BUFFER_FULL_MS = 2000;
-function bufferMeterHtml(p, active) {
-  // buffer_known=false means the sink cannot report a level at all — a UPnP
-  // renderer takes the stream and never tells us its pipe. Drawing that as a red
-  // "0 ms" reads as an underrun, so the meter stays hidden until there is a real
-  // measurement (a terminal at a genuine 0 ms still shows, and still turns red).
-  if (!active || !p || p.buffer_known === false) return "";
-  const ms = Number(p.buffer_ms) || 0;
-  const pct = Math.round(clamp(ms / PLY_BUFFER_FULL_MS * 100, 0, 100));
-  const color = pct < 15 ? "red" : pct >= 50 ? "green" : "";
-  return meter(appT("plyBufferMeter"), pct, appN(ms) + " ms", color);
-}
-function paintPlayerLive() {
-  const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
-  const p = S.play[deviceKey] || {};
-  const q = S.nodeQueue[deviceKey] || {};
-  const tracks = q.tracks || [];
-  const pos = q.position || 0;
-  const queueTrack = (p.track_id && tracks.find(x => x && x.track_id === p.track_id)) || tracks[pos] || null;
-  const qt = queueTrack && typeof queueTrack === "object" ? queueTrack : {};
-  const libraryTrack = p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
-  const t = { ...(libraryTrack || {}), ...qt };
-  const connected = deviceKey === PB.deviceKey && playerBarConnected();
-  const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
-  const hasTrack = !!(p.track_id || p.title);
-  const title = p.title || t.title || "";
-  const artist = p.artist || t.artist || "";
-  const album = p.album || t.album || "";
-  const rate = p.rate || t.rate || 0;
-  const total = p.duration_ms || t.duration_ms || 0;
-  const genres = genreNames(t.genre || "").slice(0, 2);
-  let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
-  if (total && elapsed > total) elapsed = total;
-  // Several of these fields now hold buttons, and paintPlayerLive runs on the
-  // one-second playback poll, so an identical rewrite would throw away the node
-  // the pointer or the keyboard focus is currently on.
-  const set = (sel, html) => { const el = $(sel); if (el && el.innerHTML !== html) el.innerHTML = html; };
-  // The queue row is spread last into `t` and may carry cover_hash as null, which
-  // would alternate the art with the placeholder disc on every other poll. Fall back
-  // to the library row, then to the play status, which always knows the playing track.
-  set("#ply-cover", coverArt(album, artist, "big", 56, t.cover_hash || (libraryTrack && libraryTrack.cover_hash) || p.cover_hash || ""));
-  set("#ply-title", hasTrack ? esc(title || "—") : appT("m155"));
-  set("#ply-artist", !hasTrack ? appT("m875")
-    : artist ? `<button type="button" class="ply-link ply-artist-name truncate" ${plyDrill("ply-artist-open", artist)}>${esc(artist)}</button>`
-      : esc(appT("m117")));
-  set("#ply-album", !hasTrack ? "" : album
-    ? `${icon("disc", 13)}<button type="button" class="ply-link ply-album-name truncate" data-act="ply-album-open" data-artist="${esc(trackGroupArtist(t))}" data-album="${esc(album)}" title="${appH("plyFieldJump", { name: album })}">${esc(album)}</button>`
-    : `${icon("disc", 13)}<span class="truncate">${esc(appT("m128"))}</span>`);
-  const tags = [];
-  if (hasTrack && t.year > 0) tags.push(plyTag(I18n.t("features.years"), String(t.year), plyDrill("ply-year-open", String(t.year))));
-  if (hasTrack) for (const genre of genres) tags.push(plyTag(I18n.t("features.genres"), genre, plyDrill("ply-genre-open", genre)));
-  // Source parameters come from the probe columns; the status rate and channel
-  // count describe the output stream while the decoder resamples.
-  if (hasTrack) tags.push(plyTag(I18n.t("features.plyAudioSpec"), plyAudioSpec(t.rate || p.source_rate || 0, t.bits || p.source_bits || 0, t.channels || 0)));
-  if (hasTrack && t.disc_number > 0) tags.push(plyTag(I18n.t("features.plyDisc"), appN(t.disc_number)));
-  if (hasTrack && t.album_artist && t.album_artist !== artist) tags.push(plyTag(I18n.t("features.libAlbumArtist"), t.album_artist));
-  if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
-  set("#ply-tags", tags.join(""));
-  // 连接状态、输出码率与播放状态不再单列：此处只保留格式与异常披露类徽标。
-  set("#ply-badges",
-    (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
-    (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
-    (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
-    // T3①: the terminal reopened the same card through ALSA's plug layer after a
-    // strict hw direct-out failed — disclosed, not silently converted.
-    (p.output_fallback ? " " + codecMark("pcm", I18n.t("features.outputFallbackMark"), I18n.t("features.outputFallback", { device: p.output_fallback })) : "") +
-    // A DTS disc is decoded by the server into stereo PCM: not bit-perfect, not DSD, and
-    // the reason the file's own "WAV" label does not describe what the DAC is receiving.
-    (hasTrack && String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dts" ? " " + codecMark("dts", "DTS→PCM", I18n.t("features.dtsDisc")) : "") +
-    (p.seeking && playing ? " " + badge(I18n.t("features.seekingMark"), "warn") : "") +
-    (p.underruns ? " " + badge(appT("plyUnderruns", { n: Number(p.underruns) }), "warn", underrunTip((S.nodes.find(n => n.node_id === PLY.nodeId) || {}).arch)) : ""));
-  set("#ply-buffer", bufferMeterHtml(p, active));
-  const sleepAt = Number(p.sleep_stop_at) || 0;
-  paintSleepPopover("ply", connected ? deviceKey : "", sleepAt);
-  const seek = $("#ply-seek");
-  if (seek) {
-    seek.disabled = !(connected && active && rate > 0 && total > 0);
-    seek.max = String(Math.round(total));
-    if (!PLY.dragging && document.activeElement !== seek) seek.value = String(Math.round(elapsed));
-    if (!PLY.dragging) { const el = $("#ply-el"); if (el) el.textContent = fmtDur(elapsed); }
-    const tt = $("#ply-total"); if (tt) tt.textContent = fmtDur(total);
-  }
-  const vol = $("#ply-volume");
-  if (vol) {
-    vol.disabled = !connected || !active || !!(p.mqa || p.dop);
-    vol.title = (p.mqa || p.dop) ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
-    const v = p.volume != null ? p.volume : 100;
-    if (!PLY.volDrag && document.activeElement !== vol) {
-      vol.value = String(v);
-      const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
-    }
-  }
-  const pp = $("#ply-pp");
-  if (pp) {
-    const label = playing ? appT("m183") : paused ? appT("m159") : appT("m868");
-    pp.disabled = !connected || (!active && !tracks.length);
-    pp.innerHTML = icon(playing ? "pause" : "play", 20);
-    pp.title = label;
-    pp.setAttribute("aria-label", label);
-  }
-  const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
-  const mode = q.mode || "sequence";
-  const wraps = mode === "loop_all" || mode === "shuffle";
-  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0);
-  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
-  if (stop) stop.disabled = !hasTrack && !p.session_id;
-  paintModePopover("ply", mode, connected);
-  paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
-  for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
-  paintPlayerAddToggle();
-  const handoff = $("#ply-handoff-toggle");
-  if (handoff) {
-    handoff.disabled = !connected || PLY.handoffBusy || (!tracks.length && !p.session_id);
-    handoff.setAttribute("aria-expanded", String(PLY.handoffOpen));
-    handoff.innerHTML = `${icon(PLY.handoffBusy ? "refresh" : "send", 12)} ${appH(PLY.handoffBusy ? "plyHandoffBusy" : "plyHandoff")}`;
-  }
-  $$("#ply-handoff [data-act='ply-handoff-pick']").forEach(b => { b.disabled = PLY.handoffBusy || !availablePlaybackDevice(b.dataset.id); });
-  const addGo = $("#ply-add-go"); if (addGo) addGo.disabled = !connected || PLY.addBusy || !PLY.addSel.size;
-  $$("#ply-add-playlists [data-act='ply-add-playlist']").forEach(b => { b.disabled = !connected || PLY.addBusy; });
-  if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(hasTrack ? (p.track_id || "") : "");
-  PLY.qData = { q, connected };
-  const queueHost = $("#ply-qlist");
-  const curKey = ((tracks[pos] && tracks[pos].track_id) || p.track_id || "") + "#" + pos;
-  // Consuming the change flag while the console shell is swapped out would swallow
-  // the centering the user expects when the list first appears.
-  const centerQueue = !!queueHost && curKey !== PLY.qCur;
-  if (queueHost) PLY.qCur = curKey;
-  // While a drag owns the rows only the drag handler paints them; a poll landing in
-  // between would rebuild the nodes and cut the animation mid-flight.
-  if (queueHost && !QD.on) paintQueueViewport(queueHost, deviceKey, q, connected, centerQueue);
-  paintEqToggle();
-}
-/* ---- sleep timer ---- */
-const SLEEP_LABELS = { 15: "m943", 30: "m944", 60: "m945", 120: "m946" };
-function sleepRemain(stopAt) {
-  const left = Math.max(0, Math.round((Number(stopAt) * 1000 - Date.now()) / 1000));
-  const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
-  return h ? `${h}:${p2(m)}:${p2(s)}` : `${m}:${p2(s)}`;
-}
+// 阶段 D2c 子轮一：播放屏私有小工具（plyTag/plyDrill/fmtKHz/plyAudioSpec/ratePairTip/
+// underrunTip/bufferMeterHtml）与 paintPlayerLive、SLEEP_LABELS/sleepRemain 已迁入
+// frontend/packages/control/player.js，经尾部 Object.assign(globalThis, …) 发布，
+// 主干的 syncPlayUI/queueAfter/pb-mode-set/appLanguageChanged 按老名字继续调用。
+// 阶段 D2c 子轮一：以下 .pop 浮层定位与外点关闭监听留在主干——播放条（pb-mode/
+// pb-sleep/音量与设备浮层）与控制台共用，不属于任何一块屏幕簇的私有依赖。
 // One popover per surface (player bar "pb", console "ply"), rendered like the
 // play-mode menu so both open upward and close on outside interaction. The
 // menu escapes clipping containers (player bar scroll row, console modal) by
@@ -7081,767 +4475,61 @@ document.addEventListener("click", e => {
     if (!d.contains(e.target)) d.open = false;
   });
 });
-function sleepPopoverHtml(prefix, deviceKey) {
-  const keyAttr = deviceKey ? ` data-id="${esc(deviceKey)}"` : "";
-  return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
-    <div class="pop-menu pb-sleep-menu" role="menu">
-      <div class="pb-sleep-head" id="${prefix}-sleep-remain">${appH("m953")}</div>
-      ${[15, 30, 60, 120].map(m => `<button class="pop-item" role="menuitem" data-act="sleep-set" data-min="${m}"${keyAttr}>${appH(SLEEP_LABELS[m])}</button>`).join("")}
-      <button class="pop-item danger" role="menuitem" id="${prefix}-sleep-cancel" data-act="sleep-cancel"${keyAttr} hidden>${icon("trash", 13)} ${appH("m947")}</button>
-    </div>
-  </details>`;
-}
-function paintSleepPopover(prefix, deviceKey, stopAt) {
-  const wrap = document.getElementById(`${prefix}-sleep-wrap`); if (!wrap) return;
-  wrap.dataset.disabled = deviceKey ? "0" : "1";
-  const title = stopAt ? appT("m948", { value: sleepRemain(stopAt) }) : appT("m942");
-  const sum = wrap.querySelector("summary");
-  if (sum) { if (sum.title !== title) { sum.title = title; sum.setAttribute("aria-label", title); } }
-  wrap.classList.toggle("active", !!stopAt);
-  const lbl = document.getElementById(`${prefix}-sleep-label`);
-  if (lbl) { const txt = stopAt ? sleepRemain(stopAt) : ""; if (lbl.textContent !== txt) lbl.textContent = txt; lbl.hidden = !stopAt; }
-  const rem = document.getElementById(`${prefix}-sleep-remain`);
-  if (rem) rem.textContent = stopAt ? appT("m948", { value: sleepRemain(stopAt) }) : appT("m953");
-  wrap.querySelectorAll('[data-act="sleep-set"], [data-act="sleep-cancel"]').forEach(button => {
-    if (deviceKey) button.dataset.id = deviceKey; else delete button.dataset.id;
-  });
-  const cancel = document.getElementById(`${prefix}-sleep-cancel`);
-  if (cancel) cancel.hidden = !stopAt;
-}
-function closeSleepPopovers() { document.querySelectorAll(".pop[open]").forEach(d => { d.open = false; }); }
-async function sleepSet(rawKey, minutes) {
-  const deviceKey = rawKey || PB.deviceKey;
-  const target = requirePlaybackDevice(deviceKey); if (!target || !minutes) return;
-  try {
-    const r = await api("PUT", `/nodes/${enc(target.id)}/sleep`, { minutes, device_key: deviceKey });
-    if (S.play[deviceKey]) S.play[deviceKey].sleep_stop_at = r.stop_at;
-    toast(appT("m949", { value: appT(SLEEP_LABELS[minutes] || "m943") }), "ok");
-    closeSleepPopovers(); refreshPlayerBar();
-  } catch (e) { toast(e.message, "err"); }
-}
-async function sleepCancel(rawKey) {
-  const deviceKey = rawKey || PB.deviceKey;
-  const target = requirePlaybackDevice(deviceKey); if (!target) return;
-  try {
-    await api("DELETE", `/nodes/${enc(target.id)}/sleep?device_key=${enc(deviceKey)}`);
-    if (S.play[deviceKey]) S.play[deviceKey].sleep_stop_at = 0;
-    toast(appT("m950"), "ok");
-    closeSleepPopovers(); refreshPlayerBar();
-  } catch (e) { toast(e.message, "err"); }
-}
+// 阶段 D2c 子轮一：sleepPopoverHtml/paintSleepPopover/closeSleepPopovers/sleepSet/
+// sleepCancel（连同 SLEEP_LABELS/sleepRemain，见 paintPlayerLive 之后）已迁入
+// frontend/packages/control/player.js，尾部发布回 globalThis——播放条（pb 前缀）与
+// 控制台共用这套浮层，主干调用点在 1625/1780 与 ACT 留守键，行为不变。
 function queuePosition(q) {
   const tracks = (q && q.tracks) || [];
   if (!tracks.length) return 0;
   const pos = Number(q && q.position);
   return Number.isInteger(pos) ? Math.max(0, Math.min(tracks.length - 1, pos)) : 0;
 }
-// Rows before the cursor are already played and the current row stays put; only
-// the unplayed suffix can be reordered.
-function queueReorderStart(q) {
-  const tracks = (q && q.tracks) || [];
-  return tracks.length ? queuePosition(q) + 1 : 0;
-}
-function playerQueueList(deviceKey, q, connected = false, from = 0, to = ((q && q.tracks) || []).length) {
-  const tracks = (q && q.tracks) || [];
-  if (!tracks.length) return empty("music", appT("m878"), appH("m879"), true);
-  const pos = queuePosition(q);
-  // A drag permutes the visible rows while the server keeps its own order, so
-  // the row actions stay bound to the original index and only the painting moves.
-  const src = q.dragOrder || null;
-  // The shuffle badge only marks unplayed rows: the mode randomises just the
-  // unplayed suffix (played rows and the current row keep their original
-  // order), so only those rows can also be dragged to adjust.
-  const shuffled = (q.mode || "sequence") === "shuffle";
-  return `<div class="q-list">` + tracks.slice(from, to).map((t, k) => {
-    const v = from + k, i = src ? src[v] : v, cur = v === pos, played = v < pos, unplayed = v > pos;
-    const rowClass = ["q-row", cur ? "cur" : "", played ? "played" : "", i === QD.idx && QD.on ? "q-drag" : ""].filter(Boolean).join(" ");
-    return `
-    <div class="${rowClass}" data-idx="${i}" data-connected="${connected ? "1" : "0"}">
-      <span class="q-idx mono">${cur ? icon("speaker", 12) : v + 1}</span>
-      <span class="q-info">
-        ${queueTrackTitle(t)}
-        ${queueTrackSub(t, shuffled && unplayed ? " · " + esc(appT("plyQueueShuffled")) : "")}
-      </span>
-      <span class="q-acts">
-        ${!cur ? `<button class="btn xs ghost" data-act="queue-jump" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m880")}">${icon("play", 12)}</button>` : ""}
-        <button class="btn xs ghost" data-act="queue-remove" data-id="${esc(deviceKey)}" data-idx="${i}" ${connected ? "" : "disabled"} title="${appH("m881")}">${icon("x", 12)}</button>
-      </span>
-      ${unplayed ? `<span class="q-grip" aria-hidden="true" title="${appH("queueDragHint")}">${icon("grip", 14)}</span>` : ""}
-    </div>`; }).join("") + `</div>`;
-}
-const Q_BUFFER = 60, Q_ROW_FALLBACK = 57, Q_ROW_GAP = 4;
-function queueRowHeight(host) {
-  const first = host.querySelector(".q-row");
-  if (!first || typeof first.getBoundingClientRect !== "function") return 0;
-  const h = first.getBoundingClientRect().height;
-  return Number.isFinite(h) && h > 0 ? h + Q_ROW_GAP : 0;
-}
-// The last painted window is remembered so an unchanged poll can keep the row nodes:
-// rebuilding them drops the DOM identity a double click needs and restarts a drag
-// animation on every second.
-function setQueueHTML(host, html) {
-  if (html === PLY.qHtml) return;
-  PLY.qHtml = html;
-  host.innerHTML = html;
-}
-function playerQueueDuration(tracks) {
-  const ms = tracks.reduce((total, track) => total + (Number.isFinite(track?.duration_ms) ? Math.max(0, track.duration_ms) : 0), 0);
-  return fmtDur(ms);
-}
-function paintQueueViewport(host, deviceKey, state, connected, center, scrollOnly = false) {
-  if (!host) return;
-  const q = queueDragView(state) || {};
-  const tracks = q.tracks || [];
-  const cnt = $("#ply-qcnt");
-  // Set the heading before painting: its width can reflow the console height, and
-  // centering must measure the viewport it will actually be shown in. A scroll-only
-  // repaint keeps the text it already has.
-  if (cnt && !scrollOnly) cnt.textContent = `(${playerQueueDuration(tracks)})`;
-  if (!tracks.length) {
-    PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0;
-    setQueueHTML(host, playerQueueList(deviceKey, q, connected));
-    if (typeof host.classList.toggle === "function") host.classList.toggle("fade", false);
-    return;
-  }
-  const len = tracks.length;
-  const rowH = PLY.qRowH || queueRowHeight(host) || Q_ROW_FALLBACK;
-  const view = Math.max(1, Math.ceil((host.clientHeight || len * rowH) / rowH));
-  const top = Math.floor((host.scrollTop || 0) / rowH);
-  const covered = PLY.qRange.to > PLY.qRange.from
-    && top >= PLY.qRange.from + 8 && top + view <= PLY.qRange.to - 8;
-  if (scrollOnly && covered) return;
-  const keep = covered && !center;
-  let from = PLY.qRange.from, to = PLY.qRange.to;
-  if (!keep) {
-    const pos = q.position || 0;
-    const anchor = Math.max(0, (center ? pos : top) - Q_BUFFER);
-    from = anchor;
-    to = Math.min(len, anchor + view + 2 * Q_BUFFER);
-  }
-  PLY.qRange = { from, to };
-  const keepTop = host.scrollTop || 0;
-  setQueueHTML(host, playerQueueList(deviceKey, q, connected, from, to));
-  const list = host.querySelector(".q-list");
-  const paint = (pitch) => {
-    if (list && typeof list.style.setProperty === "function") {
-      list.style.setProperty("--q-pad-top", (from * pitch) + "px");
-      list.style.setProperty("--q-pad-bottom", ((len - to) * pitch) + "px");
-    }
-    if (center) {
-      const inner = host.clientHeight || 0;
-      host.scrollTop = inner ? Math.max(0, ((q.position || 0) + 0.5) * pitch - inner / 2) : keepTop;
-      const cur = host.querySelector(".q-row.cur");
-      if (!inner || !cur || typeof cur.getBoundingClientRect !== "function" || typeof host.getBoundingClientRect !== "function") return;
-      // The arithmetic pitch is only an estimate while the console is still
-      // animating open, so trim the leftover half-row with live geometry.
-      const a = cur.getBoundingClientRect(), b = host.getBoundingClientRect();
-      const delta = (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2;
-      if (Number.isFinite(delta) && Math.abs(delta) > 1) host.scrollTop += delta;
-    } else {
-      host.scrollTop = keepTop;
-    }
-  };
-  paint(rowH);
-  // Rows are uniform, so a sub-pixel pitch error still drifts thousands of rows
-  // down the list; re-derive the spacers from the measured pitch after painting.
-  const measured = queueRowHeight(host);
-  if (measured && Math.abs(measured - rowH) > 0.05) { PLY.qRowH = measured; paint(measured); }
-  if (typeof host.classList.toggle === "function") {
-    host.classList.toggle("fade", (host.scrollHeight || 0) > (host.clientHeight || 0) + 4);
-  }
-}
-// 队列行跳播原先只挂在 dblclick 上，而它对鼠标并不牢靠：浏览器要求两次点击落在
-// 同一个元素上才发这个事件，队列却是虚拟列表——轮询一改行内容就重建节点，第二次
-// 点击落在新元素上，事件根本不来；长按拖拽的 pointer 序列同样会吃掉其中一次。现
-// 在自己数：同一设备同一行 320ms 内两次点按即跳播，dblclick 保留作快路径，两条路
-// 共用一个收敛点以免重复跳。失败也不再静默——过去用户看到的「没反应」多半就是守
-// 卫直接 return，第一次点按仍保持安静，只有双击成立却做不了时才给原因。
-const QD_TAP_MS = 320;
-let QD_TAP_KEY = "", QD_TAP_IDX = -1, QD_TAP_AT = 0, QD_TAP_TIMER = 0, QD_JUMP_AT = 0;
-function queueRowJump(deviceKey, idx) {
-  QD_JUMP_AT = Date.now();
-  clearTimeout(QD_TAP_TIMER);
-  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
-  return queueJump(deviceKey, idx);
-}
-function onQueueRowTap(e) {
-  const row = e.target.closest(".q-row");
-  if (!row || !row.closest("#ply-qlist")) return;
-  if (e.target.closest("button, a, input, select, textarea, label")) return;
-  const idx = Number(row.dataset.idx);
-  if (!Number.isInteger(idx)) return;
-  const now = Date.now();
-  if (QD_TAP_IDX !== idx || QD_TAP_KEY !== (PLY.deviceKey || "") || now - QD_TAP_AT >= QD_TAP_MS) {
-    QD_TAP_KEY = PLY.deviceKey || ""; QD_TAP_IDX = idx; QD_TAP_AT = now;
-    clearTimeout(QD_TAP_TIMER);
-    QD_TAP_TIMER = setTimeout(() => { QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0; }, QD_TAP_MS);
-    return;
-  }
-  clearTimeout(QD_TAP_TIMER);
-  QD_TAP_KEY = ""; QD_TAP_IDX = -1; QD_TAP_AT = 0;
-  if (!PLY.deviceKey) { toast(appT("plyQueueTapNoDevice"), "warn"); return; }
-  if (row.dataset.connected !== "1") { toast(appT("plyQueueTapDisconnected"), "warn"); return; }
-  return queueRowJump(PLY.deviceKey, idx);
-}
-function onQueueDoubleClick(e) {
-  const row = e.target.closest(".q-row");
-  if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1" || e.target.closest("button, a, input, select, textarea, label")) return;
-  const idx = Number(row.dataset.idx);
-  if (!Number.isInteger(idx) || !PLY.deviceKey) return;
-  e.preventDefault();
-  // 快路径与点按计数共用收敛点：刚才那两次点按已经跳过，本次不再重复。
-  if (Date.now() - QD_JUMP_AT < QD_TAP_MS) return;
-  return queueRowJump(PLY.deviceKey, idx);
-}
+// 阶段 D2c 子轮一：queueReorderStart/playerQueueList/虚拟窗口绘制（Q_BUFFER、
+// queueRowHeight、setQueueHTML、playerQueueDuration、paintQueueViewport）与点按跳播
+// 簇（QD_TAP_*、queueRowJump、onQueueRowTap、onQueueDoubleClick）已迁入
+// frontend/packages/control/player.js；queuePosition 被上方 queueClearPending 复用，留在主干。
 /* ---- queue row drag reorder ---- */
-const Q_HOLD_MS = 180, Q_MOVE_PX = 4, Q_EDGE_PX = 26, Q_EDGE_STEP = 24, Q_POLL_HOLD_MS = 2500;
-const Q_FLIP_MS = 140, Q_SETTLE_MS = 160, Q_EASE = "cubic-bezier(.2,.8,.2,1)", Q_LIFT_PX = 12;
+// 阶段 D2c 子轮一：Q_HOLD_MS 等拖排调参常量随引擎迁入 frontend/packages/control/player.js；
+// QD 状态对象留在主干（见下方注释），岛侧发布回 globalThis 供既有 harness 按老名字读写。
 const QD = { armed: false, on: false, pointer: 0, idx: -1, at: 0, count: 0, start: 0, y: 0, anchor: 0, pitch: 0,
   touch: false, timer: 0, host: null, until: 0, ghost: null, raf: 0 };
-// The permutation is kept apart from the rows so the virtual list can paint any
-// window of it, and so a drag can be driven from pointer coordinates alone.
-// Played and current rows keep their slots: only QD.start..count-1 permute.
-function queueDragOrder() {
-  const out = [];
-  const start = Math.max(0, Math.min(QD.count, QD.start));
-  for (let i = 0; i < start; i++) out.push(i);
-  for (let i = start; i < QD.count; i++) if (i !== QD.idx) out.push(i);
-  out.splice(Math.max(start, Math.min(QD.count - 1, QD.at)), 0, QD.idx);
-  return out;
-}
-function queueDragView(q) {
-  const tracks = (q && q.tracks) || [];
-  if (!QD.on || QD.count !== tracks.length) return q;
-  const order = queueDragOrder();
-  return { ...q, tracks: order.map(i => tracks[i]), position: order.indexOf(queuePosition(q)), dragOrder: order };
-}
-// Flip the painted rows into `next`: the nodes stay alive, so a neighbour that changed
-// slot glides instead of teleporting. Without layout the move simply happens.
-function queueFlip(list, rows, next, from) {
-  for (const r of rows) if (r.style) { r.style.transition = "none"; r.style.transform = ""; }
-  const before = rows.map(r => Number(r.getBoundingClientRect().top));
-  for (let k = next.length - 1; k >= 0; k--) list.insertBefore(next[k], list.firstElementChild);
-  next.forEach((r, k) => {
-    if (r.classList && r.classList.contains("cur")) return;
-    const cell = typeof r.querySelector === "function" ? r.querySelector(".q-idx") : null;
-    if (cell) cell.textContent = String(from + k + 1);
-  });
-  const moved = [];
-  rows.forEach((r, k) => {
-    if (r === QD.ghost || !r.style) return;
-    const d = before[k] - Number(r.getBoundingClientRect().top);
-    if (!Number.isFinite(d) || Math.abs(d) < 0.5) return;
-    r.style.transform = `translateY(${d}px)`;
-    moved.push(r);
-  });
-  const play = () => { QD.raf = 0; for (const r of moved) { r.style.transition = `transform ${Q_FLIP_MS}ms ${Q_EASE}, opacity .12s ease`; r.style.transform = ""; } };
-  // Two moves in one frame must not leave the earlier play cancelling the newer invert.
-  if (!moved.length || typeof requestAnimationFrame !== "function") play();
-  else { if (QD.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(QD.raf); QD.raf = requestAnimationFrame(play); }
-}
-// A commit or a rebound turns the dragged permutation back into the stored order, so the
-// rows are re-numbered. `order` hands back the indexes a refused write never took.
-function queueIndexes(host, from, order) {
-  const rows = host && typeof host.querySelectorAll === "function" ? Array.prototype.slice.call(host.querySelectorAll(".q-row")) : [];
-  rows.forEach((r, k) => { if (r.dataset) r.dataset.idx = String(order ? order[from + k] : from + k); });
-}
-// Remember the frame the live rows now show: an unchanged poll then skips the write and the
-// rows keep the identity a double click and a running animation depend on.
-function queueRemember(deviceKey) {
-  PLY.qHtml = playerQueueList(deviceKey, S.nodeQueue[deviceKey] || {}, true, PLY.qRange.from || 0, PLY.qRange.to || 0);
-}
-// Fly the rows back to the stored order after a drag that never became a write.
-function queueFlipRestore(host) {
-  const list = host && typeof host.querySelector === "function" ? host.querySelector(".q-list") : null;
-  const rows = list && typeof list.querySelectorAll === "function" ? Array.prototype.slice.call(list.querySelectorAll(".q-row")) : [];
-  if (!list || typeof list.insertBefore !== "function" || rows.length < 2) return false;
-  queueFlip(list, rows, rows.slice().sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx)), PLY.qRange.from || 0);
-  queueIndexes(host, PLY.qRange.from || 0);
-  queueRemember(PLY.deviceKey);
-  return true;
-}
-// The lifted row keeps its element so its offset can follow the pointer between slots;
-// a rebuild throws it away, so this always reads the live row back out of the list.
-function queueGhost(host) {
-  const rows = host && typeof host.querySelectorAll === "function" ? host.querySelectorAll(".q-row") : [];
-  QD.ghost = Array.prototype.filter.call(rows, r => Number(r.dataset.idx) === QD.idx)[0] || null;
-  if (QD.ghost && QD.ghost.classList) QD.ghost.classList.add("q-drag");
-  return QD.ghost;
-}
-// The row already occupies the slot it reached, so the transform only has to carry the
-// travel that did not fill a whole slot; that keeps pointer and row together.
-function queueLift(host, y) {
-  const g = queueGhost(host);
-  if (!g || !g.style || !QD.pitch) return;
-  const offset = y - QD.anchor - (QD.at - QD.idx) * QD.pitch - (QD.touch ? Q_LIFT_PX : 0);
-  g.style.transform = `translateY(${offset}px) scale(1.02)`;
-}
-function queueDragPaint(host) {
-  const view = queueDragView(S.nodeQueue[PLY.deviceKey] || {}) || {};
-  const list = typeof host.querySelector === "function" ? host.querySelector(".q-list") : null;
-  const rows = list && typeof list.querySelectorAll === "function" ? Array.prototype.slice.call(list.querySelectorAll(".q-row")) : [];
-  const from = PLY.qRange.from || 0, to = PLY.qRange.to || 0;
-  const html = playerQueueList(PLY.deviceKey, view, true, from, to);
-  const want = (view.dragOrder || []).slice(from, to);
-  const by = {};
-  for (const r of rows) by[Number(r.dataset.idx)] = r;
-  // Once the slot crosses the painted window there is nothing left to move, so let the
-  // virtual list rebuild the window around the drag and pick the lifted row back up.
-  if (!list || typeof list.insertBefore !== "function" || want.length !== rows.length || want.some(i => !by[i])) {
-    paintQueueViewport(host, PLY.deviceKey, S.nodeQueue[PLY.deviceKey] || {}, true, false);
-    queueGhost(host);
-    return;
-  }
-  // The nodes already show this frame, so only the memory of it is refreshed.
-  PLY.qHtml = html;
-  queueGhost(host);
-  queueFlip(list, rows, want.map(i => by[i]), from);
-}
-function queueDragRelease() {
-  clearTimeout(QD.timer); QD.timer = 0;
-  const host = QD.host, ghost = QD.ghost;
-  QD.armed = false; QD.on = false; QD.idx = -1; QD.at = 0; QD.count = 0; QD.start = 0; QD.pointer = 0;
-  QD.host = null; QD.ghost = null;
-  if (ghost && ghost.style && ghost.classList) {
-    // The row already sits in the slot it was dropped into, so only the leftover
-    // pointer offset has to glide home.
-    ghost.style.transition = `transform ${Q_SETTLE_MS}ms ${Q_EASE}`;
-    ghost.style.transform = "";
-    ghost.classList.remove("q-drag");
-  }
-  if (!host) return;
-  if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "");
-  if (host.classList && typeof host.classList.toggle === "function") host.classList.toggle("dragging", false);
-}
-function queueDragStart() {
-  if (!QD.armed || QD.on) return;
-  QD.on = true; QD.anchor = QD.y;
-  const host = QD.host;
-  if (!host) return;
-  queueGhost(host);
-  // The long press is the commitment point on touch: haptic feedback plus the
-  // row already floating under the finger, before any travel is required.
-  if (QD.touch) {
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") { try { navigator.vibrate(12); } catch (e) { /* unsupported */ } }
-    queueLift(host, QD.y);
-  }
-  // Touch gestures that were already scrolling must not steal the pointer once
-  // the long press wins.
-  if (host.style && typeof host.style.setProperty === "function") host.style.setProperty("touch-action", "none");
-  if (host.classList && typeof host.classList.toggle === "function") host.classList.toggle("dragging", true);
-}
-function queueDragHold() {
-  QD.timer = 0;
-  queueDragStart();
-}
-function queueDragRow(e, target) {
-  if (e.pointerType === "mouse" && e.button) return null;
-  if (!target || typeof target.closest !== "function") return null;
-  const row = target.closest(".q-row");
-  if (!row || !row.closest("#ply-qlist") || row.dataset.connected !== "1") return null;
-  if (target.closest("button, a, input, select, textarea, label")) return null;
-  const host = row.closest("#ply-qlist"), idx = Number(row.dataset.idx);
-  return { row, host, idx };
-}
-function onQueuePointerDown(e) {
-  if (!e) return;
-  const hit = queueDragRow(e, e.target);
-  if (!hit) return;
-  const q = S.nodeQueue[PLY.deviceKey] || {};
-  const tracks = q.tracks || [];
-  const start = queueReorderStart(q);
-  if (!Number.isInteger(hit.idx) || hit.idx < start || hit.idx >= tracks.length || tracks.length - start < 2) return;
-  queueDragRelease();
-  QD.armed = true; QD.idx = hit.idx; QD.at = hit.idx; QD.count = tracks.length; QD.start = start;
-  QD.y = Number(e.clientY) || 0; QD.anchor = QD.y; QD.pointer = e.pointerId;
-  QD.touch = e.pointerType !== "mouse"; QD.host = hit.host;
-  QD.pitch = queueRowHeight(hit.host) || Q_ROW_FALLBACK;
-  if (QD.touch) QD.timer = setTimeout(queueDragHold, Q_HOLD_MS);
-}
-function queueDragEdge(clientY) {
-  const host = QD.host;
-  if (!host || typeof host.getBoundingClientRect !== "function") return 0;
-  const r = host.getBoundingClientRect(), h = Number(r.height) || Number(host.clientHeight) || 0;
-  const top = Number(r.top), bottom = Number(r.bottom);
-  if (!h || !Number.isFinite(top) || !Number.isFinite(bottom)) return 0;
-  let want = 0;
-  if (clientY < top + Q_EDGE_PX) want = -Math.min(Q_EDGE_STEP, Math.ceil(top + Q_EDGE_PX - clientY));
-  else if (clientY > bottom - Q_EDGE_PX) want = Math.min(Q_EDGE_STEP, Math.ceil(clientY - (bottom - Q_EDGE_PX)));
-  if (!want) return 0;
-  const from = Number(host.scrollTop) || 0;
-  const to = Math.max(0, Math.min(Math.max(0, (Number(host.scrollHeight) || 0) - h), from + want));
-  const applied = to - from;
-  if (!applied) return 0;
-  host.scrollTop = to;
-  // Rows move with the viewport, so the drag anchor travels with them.
-  QD.anchor -= applied;
-  return applied;
-}
-function onQueuePointerMove(e) {
-  if (!QD.armed || !e || (e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
-  const y = Number(e.clientY) || 0;
-  if (!QD.on) {
-    const drift = Math.abs(y - QD.y);
-    if (drift < Q_MOVE_PX) { if (QD.touch) QD.y = y; return; }
-    // A finger that travels before the long press wins is scrolling the list.
-    if (QD.touch) { queueDragRelease(); paintPlayerLive(); return; }
-    queueDragStart();
-  }
-  if (typeof e.preventDefault === "function") e.preventDefault();
-  queueDragEdge(y);
-  const at = Math.max(QD.start, Math.min(QD.count - 1, QD.idx + Math.round((y - QD.anchor) / QD.pitch)));
-  if (at !== QD.at) {
-    QD.at = at;
-    queueDragPaint(QD.host);
-  }
-  queueLift(QD.host, y);
-}
-function onQueuePointerUp(e) {
-  if (!QD.armed || (e && e.pointerId !== undefined && QD.pointer !== e.pointerId)) return;
-  const order = QD.on ? queueDragOrder() : null;
-  const moved = QD.idx;
-  queueDragRelease();
-  // A press that never travelled is a click. Repainting here would rebuild the rows and
-  // the browser could no longer pair the two halves into a double click.
-  if (order) queueDragCommit(order, moved);
-}
-function onQueuePointerCancel() {
-  const wasOn = QD.on, host = QD.host;
-  queueDragRelease();
-  if (wasOn && !queueFlipRestore(host)) paintPlayerLive();
-}
-// A drag that displaced exactly one row (everything else stayed put) is a
-// single-item move: the server can fold it under the queue lock and keep the
-// cursor anchored, which the whole-table rewrite cannot promise for shuffle
-// rows. Multi-row permutations remain a reorder of the visible list.
-function queueSingleMove(order, moved) {
-  let a = -1, b = -1;
-  for (let i = 0; i < order.length; i++) if (order[i] !== i) { if (a < 0) a = i; b = i; }
-  if (a < 0) return null;
-  if (order[a] === a + 1 && order[b] === a) {
-    for (let i = a; i < b; i++) if (order[i] !== i + 1) return null;
-    // An adjacent swap has two equivalent descriptions; name the row the user moved.
-    return moved === b ? { from: b, to: a } : { from: a, to: b };
-  }
-  if (order[a] === b) {
-    for (let i = a + 1; i <= b; i++) if (order[i] !== i - 1) return null;
-    return { from: b, to: a };
-  }
-  return null;
-}
-async function queueDragCommit(order, moved) {
-  const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
-  const tracks = (q && q.tracks) || [];
-  const pos = queuePosition(q), start = queueReorderStart(q);
-  const valid = Array.isArray(order) && order.length === tracks.length
-    && order.every(i => Number.isInteger(i) && i >= 0 && i < tracks.length)
-    && new Set(order).size === tracks.length
-    && order.slice(0, start).every((i, v) => i === v)
-    && order.slice(start).every(i => i >= start);
-  if (!valid || order.every((i, v) => i === v)) { paintPlayerLive(); return; }
-  const target = tracks.length === order.length && tracks.every(t => t && t.track_id) ? requirePlaybackDevice(deviceKey) : null;
-  if (!target) { paintPlayerLive(); return; }
-  const position = order.indexOf(pos);
-  S.nodeQueue[deviceKey] = { ...q, tracks: order.map(i => tracks[i]), position };
-  QD.until = Date.now() + Q_POLL_HOLD_MS;
-  // The rows already sit in the committed order, so hand them the new indexes and remember
-  // that frame; a repaint would rebuild them and cut the settle glide in half.
-  queueIndexes($("#ply-qlist"), PLY.qRange.from || 0);
-  queueRemember(deviceKey);
-  paintPlayerLive();
-  const mv = queueSingleMove(order, moved);
-  try {
-    const body = mv ? { ...mv, device_key: deviceKey }
-      : { track_ids: order.map(i => tracks[i].track_id), position, device_key: deviceKey };
-    const r = mv ? await api("POST", `/nodes/${enc(target.id)}/queue/move`, body)
-      : await api("PUT", `/nodes/${enc(target.id)}/queue`, body);
-    const next = mv && r ? r.queue : r;
-    // The write answers with the stored queue, so polling may take over again.
-    if (next && Array.isArray(next.tracks)) { S.nodeQueue[deviceKey] = next; QD.until = 0; }
-  } catch (e) {
-    toast(e.message, "err");
-    S.nodeQueue[deviceKey] = q;
-    QD.until = 0;
-    // Hand the rows their old indexes and fly them back instead of painting over them, so
-    // the refusal reads as a rebound.
-    queueIndexes($("#ply-qlist"), PLY.qRange.from || 0, order);
-    if (queueFlipRestore($("#ply-qlist"))) return;
-  }
-  if (PLY.deviceKey === deviceKey) paintPlayerLive();
-}
+// 阶段 D2c 子轮一：队列拖排引擎（queueDragOrder/queueDragView/queueFlip/queueIndexes/
+// queueRemember/queueFlipRestore/queueGhost/queueLift/queueDragPaint/queueDragRelease/
+// queueDragStart/queueDragHold/queueDragRow/onQueuePointerDown/queueDragEdge/
+// onQueuePointerMove/onQueuePointerUp/onQueuePointerCancel/queueSingleMove/queueDragCommit）
+// 已迁入 frontend/packages/control/player.js。const QD 留在上面主干声明：范围外的设备
+// 事件流队列写回守卫直接读 QD.on/QD.until（app.js 的 selectPlayerBar 单飞段），岛侧按
+// 自由标识符引用同一对象——行为等价优先，宁可收缩也不把调度层状态搬进岛包。
 
-function plyHandoffTargets() {
-  const sourceKey = PLY.deviceKey;
-  return PB.devices.filter(d => {
-    const key = playbackDeviceKey(d);
-    return key && key !== sourceKey && availablePlaybackDevice(key);
-  });
-}
-function plyHandoffToggle() {
-  if (PLY.handoffBusy) return;
-  PLY.handoffOpen = !PLY.handoffOpen;
-  paintPlayerHandoff();
-  paintPlayerLive();
-}
-function paintPlayerHandoff() {
-  const box = $("#ply-handoff"); if (!box) return;
-  box.classList.toggle("hidden", !PLY.handoffOpen);
-  if (!PLY.handoffOpen) { box.innerHTML = ""; return; }
-  const targets = plyHandoffTargets();
-  box.innerHTML = `<div class="ply-handoff-head">${appT("plyHandoffTitle")}</div>
-    <div class="f-hint">${appT("plyHandoffHint")}</div>
-    ${targets.length ? `<div class="ply-handoff-list">${targets.map(d => {
-      const key = playbackDeviceKey(d), node = PB.nodes.find(n => n.node_id === d.node_id);
-      return `<button type="button" class="ply-handoff-row" data-act="ply-handoff-pick" data-id="${esc(key)}" ${PLY.handoffBusy ? "disabled" : ""}>
-        ${icon("speaker", 16)}<span class="q-info"><span class="q-title truncate">${esc(playbackDeviceLabel(d))}</span><span class="q-sub txt-faint truncate">${esc(node?.alias || d.node_id)} · ${esc(key)}</span></span>${icon("chevR", 14)}
-      </button>`;
-    }).join("")}</div>` : empty("speaker", appT("plyHandoffNone"), "", true)}`;
-}
-async function plyHandoffPick(rawKey) {
-  const sourceKey = PLY.deviceKey, targetKey = String(rawKey || "");
-  if (!sourceKey || !targetKey || targetKey === sourceKey || PLY.handoffBusy) return;
-  const source = requirePlaybackDevice(sourceKey), target = requirePlaybackDevice(targetKey);
-  if (!source || !target) return;
-  const p = S.play[sourceKey] || {}, q = S.nodeQueue[sourceKey] || {};
-  if (!p.session_id && !(q.tracks || []).length) { toast(appT("plyHandoffEmpty"), "warn"); return; }
-  const name = playbackDeviceLabel(target.device);
-  const ok = await confirmDlg({
-    title: appT("plyHandoffConfirmTitle", { name }),
-    message: appT("plyHandoffConfirmMessage", { name }),
-    okText: appT("plyHandoffGo")
-  });
-  if (!ok || PLY.deviceKey !== sourceKey || !$("#ply-body")) return;
-  await plyHandoffGo(sourceKey, targetKey);
-}
-async function plyHandoffGo(sourceKey, targetKey) {
-  if (PLY.handoffBusy || PLY.deviceKey !== sourceKey) return;
-  const source = requirePlaybackDevice(sourceKey), target = requirePlaybackDevice(targetKey);
-  if (!source || !target) return;
-  const p = S.play[sourceKey] || {}, q = S.nodeQueue[sourceKey] || {};
-  if (!p.session_id && !(q.tracks || []).length) { toast(appT("plyHandoffEmpty"), "warn"); return; }
-  PLY.handoffBusy = true; PLY.handoffOpen = false;
-  paintPlayerHandoff(); paintPlayerLive();
-  try {
-    const r = await api("POST", "/playback/handoff", {
-      source_device_key: sourceKey,
-      target_device_key: targetKey,
-      session_id: p.session_id || "",
-      allow_replace: true
-    });
-    if (r && r.status) S.play[targetKey] = r.status;
-    if (r && r.queue) S.nodeQueue[targetKey] = r.queue;
-    toast(appT("plyHandoffDone", { name: playbackDeviceLabel(target.device) }), "ok");
-    if (PLY.deviceKey === sourceKey && $("#ply-body")) await openPlayer(targetKey);
-    else if (PB.deviceKey === sourceKey) await selectPlayerBar(targetKey);
-  } catch (e) {
-    toast(e.message, "err");
-    await refreshPlayerBar();
-    if (PLY.deviceKey === sourceKey) PLY.handoffOpen = true;
-  } finally {
-    PLY.handoffBusy = false;
-    if (PLY.deviceKey === sourceKey) { paintPlayerHandoff(); paintPlayerLive(); }
-  }
-}
+// 阶段 D2c 子轮一：交接面板簇（plyHandoffTargets/plyHandoffToggle/paintPlayerHandoff/
+// plyHandoffPick/plyHandoffGo）已迁入 frontend/packages/control/player.js。
 
-function paintPlayerAddToggle() {
-  const b = $("#ply-add-toggle"); if (!b) return;
-  b.classList.toggle("active", PLY.addOpen);
-  b.setAttribute("aria-expanded", String(PLY.addOpen));
-  b.innerHTML = `${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}`;
-}
-function plyAddToggle() {
-  PLY.addOpen = !PLY.addOpen;
-  const box = $("#ply-add"); if (box) box.classList.toggle("hidden", !PLY.addOpen);
-  paintPlayerAddToggle();
-  if (PLY.addOpen) {
-    // The first paged window is pulled when the panel actually opens, never
-    // when the player modal does: opening the player no longer touches the
-    // library at all.
-    const win = PLY.addWin;
-    if (PLY.addTab === "tracks" && !win.loaded && !win.busy && !win.error) plyAddLoad();
-    paintPlayerAddPanel(); const s = $("#ply-add-search"); if (s && PLY.addTab === "tracks") s.focus();
-  }
-}
-function plyAddTab(tab) {
-  if (tab !== "tracks" && tab !== "playlists") return;
-  PLY.addTab = tab;
-  paintPlayerAddPanel();
-  if (tab === "tracks") $("#ply-add-search")?.focus();
-}
-// Tapping the queue title expands the queue column to the whole viewport on phones and short
-// windows (CSS class only, no history layer); the wide two-column layout has room already, so
-// the tap is ignored there.
-function plyQueueFullToggle() {
-  if (window.matchMedia("(min-width: 900px) and (min-height: 620px)").matches) return;
-  PLY.qFull = !PLY.qFull;
-  const col = $("#ply-queue-col"); if (!col) return;
-  col.classList.toggle("q-full", PLY.qFull);
-  const btn = $("#ply-q-title");
-  if (btn) {
-    btn.setAttribute("aria-expanded", String(PLY.qFull));
-    btn.title = appH(PLY.qFull ? "plyQCollapse" : "plyQExpand");
-    const ic = btn.querySelector(".ply-q-exp-ic");
-    if (ic) ic.innerHTML = icon(PLY.qFull ? "collapse" : "expand", 14);
-  }
-  if (PLY.qFull) $("#ply-qlist")?.querySelector(".q-row.cur")?.scrollIntoView({ block: "center" });
-}
-function paintPlayerAddPanel() {
-  const playlists = PLY.addTab === "playlists";
-  $("#ply-add-tracks")?.classList.toggle("hidden", playlists);
-  $("#ply-add-playlists")?.classList.toggle("hidden", !playlists);
-  for (const [tab, id] of [["tracks", "#ply-add-tab-tracks"], ["playlists", "#ply-add-tab-playlists"]]) {
-    const b = $(id); if (!b) continue;
-    const on = tab === PLY.addTab;
-    b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on));
-  }
-  if (playlists) paintPlayerAddPlaylists(); else paintPlayerAddList();
-}
-// Paged library window for the 单曲 tab: reuses /library/browse?category=tracks
-// (page_size caps at 200, the same ceiling the old client-side slice applied).
-// The search box forwards its query to the server with a 300ms debounce, so a
-// 29 MB full-library dump never crosses the wire just to fill a checklist.
-async function plyAddLoad(more = false) {
-  const win = PLY.addWin;
-  const q = win.q, seq = ++win.seq;
-  if (!more) { win.items = []; win.total = 0; win.loaded = false; }
-  win.busy = true; win.error = false;
-  paintPlayerAddList();
-  const page = more ? Math.floor(win.items.length / ADD_PAGE_SIZE) + 1 : 1;
-  try {
-    const r = await api("GET", "/library/browse?" + new URLSearchParams({
-      category: "tracks", page: String(page), page_size: String(ADD_PAGE_SIZE),
-      field: "all", sort: "name", direction: "asc", q
-    }));
-    if (seq !== win.seq) return;
-    const items = ((r && r.items) || []).map(i => i && i.track).filter(t => t && t.id && t.decodable);
-    if (more) {
-      const seen = new Set(win.items.map(t => t.id));
-      win.items = win.items.concat(items.filter(t => !seen.has(t.id)));
-    } else {
-      const seen = new Set();
-      win.items = items.filter(t => !seen.has(t.id) && seen.add(t.id));
-    }
-    win.total = Number(r && r.total) || win.items.length;
-    win.loaded = true;
-  } catch (e) {
-    if (seq !== win.seq) return;
-    win.error = true;
-  } finally {
-    if (seq === win.seq) { win.busy = false; paintPlayerAddList(); }
-  }
-}
-function plyAddCnt() {
-  const win = PLY.addWin;
-  const cnt = $("#ply-add-cnt");
-  const left = Math.max(0, (Number(win.total) || 0) - win.items.length);
-  if (cnt) cnt.textContent = appT("m883", { count: appN(PLY.addSel.size), count2: win.error || left <= 0 ? "" : appT("plyAddMoreHint", { count: appN(left) }) });
-  const go = $("#ply-add-go");
-  if (go) {
-    go.disabled = PLY.addBusy || !PLY.addSel.size;
-    go.innerHTML = `${icon(PLY.addBusy ? "refresh" : "plus", 14)} ${appH(PLY.addBusy ? "m829" : "m811")}`;
-  }
-}
-async function loadAddPlaylists() {
-  try { const pl = await api("GET", "/playlists"); S.playlists = Array.isArray(pl) ? pl : []; S.playlistsError = false; }
-  catch (e) { S.playlistsError = true; }
-}
-// Library changes (device inventory invalidation, mount add/remove, scan
-// completion surfacing through the devices stream) drop every track window:
-// the paged rows and the metadata index are snapshots, not sources of truth.
-function invalidateTrackWindows() {
-  clearTimeout(PLY.addTimer);
-  const win = PLY.addWin;
-  win.seq++;
-  win.items = []; win.total = 0; win.loaded = false; win.busy = false; win.error = false;
-  S.tracks = []; S.tracksError = false;
-  if (PLY.addOpen && PLY.addTab === "tracks" && $("#ply-add-list")) plyAddLoad();
-}
-function paintPlayerAddList() {
-  const el = $("#ply-add-list"); if (!el) return;
-  const win = PLY.addWin;
-  if (win.error && !win.items.length) {
-    el.innerHTML = empty("alert", appT("plyAddTracksLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="tracks">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
-    plyAddCnt();
-    return;
-  }
-  if (!win.items.length && win.busy) {
-    el.innerHTML = empty("refresh", I18n.t("features.loading"), "", true);
-    plyAddCnt();
-    return;
-  }
-  const rows = win.items.map(t => `
-    <label class="ply-add-row ${PLY.addSel.has(t.id) ? "sel" : ""}">
-      <input type="checkbox" data-change="ply-add-sel" data-id="${esc(t.id)}" ${PLY.addSel.has(t.id) ? "checked" : ""}>
-      <span class="q-info">
-        <span class="q-title truncate">${esc(t.title || t.id)}</span>
-        <span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")} · ${esc(t.codec || "?")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}</span>
-      </span>
-    </label>`).join("");
-  const more = win.total > win.items.length
-    ? `<div class="acts mt4"><button type="button" class="btn xs ghost" data-act="ply-add-more" ${win.busy ? "disabled" : ""}>${icon("plus", 12)} ${appH("plyAddMore")}</button></div>` : "";
-  el.innerHTML = rows || more ? rows + more : empty("search", appT("m884"), "", true);
-  plyAddCnt();
-}
-function paintPlayerAddPlaylists() {
-  const el = $("#ply-add-playlists"); if (!el) return;
-  if (S.playlistsError && !S.playlists.length) {
-    el.innerHTML = empty("alert", appT("plyAddPlaylistsLoadFailed"), `<button class="btn primary sm" data-act="ply-add-retry" data-tab="playlists">${icon("refresh", 14)} ${appH("m072")}</button>`, true);
-    return;
-  }
-  el.innerHTML = S.playlists.length ? `<div class="ply-add-list">` + S.playlists.map(pl => `
-    <div class="ply-add-row">
-      <span class="q-info">
-        <span class="q-title truncate">${esc(pl.name || pl.id)}</span>
-        <span class="q-sub txt-faint">${appT("m867", { count: appN(Number(pl.count) || 0) })}</span>
-      </span>
-      <button type="button" class="btn xs ghost" data-act="ply-add-playlist" data-id="${esc(pl.id)}" ${PLY.addBusy ? "disabled" : ""}>${appH("m811")}</button>
-    </div>`).join("") + `</div>` : empty("layers", appT("plyNoPlaylists"), "", true);
-}
-async function plyAddTracks(ids) {
-  const deviceKey = PLY.deviceKey;
-  const target = requirePlaybackDevice(deviceKey);
-  if (!target || PLY.addBusy || !ids.length) return;
-  PLY.addBusy = true; paintPlayerAddList(); paintPlayerAddPlaylists();
-  try {
-    const r = await api("POST", `/nodes/${enc(target.id)}/queue/batch`, { track_ids: ids, next: false, device_key: deviceKey });
-    toast(appT("m885", { count: appN(ids.length), value: r && r.session_id ? appT("m832") : "" }), "ok");
-    if (PLY.deviceKey === deviceKey) { PLY.addSel.clear(); paintPlayerAddList(); }
-    await refreshPlayerBar();
-  } catch (e) { toast(e.message, "err"); }
-  finally {
-    PLY.addBusy = false;
-    if (PLY.deviceKey === deviceKey) { paintPlayerAddList(); paintPlayerAddPlaylists(); }
-  }
-}
-async function plyAddGo() {
-  await plyAddTracks(Array.from(PLY.addSel));
-}
-async function plyAddPlaylist(plID) {
-  const deviceKey = PLY.deviceKey;
-  const target = requirePlaybackDevice(deviceKey); if (!target || !plID || PLY.addBusy) return;
-  let d;
-  try { d = await api("GET", `/playlists/${enc(plID)}`); } catch (e) { toast(e.message, "err"); return; }
-  if (PLY.deviceKey !== deviceKey) return;
-  const ids = (d.items || []).filter(t => !t.missing && t.decodable !== false).map(t => t.track_id);
-  if (!ids.length) { toast(appT("m886"), "warn"); return; }
-  await plyAddTracks(ids);
-}
-function plySaveQueue() {
-  const deviceKey = PLY.deviceKey, q = S.nodeQueue[deviceKey];
-  const ids = ((q && q.tracks) || []).map(t => t.track_id);
-  if (!ids.length) { toast(appT("m889"), "warn"); return; }
-  openPlNew(ids, deviceKey);
-}
+// 阶段 D2c 子轮一：加轨面板簇（paintPlayerAddToggle/plyAddToggle/plyAddTab/
+// paintPlayerAddPanel/plyAddLoad/plyAddCnt/loadAddPlaylists/invalidateTrackWindows/
+// paintPlayerAddList/paintPlayerAddPlaylists/plyAddTracks/plyAddGo/plyAddPlaylist/
+// plyQueueFullToggle/plySaveQueue）已迁入 frontend/packages/control/player.js；
+// push picker（openPushPicker）属后续子轮，仍留在上方的曲库/播放列表段。
 
 /* ================= ACTION MAP ================= */
 const ACT = {
   "nav": ds => setView(ds.view),
-  "bell": () => openAlerts(),
+  // 阶段 D2c: the bell sits in the eager header, so the alerts drawer has to pull the
+  // admin bundle in first. The direct call when the cluster is already on the page keeps
+  // the click synchronous — and lets the vm harnesses, which evaluate admin-views.js
+  // without the loader, reach the same handler.
+  "bell": () => { if (typeof openAlerts === "function") openAlerts(); else lazyBundle("admin").then(() => openAlerts()).catch(e => toast(e.message, "err")); },
   "refresh-view": () => {
     if (S.view === "devices") { invalidateDeviceInventory(); return refreshDeviceInventory(); }
     return S.view === "overview" ? Promise.all([refreshOverview(), refreshListening(true)]) : refreshFor(S.view);
   },
-  "goto-add-node": () => { setView("nodes"); openWizard(); },
+  // D2b: retry a failed lazy bundle by repainting the current view under a fresh
+  // token, so the earlier (rejected) callback can never race the new attempt.
+  "lazy-retry": () => { viewToken++; paintViewShell(S.view, viewToken); },
+  // 阶段 D2c: the wizard is in the terminal bundle; setView already opens the same
+  // bundle for the view, so this only waits for it before the modal fires (and calls
+  // straight through when the cluster is already on the page).
+  "goto-add-node": () => { setView("nodes"); if (typeof openWizard === "function") openWizard(); else lazyBundle("terminal").then(() => openWizard()).catch(() => {}); },
   "goto-keys": () => { closeModal(); closeDrawer(); setView("keys"); },
   "modal-close": () => closeModal(),
   "modal-backdrop": (ds, el, e) => { if (e.target === el) closeModal(); },
@@ -7865,7 +4553,7 @@ const ACT = {
   "bulk-auth": () => bulkAuth(false),
   "bulk-revoke": () => bulkAuth(true),
   "bulk-delete": () => bulkDelete(),
-  "wz-open": () => openWizard(),
+  "wz-open": () => { if (typeof openWizard === "function") openWizard(); else lazyBundle("terminal").then(() => openWizard()).catch(() => {}); },
   "wz-back": () => {
     stopPoll("wz:job"); stopPoll("wz:token"); stopPoll("wz:cd");
     WZ.jobId = ""; WZ.job = null; WZ.sshInfo = null; WZ.sshCred = null;
@@ -7951,7 +4639,7 @@ Object.assign(ACT, {
     } else { S.auditFilter = ds.f; paintAudit(); }
   },
   "audit-more": () => auditMore(),
-  "audit-drawer": () => openAuditDrawer(),
+  "audit-drawer": () => { if (typeof openAuditDrawer === "function") openAuditDrawer(); else lazyBundle("admin").then(() => openAuditDrawer()).catch(e => toast(e.message, "err")); },
   "alert-scan": () => alertScan(),
   "alert-ack-all": () => alertAckAll(),
   "alert-filter": ds => { S.alertFilter = ds.f; paintAlerts(); },
@@ -8067,9 +4755,8 @@ Object.assign(ACT, {
   "track-play-go": () => trackPlayGo(),
   "play-stop": ds => playStop(ds.id),
   "pb-device-pick": ds => { closeSleepPopovers(); return selectPlayerBar(ds.deviceKey || ""); },
-  "ply-device-pick": ds => { closeSleepPopovers(); return selectPlayerBar(ds.deviceKey || ""); },
-  "sleep-set": ds => sleepSet(ds.id, Number(ds.min) || 0),
-  "sleep-cancel": ds => sleepCancel(ds.id),
+  // 阶段 D2c 子轮一：ply-device-pick 与 sleep-set/sleep-cancel 随设备/睡眠浮层簇迁入
+  // frontend/packages/control/player.js 的 Object.assign(ACT, …)；pb-device-pick 留在主干。
   "queue-prev": ds => queueMove(ds.id, "prev"),
   "queue-next": ds => queueMove(ds.id, "next"),
   "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
@@ -8080,22 +4767,9 @@ Object.assign(ACT, {
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
   "play-pause": ds => playPause(ds.id),
-  "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
-  "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
-  "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
-  "ply-year-open": ds => openLibraryYear(ds.name || ""),
-  "ply-add-toggle": () => plyAddToggle(),
-  "ply-q-fullscreen": () => plyQueueFullToggle(),
-  "ply-add-retry": async ds => {
-    if (ds.tab === "playlists") { await loadAddPlaylists(); paintPlayerAddPlaylists(); }
-    else { await plyAddLoad(); }
-  },
-  "ply-add-more": () => plyAddLoad(true),
-  "ply-add-tab": ds => plyAddTab(ds.tab),
-  "ply-add-playlist": ds => plyAddPlaylist(ds.id),
-  "ply-add-go": () => plyAddGo(),
-  "ply-handoff-toggle": () => plyHandoffToggle(),
-  "ply-handoff-pick": ds => plyHandoffPick(ds.id),
+  // 阶段 D2c 子轮一：ply-artist/album/genre/year-open（字段下钻）与 ply-add 系、
+  // ply-handoff 系 ACT 键随屏幕簇迁入 frontend/packages/control/player.js 的
+  // Object.assign(ACT, …)；pb-mode-set 服务播放条与控制台两侧，留在主干。
   "pb-mode-set": async ds => {
     const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
     const deviceKey = inConsole ? PLY.deviceKey : PB.deviceKey;
@@ -8112,7 +4786,7 @@ Object.assign(ACT, {
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     } catch (e) { toast(e.message, "err"); paintPlayerBar(); }
   },
-  "ply-save": () => plySaveQueue()
+  // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
 
 /* ================= CHANGE MAP ================= */
@@ -8127,31 +4801,12 @@ const CHG = {
   "tc-dev-act": async (el, ds) => {
     try {
       await api("POST", `/nodes/${enc(ds.id)}/devices/${enc(ds.hw)}/activate`, { enabled: el.checked });
-      await refreshTerminalCenter();
+      if (typeof refreshTerminalCenter === "function") await refreshTerminalCenter();
       if (typeof refreshPlayerBar === "function") await refreshPlayerBar();
     } catch (e) { el.checked = !el.checked; toast(e.message, "err"); }
   },
-  "ply-seek": async el => {
-    PLY.dragging = false;
-    const deviceKey = PLY.deviceKey;
-    const target = requirePlaybackDevice(deviceKey); if (!target) return;
-    try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: Number(el.value), device_key: deviceKey }); }
-    catch (e) { toast(e.message, "err"); }
-    refreshPlayerBar();
-  },
-  "ply-volume": async el => {
-    PLY.volDrag = false;
-    const deviceKey = PLY.deviceKey;
-    const target = requirePlaybackDevice(deviceKey); if (!target) return;
-    try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: Number(el.value), device_key: deviceKey }); }
-    catch (e) { toast(e.message, "err"); }
-    refreshPlayerBar();
-  },
-  "ply-add-sel": (el, ds) => {
-    if (el.checked) PLY.addSel.add(ds.id); else PLY.addSel.delete(ds.id);
-    const row = el.closest(".ply-add-row"); if (row) row.classList.toggle("sel", el.checked);
-    plyAddCnt();
-  },
+  // 阶段 D2c 子轮一：ply-seek/ply-volume/ply-add-sel 观察随屏幕簇迁入
+  // frontend/packages/control/player.js 的 Object.assign(CHG, …)。
   "ver-lc": (el, ds) => verLifecycle(ds, el.value),
   "app-origin": (el, ds) => setAppOrigin(ds.id, el.value),
   "upd-auto": el => updAuto(el),
@@ -8342,13 +4997,14 @@ function paintSearch() {
   if (v === "overview") { paintOvRecent(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
   else if (v === "library") libraryBrowserSearch(S.search);
-  else if (v === "audit") paintAudit();
+  // 阶段 D2c: the audit view keeps its own shell in the lazy admin bundle.
+  else if (v === "audit" && typeof paintAudit === "function") paintAudit();
 }
 function boot() {
   renderSidebarNav();
   document.addEventListener("click", onClick);
-  document.addEventListener("click", onQueueRowTap);
-  document.addEventListener("dblclick", onQueueDoubleClick);
+  // 阶段 D2c 子轮一：onQueueRowTap/onQueueDoubleClick 随队列簇迁入
+  // frontend/packages/control/player.js 并在岛顶层注册；onClick 与 onEq* 的顺序照旧。
   document.addEventListener("dblclick", onEqBandDoubleClick);
   document.addEventListener("click", e => {
     const wrap = $("#pb-mode");
@@ -8362,10 +5018,8 @@ function boot() {
   document.addEventListener("keydown", onKey);
   document.addEventListener("keydown", onHotkey);
   document.addEventListener("pointerdown", e => { if (e.target.matches("#pb-seek, #pb-volume")) playerBarBeginRange(e.target); });
-  document.addEventListener("pointerdown", onQueuePointerDown);
-  document.addEventListener("pointermove", onQueuePointerMove);
-  document.addEventListener("pointerup", onQueuePointerUp);
-  document.addEventListener("pointercancel", onQueuePointerCancel);
+  // 阶段 D2c 子轮一：队列拖排的 pointer 监听与上方点按跳播监听随屏幕簇迁入
+  // frontend/packages/control/player.js，在岛顶层注册（岛先于 boot 求值，见该文件尾部说明）。
   // 参量曲线的拖点挂 document：面板重绘会换掉 canvas 节点，绑在元素上的监听随旧节点一起消失，
   // 手势就会在拖到一半时断掉。指针捕获负责把画布外的移动与抬起也送回来。
   document.addEventListener("pointerdown", onEqPointerDown);
@@ -8398,4 +5052,73 @@ function boot() {
   // one interval so boot never stacks a second fetch beside the global one.
   startScanBanner();
 }
+
+// ---- A4 theme preference (阶段 D: the engine kernel lives in core/theme) ---
+// Storage key zephyr-theme keeps "auto" | "light" | "dark" (naming aligned
+// with zephyr-ui-language). The <head> bootstrap in index.html already
+// resolved auto -> explicit data-theme before first paint; this module owns
+// the topbar cycle, system following and the canvas repaints that plain CSS
+// variables cannot reach (the spectrum snapshots its palette at start).
+// ThemeCore (published classic script) is the single source of the cycle
+// order, colour map and storage contract — the Svelte theme island drives
+// the very same kernel, so the two mount points cannot drift.
+const THEME_KEY = ThemeCore.THEME_KEY;
+const THEME_MODES = ThemeCore.THEME_MODES;
+function themePreference() { return ThemeCore.readPreference(globalThis.localStorage); }
+function themeSystem() {
+  return ThemeCore.systemMode(typeof matchMedia === "function" ? matchMedia(ThemeCore.LIGHT_QUERY) : null);
+}
+function themeApply(reason) {
+  const preference = themePreference();
+  try {
+    const detail = ThemeCore.applyTo(
+      globalThis.document?.documentElement,
+      globalThis.document?.querySelector?.('meta[name="theme-color"]'),
+      preference,
+      themeSystem()
+    );
+    const btn = globalThis.document?.getElementById?.("top-theme");
+    if (btn) {
+      const stateKey = ThemeCore.labelKey(preference);
+      const label = globalThis.I18n?.has?.("core.theme") ? globalThis.I18n.t("core.theme") + " · " + globalThis.I18n.t(stateKey) : stateKey;
+      btn.setAttribute("title", label);
+      btn.setAttribute("aria-label", label);
+    }
+    if (typeof CustomEvent === "function") document.dispatchEvent(new CustomEvent("zephyr-theme-changed", { detail: { preference: detail.preference, effective: detail.effective, reason: reason || "user" } }));
+  } catch (e) {}
+}
+ACT["theme-cycle"] = () => { themeCycle(); };
+function themeCycle() {
+  const next = ThemeCore.nextPreference(themePreference());
+  ThemeCore.writePreference(globalThis.localStorage, next);
+  themeApply("user");
+  return next;
+}
+// The system palette only steers the page while the preference stays on "auto".
+try {
+  const mqTheme = typeof matchMedia === "function" ? matchMedia(ThemeCore.LIGHT_QUERY) : null;
+  if (mqTheme) {
+    const onThemeMedia = () => { if (themePreference() === "auto") themeApply("system"); };
+    if (typeof mqTheme.addEventListener === "function") mqTheme.addEventListener("change", onThemeMedia);
+    else if (typeof mqTheme.addListener === "function") mqTheme.addListener(onThemeMedia);
+  }
+} catch (e) {}
+// Canvases keep color snapshots, so a theme switch must rebuild them.
+try {
+  document.addEventListener("zephyr-theme-changed", () => {
+    try {
+      // 阶段 C (方案 §4.4): the engine owns its own colour surfaces — palette
+      // readback, style re-resolve and the full rebuild (LUT, gradients, and
+      // the waterfall history strip composited against the new table).
+      SpectrumFx.retheme();
+      if (PLY.eqOpen) { paintEqThumbs(); paintEqCurve(); }
+    } catch (e) {}
+  });
+  document.addEventListener("language-changed", () => { if (globalThis.document?.documentElement?.getAttribute?.("data-theme")) themeApply("locale"); });
+} catch (e) {}
+// Only the real shell carries a bootstrap-resolved data-theme; node test
+// harnesses evaluate this file without index.html and must not see a
+// storage read during module evaluation.
+if (globalThis.document?.documentElement?.getAttribute?.("data-theme")) themeApply("load");
+
 document.addEventListener("DOMContentLoaded", boot);
