@@ -5,6 +5,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+// 阶段 D2c 子轮一：invalidateDeviceInventory 主干守卫会调用岛里的 invalidateTrackWindows，
+// 拓扑 harness 因此在 app.js 之后装载播放器屏幕簇引擎真源（vm-assets 统一解析路径）。
+const { assetSource } = require("./vm-assets.cjs");
 const assets = path.join(__dirname, "assets");
 
 const css = fs.readFileSync(path.join(assets, "topology.css"), "utf8");
@@ -94,7 +97,8 @@ function harness(opts = {}) {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js", "controller.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js"]) vm.runInContext(assetSource(file), context);
+  vm.runInContext(assetSource("control-player.js"), context, { filename: "control-player.js" });
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
   // Preferences are read while the module initialises, so a "returning user" harness has to seed
   // storage before topology.js runs.
@@ -820,11 +824,16 @@ test("the stylesheet adds no literal colours and stays on shared variables", () 
   assert.match(css, /@media \(max-width: 720px\)/, "narrow screens keep the chooser until the touch layout lands");
 });
 
-test("the module is wired into the shell and the offline cache", () => {
+test("the module ships in the lazy terminal bundle and stays precached", () => {
+  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  const manifest = app.match(/const LAZY_BUNDLES = \{[\s\S]*?\};/);
+  assert.ok(manifest, "app.js must own the lazy bundle manifest");
+  assert.ok(manifest[0].includes('"/topology.css"') && manifest[0].includes('"/topology.js"'));
+  assert.ok(manifest[0].indexOf('"/terminal-center.js"') < manifest[0].indexOf('"/topology.js"'), "topology loads after its host workspace");
+  assert.ok(manifest[0].indexOf('"/topology.css"') < manifest[0].indexOf('"/topology.js"'), "the stylesheet lands before its script");
   const html = fs.readFileSync(path.join(assets, "index.html"), "utf8");
-  assert.ok(html.includes('<link rel="stylesheet" href="/topology.css">'));
-  assert.ok(html.indexOf('/terminal-center.js"') < html.indexOf('/topology.js"'), "topology loads after its host workspace");
+  assert.ok(!html.includes('href="/topology.css"') && !html.includes('src="/topology.js"'), "阶段 D2b: the shell no longer references topology synchronously");
   const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
-  assert.ok(sw.includes('"/topology.js"') && sw.includes('"/topology.css"'), "both assets are precached");
+  assert.ok(sw.includes('"/topology.js"') && sw.includes('"/topology.css"'), "both assets stay precached for the offline lazy load");
   assert.match(script, /^"use strict";/m);
 });

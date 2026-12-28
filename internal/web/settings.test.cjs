@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c 子轮二：spectrum.js 现在是岛源码（packages/core/spectrum.js），装载统一走 vm-assets.cjs 的映射。
+const { assetSource } = require("./vm-assets.cjs");
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const response = data => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
 const errorResponse = (status, code) => ({ ok: false, status, json: async () => ({ code, error: { code, message: code } }), text: async () => JSON.stringify({ code, error: { code, message: code } }) });
@@ -65,9 +67,9 @@ function harness({ qr = false } = {}) {
   vm.createContext(context);
   // The connect card only paints a code when the encoder is there, exactly as index.html
   // orders them; the default harness keeps it out so the guard stays covered.
-  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"];
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "settings-kernel.js", "i18n-settings-admin.js", "admin-views.js", "settings.js"];
   if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
-  for (const file of files) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  for (const file of files) vm.runInContext(assetSource(file), context, { filename: file });
   vm.runInContext("setView=__view", context);
   h.run = code => vm.runInContext(code, context);
   h.open = section => h.run(`openSettings(${JSON.stringify(section)})`);

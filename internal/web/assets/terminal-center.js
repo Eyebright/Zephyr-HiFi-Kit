@@ -1051,7 +1051,10 @@ async function openNodeDrawer(id) {
   // One trend read per drawer, never from the 4s poll: the ring only moves every 5
   // minutes server-side, and the endpoint is admin-gated so a guest gets nothing to ask.
   if (drawerCtx === context && TC.admin && TC.detail && !TC.detail.local) tcLoadHistory(id);
-  if (drawerCtx === context) poll("node:poll", refresh, 4000);
+  // Event-linked (B): while the SSE trunk is live the drawer repaints on
+  // device-inventory pushes instead of the 4s poll; a dropped trunk falls
+  // back to the same 4s cadence automatically.
+  if (drawerCtx === context) poll("node:poll", refresh, 4000, false, { event: "devices" });
 }
 function nodeDrawerBody(n, apps) {
   const id = n.node_id;

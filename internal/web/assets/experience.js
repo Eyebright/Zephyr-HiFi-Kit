@@ -4,6 +4,7 @@ const XP = {
   profile: null, active: false, stage: "welcome", dismissed: false, loading: false, error: "", busy: null,
   epoch: 0, profileSeq: 0, bootstrapSeq: 0, summarySeq: 0, summary: null,
   authenticated: false, settingsOpen: false, libraryOpen: true, playlistsOpen: true, devicesOpen: true, mobileOpen: false,
+  pendingDevTab: "",
   route: "", navEpoch: 0, initialized: false, media: null,
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
@@ -40,7 +41,16 @@ function devicesSubTab() {
   return typeof TOPO !== "undefined" && TOPO.mode === "list" ? "list" : "map";
 }
 function openDevicesTab(tab) {
-  if (typeof tpSetMode === "function") tpSetMode(tab === "list" ? "list" : "map");
+  const mode = tab === "list" ? "list" : "map";
+  // 阶段 D2b: the topology module ships in the lazy terminal bundle. A tab chosen
+  // before it lands is remembered and applied by the bundle-ready hook in app.js,
+  // so an early click still wins instead of being silently dropped.
+  if (typeof terminalBundleReady === "function" && !terminalBundleReady()) {
+    XP.pendingDevTab = mode;
+    if (S.view === "devices") renderSidebarNav(); else setView("devices");
+    return;
+  }
+  if (typeof tpSetMode === "function") tpSetMode(mode);
   if (S.view === "devices") renderSidebarNav(); else setView("devices");
 }
 function renderSidebarNav(languageOnly = false) {
@@ -632,7 +642,9 @@ function experienceLanguageChanged() {
   experiencePreserveForms([$("#view"), $("#onboarding-root")], () => {
     if (settingsHere()) settingsLanguageChanged();
     else if (S.view === "library") libraryBrowserLanguageChanged();
-    else if (S.view === "audit") {
+    // 阶段 D2c: paintAudit lives in the lazy admin bundle; a language switch before it
+    // lands has nothing to repaint (the view itself is still a placeholder).
+    else if (S.view === "audit" && typeof paintAudit === "function") {
       const title = $("#view .sec-title"); if (title) title.innerHTML = icon("audit", 17) + " " + appH("m068");
       paintAudit();
     }
@@ -688,7 +700,10 @@ Object.assign(ACT, {
   "xp-folders": () => { if (settingsHere("folders")) return refreshSettings(); openSettings("folders"); },
   "xp-nodes": () => { if (S.view === "devices") return refreshCurrent(); setView("devices"); },
   "xp-authorization": () => openSettings("authorization"),
-  "xp-add-node": () => { if (settingsRequireAdmin()) { setView("devices"); openWizard(); } }
+  // 阶段 D2c: the wizard ships in the terminal bundle; setView opens the same bundle
+  // for the view, so this only waits for it before firing the modal — and calls straight
+  // through when the cluster is already on the page.
+  "xp-add-node": () => { if (settingsRequireAdmin()) { setView("devices"); if (typeof openWizard === "function") openWizard(); else lazyBundle("terminal").then(() => openWizard()).catch(() => {}); } }
 });
 document.addEventListener("submit", event => {
   const form = event.target.closest("[data-experience-form]"); if (!form) return;

@@ -6,6 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c 子轮二：spectrum.js 现在是岛源码（packages/core/spectrum.js），装载统一走 vm-assets.cjs 的映射。
+const { assetSource } = require("./vm-assets.cjs");
 function deferred() { let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; }
 function harness() {
   const elements = new Map();
@@ -59,7 +61,7 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "admin-views.js", "terminal-ops.js"]) vm.runInContext(assetSource(file), context);
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
   vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast = __toast; S.view = 'devices'; openDrawer = (title, sub, body, foot, opts) => { drawerCtx = opts.ctx; __drawer(title, sub, body, foot, opts); }; setDrawerBody = html => __drawer('', '', html, '', {}); setDrawerTitle = (title, sub) => { if (hDrawer) { hDrawer.title = title; hDrawer.sub = sub; } }; setDrawerFoot = foot => { if (hDrawer) hDrawer.foot = foot; }; openPlayer = __player; refreshPlayerBar = async () => { __refreshPlayer(); };`, context);
   h.run = source => vm.runInContext(source, context);
@@ -1852,4 +1854,15 @@ test("a guest keeps seeing only the unread license notice beside the settings ju
   await h.run("refreshTerminalCenter()");
   assert.equal(h.elements.get("#tc-seats").textContent, "授权状态未读取", "the guest line is what it was before the convergence");
   assert.match(h.run("tcWorkspace()"), /data-act="tc-license-settings"/, "the jump is navigation, not a management action");
-});
+});
+
+test("the node drawer poll is event-linked and leaves no realtime subscription behind", async () => {
+  const h = harness(); h.nodes = [h.node("a", "online")];
+  await h.run("openNodeDrawer('a')");
+  assert.equal(h.run("polls.has('node:poll')"), true);
+  const before = h.run("Realtime.listenerCount()");
+  assert.ok(before >= 1, "the linked drawer subscribes to the devices topic");
+  h.run("closeDrawer()");
+  assert.equal(h.run("polls.has('node:poll')"), false);
+  assert.equal(h.run("Realtime.listenerCount()"), before - 1, "watch.stop detached the event subscription with the poll");
+});

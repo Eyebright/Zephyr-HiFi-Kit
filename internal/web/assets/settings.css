@@ -185,7 +185,7 @@
 #settings-maintenance-error:not(:empty) { margin-top: 16px; }
 .settings-page input[type="file"] { font-size: 12px; padding: 10px; }
 .settings-page input[type="file"]::file-selector-button { margin-right: 12px; padding: 5px 10px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font-family: var(--sans); cursor: pointer; }
-.settings-page input[type="date"] { color-scheme: dark; }
+.settings-page input[type="date"] { color-scheme: inherit; }
 .settings-main #cat-apps .cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings-main #settings-content > .grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
 .settings-main .tbl-wrap { max-width: 100%; }
