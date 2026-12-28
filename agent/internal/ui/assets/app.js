@@ -24,6 +24,10 @@ const UI_STRINGS = {
     nowPlaying: "正在播放", idle: "空闲", albumCover: "专辑封面", progressAria: "播放进度",
     buffer: "缓冲", volume: "音量", currentOutput: "当前输出",
     readOnlyHint: "由服务端媒体库经 ZAT 协议推送 · 播放状态只读展示",
+    // 阶段 D3：kiosk 触摸面的传输控制文案。
+    transportTitle: "播放控制", transportHint: "触屏直接控制本机 ZAT 播放",
+    prevTrack: "上一首", nextTrack: "下一首", playTrack: "播放", pauseTrack: "暂停", stopPlayback: "停止播放",
+    volumeAria: "音量控制",
     componentsTitle: "组件管理", componentsHint: "安装、配置与监控终端音频组件", addComponent: "添加组件", addComponentTitle: "添加或配置组件",
     sysInfoTitle: "系统信息", reboot: "重启", shutdown: "关机",
     ipAddress: "IP 地址", nodeID: "节点 ID", osLabel: "操作系统", kernel: "内核",
@@ -98,6 +102,9 @@ const UI_STRINGS = {
     nowPlaying: "正在播放", idle: "閒置", albumCover: "專輯封面", progressAria: "播放進度",
     buffer: "緩衝", volume: "音量", currentOutput: "目前輸出",
     readOnlyHint: "由伺服器媒體庫經 ZAT 協定推送 · 播放狀態僅供檢視",
+    transportTitle: "播放控制", transportHint: "觸控直接控制本機 ZAT 播放",
+    prevTrack: "上一首", nextTrack: "下一首", playTrack: "播放", pauseTrack: "暫停", stopPlayback: "停止播放",
+    volumeAria: "音量控制",
     componentsTitle: "元件管理", componentsHint: "安裝、設定與監控終端音訊元件", addComponent: "新增元件", addComponentTitle: "新增或設定元件",
     sysInfoTitle: "系統資訊", reboot: "重新啟動", shutdown: "關機",
     ipAddress: "IP 位址", nodeID: "節點 ID", osLabel: "作業系統", kernel: "核心",
@@ -172,6 +179,9 @@ const UI_STRINGS = {
     nowPlaying: "Now playing", idle: "Idle", albumCover: "Album cover", progressAria: "Playback progress",
     buffer: "Buffer", volume: "Volume", currentOutput: "Current output",
     readOnlyHint: "Pushed from the server library over ZAT · read-only playback status",
+    transportTitle: "Playback controls", transportHint: "Touch to drive this terminal's ZAT playback",
+    prevTrack: "Previous track", nextTrack: "Next track", playTrack: "Play", pauseTrack: "Pause", stopPlayback: "Stop playback",
+    volumeAria: "Volume",
     componentsTitle: "Components", componentsHint: "Install, configure and monitor terminal audio components", addComponent: "Add component", addComponentTitle: "Add or configure a component",
     sysInfoTitle: "System information", reboot: "Reboot", shutdown: "Shut down",
     ipAddress: "IP address", nodeID: "Node ID", osLabel: "Operating system", kernel: "Kernel",
@@ -276,6 +286,25 @@ function applyI18n() {
   }
 }
 
+// 阶段 D3：投放面探测。?surface=kiosk 在 <html> 上打面标记，CSS 与渲染期分支都只
+// 认这个标记；无标记即默认面，行为与历史完全一致（读取一次，SPA 内不持久化）。
+function readSurface(search) {
+  return /(?:^|[?&])surface=kiosk(?:&|$)/.test(String(search == null ? "" : search)) ? "kiosk" : "";
+}
+
+function applySurface() {
+  const surface = readSurface(typeof location !== "undefined" ? location.search : "");
+  if (typeof document === "undefined" || !document.documentElement || !document.getElementById) return surface;
+  if (surface) document.documentElement.dataset.surface = surface;
+  // 传输面板只在 kiosk 面出现；默认面保持 hidden，不参与任何渲染与交互。
+  const panel = document.getElementById("transport-panel");
+  if (panel) panel.hidden = surface !== "kiosk";
+  return surface;
+}
+
+const UI_SURFACE = applySurface();
+function isKiosk() { return UI_SURFACE === "kiosk"; }
+
 const BACKEND_ERRORS = {
   "FR-3.10：终端正在播放，请先停止播放再执行此操作。": "errPlayProtected",
   "FR-3.10：终端正在播放，请先停止播放再升级": "errPlayProtectedUpgrade",
@@ -355,6 +384,12 @@ function applyGates(id) {
   });
   $("btn-reboot").disabled = !id.allow_power || blocked;
   $("btn-shutdown").disabled = !id.allow_power || blocked;
+  // 阶段 D3：kiosk 传输控制只受 ALLOW_LOCAL 约束——后端 gateBase 对播放控制不看
+  // 播放保护（播放中必须能停），所以这里不复用上面的 blocked，且只作用于 kiosk 面。
+  if (isKiosk()) ["tp-prev", "tp-toggle", "tp-next", "tp-stop", "tp-volume"].forEach((bid) => {
+    const el = $(bid);
+    if (el) el.disabled = id.allow_local === false;
+  });
 }
 
 function toast(msg, kind = "") {
@@ -936,6 +971,81 @@ async function loadQueue() {
   renderQueue();
 }
 
+// 阶段 D3：kiosk 触摸传输控制。路由与后端逐一对应：next/prev/play/pause/stop 为
+// POST 空体，volume 为 POST {"volume":int}，均由 gateBase 把关（不看播放保护）。
+const TRANSPORT_ROUTES = {
+  prev: "local/api/playback/prev", next: "local/api/playback/next",
+  play: "local/api/playback/play", pause: "local/api/playback/pause", stop: "local/api/playback/stop",
+};
+const TP_ICONS = {
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5Z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14"/><path d="M15 5v14"/></svg>',
+};
+let tpIconMode = "";
+
+function renderTransport() {
+  const toggle = $("tp-toggle");
+  if (!toggle) return;
+  const p = lastPlayback || {};
+  const mode = p.playing ? "pause" : "play";
+  if (mode !== tpIconMode) {
+    tpIconMode = mode;
+    toggle.dataset.mode = mode;
+    toggle.innerHTML = TP_ICONS[mode];
+    toggle.setAttribute("aria-label", t(mode === "pause" ? "pauseTrack" : "playTrack"));
+  }
+  const vol = clampVolume(p.volume == null ? 100 : p.volume);
+  $("tp-volume-val").textContent = vol + "%";
+  const slider = $("tp-volume");
+  // 拖动中不回填，避免 1s 轮询把手指下的滑杆拽回去。
+  if (document.activeElement !== slider) slider.value = String(vol);
+}
+
+function clampVolume(value) {
+  return Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+}
+
+async function transport(action) {
+  const path = TRANSPORT_ROUTES[action];
+  if (!path) return;
+  try {
+    await api(path, "POST");
+    gateBlockMsg = "";
+  } catch (e) {
+    const msg = localizeError(e.message);
+    if (e.status === 403) { gateBlockMsg = msg; renderBanner(); }
+    toast(msg, "err");
+  }
+  // 操作后复用现有回灌路径：立即拉一次播放态与队列，轮询继续兜底。
+  loadPlayback();
+  loadQueue();
+}
+
+async function setVolume(value) {
+  const vol = clampVolume(value);
+  try {
+    await api("local/api/playback/volume", "POST", { volume: vol });
+    gateBlockMsg = "";
+  } catch (e) {
+    const msg = localizeError(e.message);
+    if (e.status === 403) { gateBlockMsg = msg; renderBanner(); }
+    toast(msg, "err");
+  }
+  loadPlayback();
+}
+
+// 阶段 D3：接线只属于 kiosk 面，默认面（只读控制台）不挂任何监听。
+if (isKiosk()) {
+  $("tp-prev").addEventListener("click", () => transport("prev"));
+  $("tp-next").addEventListener("click", () => transport("next"));
+  $("tp-stop").addEventListener("click", () => transport("stop"));
+  $("tp-toggle").addEventListener("click", () => transport((lastPlayback || {}).playing ? "pause" : "play"));
+  $("tp-volume").addEventListener("input", (ev) => {
+    $("tp-volume-val").textContent = clampVolume(ev.target.value) + "%";
+  });
+  $("tp-volume").addEventListener("change", (ev) => setVolume(ev.target.value));
+}
+
 function renderPlayback(p) {
   lastPlayback = p;
   $("np-panel").classList.toggle("playing", !!p.playing);
@@ -976,6 +1086,8 @@ function renderPlayback(p) {
 
   renderQueue();
   updateAudioCurrent();
+  // 默认面是只读投放：传输行只在 kiosk 面参与渲染，默认面 DOM 一字不动。
+  if (isKiosk()) renderTransport();
 }
 
 async function loadPlayback() {

@@ -91,6 +91,33 @@
       <div class="hint np-hint" data-i18n="readOnlyHint">由服务端媒体库经 ZAT 协议推送 · 播放状态只读展示</div>
     </section>
 
+    <!-- 阶段 D3：kiosk 触摸面的传输控制。默认面保持 hidden，app.js 仅在 surface=kiosk 时放开。 -->
+    <section class="panel transport" id="transport-panel" hidden>
+      <div class="panel-head">
+        <h2 data-i18n="transportTitle">播放控制</h2>
+      </div>
+      <div class="tp-row">
+        <button id="tp-prev" class="np-control" type="button" data-i18n-aria-label="prevTrack" aria-label="上一首">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-8 6 8 6V6Z"/><path d="M6 5v14"/></svg>
+        </button>
+        <button id="tp-toggle" class="np-control primary" type="button" data-mode="play" data-i18n-aria-label="playTrack" aria-label="播放">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7V5Z"/></svg>
+        </button>
+        <button id="tp-next" class="np-control" type="button" data-i18n-aria-label="nextTrack" aria-label="下一首">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l8 6-8 6V6Z"/><path d="M18 5v14"/></svg>
+        </button>
+        <button id="tp-stop" class="np-control danger" type="button" data-i18n-aria-label="stopPlayback" aria-label="停止播放">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+        </button>
+      </div>
+      <div class="tp-volume">
+        <label for="tp-volume" data-i18n="volume">音量</label>
+        <input id="tp-volume" type="range" min="0" max="100" step="1" value="100" data-i18n-aria-label="volumeAria" aria-label="音量控制">
+        <span id="tp-volume-val" class="tp-volume-val">100%</span>
+      </div>
+      <div class="hint tp-hint" data-i18n="transportHint">触屏直接控制本机 ZAT 播放</div>
+    </section>
+
     <section class="panel components" id="components-panel">
       <div class="section-head">
         <div><h2 data-i18n="componentsTitle">组件管理</h2><div class="hint" data-i18n="componentsHint">安装、配置与监控终端音频组件</div></div>
