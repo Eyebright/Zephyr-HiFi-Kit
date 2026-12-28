@@ -698,6 +698,8 @@ scripts/import-audio-dist.sh /var/lib/hifihub-server/dist \
 
 服务端为端点保留独立的更新清单通道：`GET /api/v1/android/endpoint/update` 只读分发目录里的 `android-endpoint-update.json`，逐字段校验包名、版本、versionCode、产物名（`Zephyr-Connect-Endpoint-<version>.apk`）、大小、SHA-256 与签名指纹后给出同源下载地址；`internal/update` 的终端收敛表据此向控制台展示「已发布 x.y 待用户确认」。清单只包含公开更新信息，不得写入节点 secret、密钥或其他凭据；未部署清单时该通道返回暂不可用。构建与本地签名见第 10 节端点构建说明。
 
+安卓接收端（包名 `hk.zephyr.connect`，显示名同为 Zephyr Connect）走独立通道：读取 `/api/v1/android/endpoint/update`，清单文件 `android-endpoint-update.json`，产物名固定为 `Zephyr-Connect-Endpoint-<version>.apk`，由 `scripts/build-android-endpoint.ps1` 与 APK 一同生成在 `release/`。两条通道各读自己的清单与同名 APK，缺一份只会让对应 App 提示更新暂不可用，不会退回另一条通道——两个包名互不兼容，跨通道下发等于让接收端安装异己应用，服务端按通道拒绝非本通道前缀的产物名。校验项与部署口径与终端相同：清单与 APK 一起覆盖分发目录，只换 APK 或改名都会被拒。接收端的自动检查在取得配对身份后进行一次，菜单里的“检查更新”可随时手动触发。
+
 ## 7. 公钥、授权与软件下发
 
 生产使用 `HIFIHUB_SIGNATURE_MODE=enforce`。GPG 缺失、公钥不可信、制品缺签名或签名不匹配时，应修正依赖/签名，而不是关闭校验。

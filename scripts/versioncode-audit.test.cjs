@@ -8,6 +8,7 @@
 // gate that cannot find the arithmetic is worthless.
 // 站点从两处变三处之后（端点 gradle / 遥控 gradle / 服务端清单校验），"漂移被点名"这一例专门盯
 // 遥控包：第二个 APK 一旦自改槽位，它自己那条 OTA 路径会静默失效，而其余两站仍然一致通过。
+// 端点 OTA 客户端与构建脚本清单写手是同一号码的第三、第四次复算，夹具一并覆盖。
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -42,9 +43,30 @@ const goBody = w => [
   "",
 ].join("\n");
 
+const updaterBody = w => [
+  "    private fun versionCode(version: String): Long {",
+  "        val parts = version.split('.')",
+  "        val major = parts[0].toLong()",
+  `        if (major !in 0..${w.bound} || minor !in 0..${w.bound} || patch !in 0..${w.bound}) fail(R.string.update_invalid_metadata)`,
+  `        return major * ${w.major} + minor * ${w.minor} + patch`,
+  "    }",
+  "",
+].join("\n");
+
+const psBody = w => [
+  "$Parts = $Version.Split('.')",
+  `if (@($Parts | Where-Object { $_ -notmatch '^[0-9]+$' -or [int]$_ -gt ${w.bound} }).Count) {`,
+  '    throw "bad version"',
+  "}",
+  `$Code = [int]$Parts[0] * ${w.major} + [int]$Parts[1] * ${w.minor} + $(if ($Parts.Count -eq 3) { [int]$Parts[2] } else { 0 })`,
+  "",
+].join("\n");
+
 const GRADLE = "android-endpoint/app/build.gradle.kts";
 const REMOTE = "android-remote/android/app/build.gradle.kts";
 const SERVER = "internal/api/android_update.go";
+const UPDATER = "android-endpoint/app/src/main/java/hk/zephyr/streamendpoint/AppUpdater.kt";
+const PS1 = "scripts/build-android-endpoint.ps1";
 
 function sources(wide = WIDE) {
   const w = norm(wide);
@@ -52,6 +74,8 @@ function sources(wide = WIDE) {
     [GRADLE]: gradleBody(w),
     [REMOTE]: gradleBody(w),
     [SERVER]: goBody(w),
+    [UPDATER]: updaterBody(w),
+    [PS1]: psBody(w),
   };
 }
 
@@ -71,9 +95,9 @@ test("agreeing sites pass and all are reported", () => {
   assert.equal(res.sites.length, audit.SITES.length);
   assert.deepEqual(
     res.sites.map(s => [s.major, s.minor, s.maxPart]),
-    [[1000000, 1000, 999], [1000000, 1000, 999], [1000000, 1000, 999]],
+    audit.SITES.map(() => [1000000, 1000, 999]),
   );
-  assert.match(audit.renderReport(res), /all 3 sites agree/);
+  assert.match(audit.renderReport(res), new RegExp("all " + audit.SITES.length + " sites agree"));
 });
 
 test("a narrower slot in one site is named instead of passing", () => {
@@ -100,6 +124,26 @@ test("a slot-width drift in the remote APK is blocked and named", () => {
   assert.match(audit.renderReport(res), /version code: 1 problem\(s\)/);
 });
 
+// 端点两条设备/发布侧复算（OTA 客户端、构建脚本清单写手）漂移同样要被点名：
+// 前者让设备永远判定清单不比已装包新，后者让服务端校验直接拒单。
+test("a slot-width drift in the endpoint manifest writer is blocked and named", () => {
+  const files = sources();
+  files[PS1] = psBody(norm(NARROW));
+  const res = audit.analyze(fixture(files));
+  assert.equal(res.ok, false);
+  assert.equal(res.problems.length, 1, res.problems.join("; "));
+  assert.match(res.problems[0], /^scripts\/build-android-endpoint\.ps1: formula 1000\/100 drifts from/);
+});
+
+test("a slot-width drift in the endpoint OTA client is blocked and named", () => {
+  const files = sources();
+  files[UPDATER] = updaterBody(norm(NARROW));
+  const res = audit.analyze(fixture(files));
+  assert.equal(res.ok, false);
+  assert.equal(res.problems.length, 1, res.problems.join("; "));
+  assert.match(res.problems[0], /AppUpdater\.kt: formula 1000\/100 drifts from/);
+});
+
 // 锚点被改写（换语言、挪文件、只是格式重排）时必须以 not found 失败，
 // 不能让遥控站静默退出比较——那等于门禁被悄悄拆掉。
 test("an unmoved-but-renamed remote script fails the gate", () => {
@@ -110,13 +154,13 @@ test("an unmoved-but-renamed remote script fails the gate", () => {
   assert.deepEqual(res.problems, [
     REMOTE + ": versionCode formula not found (remote APK build (releaseVersionCode))",
   ]);
-  assert.equal(res.sites.length, 2);
+  assert.equal(res.sites.length, audit.SITES.length - 1);
 });
 
 test("a bound wider than the slot width collides with the next slot", () => {
   const res = audit.analyze(fixture(sources({ ...WIDE, bound: "1000" })));
   assert.equal(res.ok, false);
-  assert.equal(res.problems.length, 3);
+  assert.equal(res.problems.length, audit.SITES.length);
   assert.match(res.problems[0], /accepts parts up to 1000 but the minor slot is only 1000 wide/);
 });
 
@@ -128,7 +172,17 @@ test("a moved formula fails the gate instead of dropping out", () => {
   assert.equal(res.problems.length, 1, res.problems.join("; "));
   assert.match(res.problems[0], /android_update\.go: versionCode formula not found/);
   // Both gradle sites (endpoint + remote) must still have been parsed and width-checked.
-  assert.equal(res.sites.length, 2);
+  assert.equal(res.sites.length, audit.SITES.length - 1);
+});
+
+test("a missing bound check fails the gate too", () => {
+  const files = sources();
+  files[UPDATER] = "        return major * 1_000_000 + minor * 1_000 + patch\n";
+  const res = audit.analyze(fixture(files));
+  assert.equal(res.ok, false);
+  assert.deepEqual(res.problems, [
+    UPDATER + ": accepted version-part bound not found (endpoint OTA check)",
+  ]);
 });
 
 test("a missing file is reported", () => {
