@@ -273,5 +273,5 @@ test("both call sites survive a missing encoder and an oversized payload", () =>
   const html = fs.readFileSync(path.join(assets, "index.html"), "utf8");
   assert.match(html, /<script src="\/qrcode\.js"><\/script>/);
   assert.ok(html.indexOf('src="/qrcode.js"') < html.indexOf('src="/play-access.js"'), "the encoder loads before its consumer");
-  assert.ok(html.indexOf('src="/qrcode.js"') < html.indexOf('src="/settings.js"'), "the encoder loads before the settings card");
+  assert.ok(html.indexOf('src="/qrcode.js"') < html.indexOf('src="/settings-kernel.js"'), "阶段 D2b-2: the encoder loads before the eager kernel, hence before the lazy console too");
 });

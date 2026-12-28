@@ -6,6 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c（方案 §7）：曲库浏览屏引擎随岛迁到 frontend/packages/library，
+// 脚本名到文件位置的解析集中在 vm-assets.cjs，harness 这里仍按经典脚本形状整段求值。
+const { assetSource } = require("./vm-assets.cjs");
 const index = fs.readFileSync(path.join(assets, "index.html"), "utf8");
 const deferred = () => {
   let resolve, reject;
@@ -218,9 +221,13 @@ function harness(t) {
     }
   };
   context.window = context; vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context);
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "settings-kernel.js", "i18n-settings-admin.js", "settings.js"]) vm.runInContext(assetSource(file), context);
   vm.runInContext(fs.readFileSync(path.join(assets, "terminal-center.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(assets, "library-browser.js"), "utf8"), context);
+  vm.runInContext(assetSource("library-browser.js"), context);
+  // 阶段 D2c 子轮一：播放器控制台屏幕簇引擎（packages/control/player.js，无壳岛）。
+  // 本 harness 的 139 个用例直接驱动 openPlayer/onQueue*/plyAdd* 系，簇源码迁入岛包后
+  // 按 island 名从 vm-assets 解析真源，老名字断言一字不改。
+  vm.runInContext(assetSource("control-player.js"), context);
   vm.runInContext(`req = __request; toast = __toast; Date.now = __now;
     refreshOverview = async () => {}; refreshLibrary = async () => {}; refreshLibraryLive = async () => {};
     refreshSettings = async () => {}; refreshTerminalCenter = async () => {}; refreshAudit = async () => {};
@@ -240,7 +247,7 @@ function harness(t) {
     h.run("initPlayerBar()"); await h.run("refreshPlayerBar()");
   };
   h.tick = async (ms = 1000) => {
-    h.now += ms; h.intervals.get(h.run("polls.get('playback')")).fn(); await flush();
+    h.now += ms; h.intervals.get(h.run("polls.get('playback').timer")).fn(); await flush();
   };
   // Inventory changes are explicit SSE messages, never a side effect of a playback tick.
   h.deviceEvent = (revision = String(++deviceRevision), source = h.sources.at(-1)) => {
@@ -599,7 +606,7 @@ function queueWriteCall(c) {
 test("language changes preserve live playback controls, pending work and selected metadata", async t => {
   const h = harness(t); await h.live();
   h.run("setView('settings'); playerBarBeginRange($('#pb-seek')); PB.volPending=1");
-  const seek = h.el("pb-seek"), bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
+  const seek = h.el("pb-seek"), bar = h.el("player-bar"), timer = h.run("polls.get('playback').timer");
   seek.value = "45000"; seek.focus();
   const state = h.json("[PB.deviceKey, PB.seq, PB.seekContext, PB.dragging, PB.volPending, S.play['a::hw:1'].track_id, S.play['a::hw:1'].session_id]");
   const calls = h.calls.length;
@@ -607,7 +614,7 @@ test("language changes preserve live playback controls, pending work and selecte
     h.run(`I18n.setPreference('${locale}'); appLanguageChanged()`);
     assert.equal(h.el("player-bar"), bar); assert.equal(h.el("pb-seek"), seek);
     assert.equal(seek.value, "45000"); assert.equal(h.document.activeElement, seek);
-    assert.equal(h.run("polls.get('playback')"), timer); assert.equal(h.calls.length, calls);
+    assert.equal(h.run("polls.get('playback').timer"), timer); assert.equal(h.calls.length, calls);
     assert.deepEqual(h.json("[PB.deviceKey, PB.seq, PB.seekContext, PB.dragging, PB.volPending, S.play['a::hw:1'].track_id, S.play['a::hw:1'].session_id]"), state);
     assert.equal(h.el("pb-title").textContent, "Live title");
     assert.equal(h.el("pb-pause").getAttribute("aria-label"), h.run("appT('m183')"));
@@ -617,13 +624,13 @@ test("language changes preserve live playback controls, pending work and selecte
 test("asynchronous server language updates translate the already mounted home without navigation", async t => {
   const h = harness(t); await h.live(); h.run("setView('overview')");
   const view = h.el("view"), root = h.el("player-bar");
-  const epoch = h.run("OV.epoch"), count = h.calls.length, timer = h.run("polls.get('view:main')");
+  const epoch = h.run("OV.epoch"), count = h.calls.length, timer = h.run("polls.get('view:main').timer");
   h.run("I18n.setDefault('en'); appLanguageChanged()");
   assert.equal(h.el("view"), view); assert.equal(h.el("player-bar"), root);
   assert.equal(h.el("ov-greeting").textContent, "Home");
   assert.equal(h.document.querySelector(".ov-scope"), null);
   assert.equal(h.run("OV.epoch"), epoch); assert.equal(h.calls.length, count);
-  assert.equal(h.run("polls.get('view:main')"), timer);
+  assert.equal(h.run("polls.get('view:main').timer"), timer);
 });
 
 test("index owns a single player root beside view; every view shell excludes it", async t => {
@@ -648,7 +655,7 @@ test("boot mounts immediately, measures responsive height, and installs one glob
   h.run("boot()"); await h.run("refreshPlayerBar()");
   assert.equal(h.run("PB.deviceKey"), deviceKey("a"));
   assert.equal(h.count(deviceRoute("a", "play")), 1);
-  const timer = h.run("polls.get('playback')");
+  const timer = h.run("polls.get('playback').timer");
   assert.equal(h.intervals.get(timer).ms, 1000);
   assert.equal(h.run("polls.has('player:poll')"), false);
   assert.equal(h.observers.length, 1);
@@ -683,14 +690,14 @@ test("real navigation preserves dock DOM, target, focus, drag context and pendin
   const bar = h.el("player-bar"), seek = h.el("pb-seek"), volume = h.el("pb-volume"), term = h.el("pb-term-wrap");
   seek.focus(); seek.value = "45000"; volume.value = "24";
   h.run("playerBarBeginRange($('#pb-seek')); playerBarBeginRange($('#pb-volume')); PB.seekPending=1; PB.volPending=2");
-  const state = h.json("PB"), timer = h.run("polls.get('playback')");
+  const state = h.json("PB"), timer = h.run("polls.get('playback').timer");
   for (const v of ["library", "nodes", "audit", "settings", "overview"]) {
     h.run(`setView('${v}')`); await h.tick();
     assert.equal(h.run("S.view"), v === "nodes" ? "devices" : v);
     assert.equal(h.el("player-bar"), bar); assert.equal(h.el("pb-seek"), seek); assert.equal(h.el("pb-term-wrap"), term);
     for (const field of ["deviceKey", "nodeId", "chosen", "seq", "dragging", "volDrag", "seekContext", "seekPending", "volPending"]) assert.deepEqual(h.json(`PB.${field}`), state[field], `${v}: ${field}`);
     assert.equal(h.document.activeElement, seek); assert.equal(seek.value, "45000"); assert.equal(volume.value, "24");
-    assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.el("pb-node-label").textContent, "设备 a"); assert.equal(h.run("polls.get('playback')"), timer);
+    assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.el("pb-node-label").textContent, "设备 a"); assert.equal(h.run("polls.get('playback').timer"), timer);
   }
 });
 
@@ -790,7 +797,7 @@ test("a new device revision updates dock and console menus without a playback ti
 
 test("switching or clearing dock and console selections reuses inventory", async t => {
   const h = harness(t); await h.live();
-  const nodesAt = h.run("PB.nodesAt"), revision = h.run("PB.inventoryRevision"), timer = h.run("polls.get('playback')");
+  const nodesAt = h.run("PB.nodesAt"), revision = h.run("PB.inventoryRevision"), timer = h.run("polls.get('playback').timer");
   h.calls.length = 0;
   for (const key of [deviceKey("b"), deviceKey("a"), "", deviceKey("a")]) {
     await h.run(`selectPlayerBar('${key}')`); await h.tick(); assert.equal(h.run("PB.deviceKey"), key);
@@ -803,7 +810,7 @@ test("switching or clearing dock and console selections reuses inventory", async
   assert.equal(h.el("pb-title").textContent, "Target B"); assert.equal(h.el("ply-title").innerHTML, "Target B");
   assert.equal(h.count("/nodes"), 0); assert.equal(h.count("/playback/devices"), 0);
   assert.equal(h.run("PB.nodesAt"), nodesAt); assert.equal(h.run("PB.inventoryRevision"), revision);
-  assert.equal(h.run("polls.get('playback')"), timer);
+  assert.equal(h.run("polls.get('playback').timer"), timer);
 });
 
 test("the devices page has no four-second inventory poll but retains the one-second playback tick", async t => {
@@ -812,7 +819,7 @@ test("the devices page has no four-second inventory poll but retains the one-sec
   assert.equal(h.run("deviceViewRefreshes"), 1);
   assert.equal(h.run("polls.has('view:main')"), false);
   assert.equal([...h.intervals.values()].some(timer => timer.ms === 4000), false);
-  assert.equal(h.intervals.get(h.run("polls.get('playback')")).ms, 1000);
+  assert.equal(h.intervals.get(h.run("polls.get('playback').timer")).ms, 1000);
   h.calls.length = 0;
   for (let i = 0; i < 60; i++) await h.tick();
   assert.equal(h.run("deviceViewRefreshes"), 1);
@@ -1599,7 +1606,7 @@ test("the console backdrop follows the live track spectrum and degrades cleanly 
   const setPlay = patch => h.run(`S.play[${JSON.stringify(key)}] = ${JSON.stringify(h.play(patch))}`);
   h.spectra[key] = { active: true, session_id: "session-a", track_id: "song-a", playing: true, paused: false, rate: 48000, level: 0.8, seq: 4, bands: low };
   await h.run("openPlayer('a::hw:1')"); await flush();
-  const timer = h.run("polls.get('ply:fx')");
+  const timer = h.run("polls.get('ply:fx').timer");
   assert.ok(timer, "opening the console starts the spectrum poll");
   assert.equal(h.intervals.get(timer).ms, 250, "the spectrum is polled at 4 Hz, not per frame");
   assert.equal(h.count(deviceRoute("a", "spectrum")), 1, "the poll reads the active device spectrum");
@@ -2036,21 +2043,24 @@ test("every backdrop style holds the frame budget, stops on a hidden page and st
 });
 
 test("the three backdrop styles ship together, described in every language, behind a bumped shell cache", () => {
-  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  // 阶段 C (方案 §4.4): the canvas engine moved to core/spectrum.js; these
+  // source guards track the engine itself, the picker guards stay on app-side files.
+  // 阶段 D2c 子轮二：引擎不再是 assets 下的经典副本，读包源（映射见 vm-assets.cjs）。
+  const spectrum = assetSource("spectrum.js");
   const experience = fs.readFileSync(path.join(assets, "experience.js"), "utf8");
   const i18n = fs.readFileSync(path.join(assets, "i18n-settings.js"), "utf8");
   const css = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
-  assert.match(app, /const PLY_FX_STYLES = \["waterfall", "bars", "curve"\];/, "one list declares every drawable style");
-  assert.match(app, /const PLY_FX_STYLE_DEFAULT = "waterfall";/, "and the waterfall stays the shipped default");
+  assert.match(spectrum, /const PLY_FX_STYLES = \["waterfall", "bars", "curve"\];/, "one list declares every drawable style");
+  assert.match(spectrum, /const PLY_FX_STYLE_DEFAULT = "waterfall";/, "and the waterfall stays the shipped default");
   for (const fn of ["function plyFxDrawBars", "function plyFxCurvePath", "function plyFxDrawCurve", "function plyFxApplyStyle"]) {
-    assert.ok(app.includes(fn), fn + " must ship with the picker that offers it");
+    assert.ok(spectrum.includes(fn), fn + " must ship with the picker that offers it");
   }
-  assert.match(app, /if \(style === "bars"\) \{ plyFxDrawBars\(fx\); return; \}/);
-  assert.match(app, /if \(style === "curve"\) \{ plyFxDrawCurve\(fx\); return; \}/);
+  assert.match(spectrum, /if \(style === "bars"\) \{ plyFxDrawBars\(fx\); return; \}/);
+  assert.match(spectrum, /if \(style === "curve"\) \{ plyFxDrawCurve\(fx\); return; \}/);
   // The waterfall fixes this batch inherits: the strip scrolls as a copy rather than
   // accumulating itself, and the erase masks stay destination-out with a symmetric fade.
-  assert.match(app, new RegExp('ctx\\.globalCompositeOperation = "copy";\\s*ctx\\.drawImage\\(strip\\.canvas, -1, 0\\);\\s*ctx\\.globalCompositeOperation = "source-over";'), "the history still scrolls without stacking alpha");
-  assert.match(app, /ctx\.globalCompositeOperation = "destination-out";/, "the peak mask still erases instead of painting");
+  assert.match(spectrum, new RegExp('ctx\\.globalCompositeOperation = "copy";\\s*ctx\\.drawImage\\(strip\\.canvas, -1, 0\\);\\s*ctx\\.globalCompositeOperation = "source-over";'), "the history still scrolls without stacking alpha");
+  assert.match(spectrum, /ctx\.globalCompositeOperation = "destination-out";/, "the peak mask still erases instead of painting");
   assert.match(experience, /function experienceBackdropCard\(\)/, "the settings page owns the picker");
   assert.match(experience, /data-change="xp-backdrop-style"/);
   assert.match(experience, /data-act="xp-backdrop-choice"/);
@@ -2196,7 +2206,7 @@ test("the wide console scrolls the cover column instead of spilling onto the doc
 });
 
 test("the dock keeps its information left of the controls and parks the faults on the selector", async t => {
-  const sheet = name => fs.readFileSync(path.join(assets, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const sheet = name => assetSource(name).replace(/\/\*[\s\S]*?\*\//g, "");
   const css = sheet("style.css");
   assert.doesNotMatch(css, /\.player-bar-text \{[^}]*flex: 1 1 auto/, "the column hugs its glyphs again instead of spanning the row");
   assert.doesNotMatch(css, /\.player-bar-title \{[^}]*text-align: center/, "the track name reads left-aligned, as it did before the console work");
@@ -2314,13 +2324,13 @@ test("the clear button keeps the played rows and the cursor, and only its trigge
 
 test("terminal detail opens the selected console in place; closing it keeps the dock and its poll alive", async t => {
   const h = harness(t); await h.live(); h.run("setView('nodes'); openDrawer('Terminal', '', '', '', {ctx:{kind:'node',id:'b'}})");
-  const bar = h.el("player-bar"), timer = h.run("polls.get('playback')");
+  const bar = h.el("player-bar"), timer = h.run("polls.get('playback').timer");
   await h.run("tcOpenTerminalPlayer('b','b::hw:1')");
   assert.equal(h.run("S.view"), "devices"); assert.equal(h.run("drawerCtx"), null); assert.equal(h.el("drawer-root").firstElementChild, null);
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b")); assert.ok(h.el("ply-body"));
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("polls.has('player:poll')"), false);
   h.run("closeModal()"); assert.equal(h.el("ply-body"), null); assert.equal(h.run("PLY.deviceKey"), "");
-  assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.el("player-bar"), bar); assert.equal(h.run("polls.get('playback')"), timer);
+  assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.el("player-bar"), bar); assert.equal(h.run("polls.get('playback').timer"), timer);
   h.plays[deviceKey("b")] = h.play({ title: "Still playing" }); await h.tick(); assert.equal(h.el("pb-title").textContent, "Still playing");
 });
 
@@ -2407,11 +2417,11 @@ test("the add window pages on demand and the search box queries the browse endpo
 
 test("console terminal switch synchronizes the global dock without navigating or adding a timer", async t => {
   const h = harness(t); await h.live(); h.run("setView('settings')"); await h.run("openPlayer('a::hw:1')");
-  const timer = h.run("polls.get('playback')");
+  const timer = h.run("polls.get('playback').timer");
   await h.run("ACT['ply-device-pick']({deviceKey:'b::hw:1'})");
   assert.equal(h.run("PB.deviceKey"), deviceKey("b")); assert.equal(h.run("PLY.deviceKey"), deviceKey("b"));
   assert.equal(h.el("ply-pp").dataset.id, deviceKey("b")); assert.equal(h.el("ply-node-label").textContent, "设备 b");
-  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("polls.get('playback')"), timer); assert.equal(h.run("polls.has('player:poll')"), false);
+  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("polls.get('playback').timer"), timer); assert.equal(h.run("polls.has('player:poll')"), false);
 });
 
 test("offline or removed console targets disable live controls but preserve stop for the known session", async t => {

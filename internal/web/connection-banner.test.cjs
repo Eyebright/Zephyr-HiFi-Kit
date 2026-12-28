@@ -8,6 +8,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+// 阶段 D2c 子轮一：加轨面板/播放屏簇迁入岛包后，openPlayer/plyAddToggle/plyAddTab 的
+// 真源在 frontend/packages/control/player.js，经 vm-assets 统一解析（与 favorites 轮同法）。
+const { assetSource } = require("./vm-assets.cjs");
 const assets = path.join(__dirname, "assets");
 const index = fs.readFileSync(path.join(assets, "index.html"), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -151,9 +154,12 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "app.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js"]) {
+    vm.runInContext(assetSource(file), context, { filename: file });
   }
+  // 播放器控制台屏幕簇（无壳岛），随 app.js 之后求值——与浏览器里 islands.js 先于
+  // DOMContentLoaded 的时序一致；下方桩对 paintPlayerLive 的整体再赋值仍旧生效。
+  vm.runInContext(assetSource("control-player.js"), context, { filename: "control-player.js" });
   vm.runInContext(`req = __request; toast = __toast;
     selectPlayerBar = async () => {}; paintPlayerLive = () => {}; loadPlayerEQ = async () => {};
     paintConnBanner();`, context);
@@ -224,16 +230,32 @@ test("recovery flashes the restored state and then clears the banner", async () 
   assert.equal(h.banner().textContent, "");
 });
 
-test("SSE errors feed the same channel and a reopened stream restores it", async () => {
+test("SSE drops redial on the capped backoff and the degraded trunk feeds the same banner", async () => {
   const h = harness();
   h.run("startDeviceEvents()");
-  const source = h.sources.at(-1);
-  source.emit("error");
-  assert.equal(h.banner().hidden, true, "one SSE error alone is a transient reconnect");
-  source.emit("error");
+  const first = h.sources.at(-1);
+  first.emit("error");
+  assert.equal(h.banner().hidden, true, "a single drop is a transient backoff reconnect");
+  // B semantics: the retired socket is muted at once; recovery only comes
+  // from the fresh stream the backoff timer dials, never from the dead one.
+  first.emit("open");
+  assert.equal(h.sources.length, 1, "redial waits for the backoff timer");
+  await h.fireTimers(1000);
+  const second = h.sources.at(-1);
+  assert.notEqual(second, first, "backoff redials a fresh stream");
+  second.emit("error");
+  await h.fireTimers(2000);
+  const third = h.sources.at(-1);
+  third.emit("error"); // attempt 3 reaches DEGRADED_AFTER — first sustained miss
+  assert.equal(h.banner().hidden, true, "one sustained failure is still below the threshold");
+  await h.fireTimers(4000);
+  const fourth = h.sources.at(-1);
+  fourth.emit("error"); // second sustained miss → banner through the shared channel
   assert.equal(h.banner().hidden, false);
   assert.equal(h.banner().textContent, "与服务端失去连接，正在重试…");
-  source.emit("open");
+  await h.fireTimers(8000);
+  const fifth = h.sources.at(-1);
+  fifth.emit("open"); // recovery arrives on the next redial, never on a dead socket
   assert.equal(h.banner().textContent, "已恢复");
   assert.ok(h.banner().classList.contains("ok"));
   await h.fireTimers(2000);

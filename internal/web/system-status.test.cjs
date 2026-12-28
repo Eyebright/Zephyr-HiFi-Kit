@@ -10,6 +10,8 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c 子轮二：spectrum.js 现在是岛源码（packages/core/spectrum.js），装载统一走 vm-assets.cjs 的映射。
+const { assetSource } = require("./vm-assets.cjs");
 const GB = 1073741824;
 
 function disk(pathName, kind, used, total) {
@@ -40,8 +42,8 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const name of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(assets, name), "utf8"), context, { filename: name });
+  for (const name of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js"]) {
+    vm.runInContext(assetSource(name), context, { filename: name });
   }
   vm.runInContext("req=(method,route,opts)=>__api(method,route,opts?.body ? JSON.parse(opts.body) : undefined); toast=__toast;", context);
   const h = {

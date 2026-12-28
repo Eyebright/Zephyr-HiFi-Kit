@@ -69,7 +69,7 @@
   #sidebar .nav-item { min-height: 44px; }
   #sidebar .nav-item.active { box-shadow: inset 2px 0 0 var(--amber); }
   #sidebar .xp-settings-link { min-height: 42px; }
-  #nav-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(var(--black-rgb),.65); border: 0; cursor: pointer; }
+  #nav-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(var(--deep-rgb),.65); border: 0; cursor: pointer; }
   #onboarding-root { padding: 16px 14px 0; }
   .xp-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

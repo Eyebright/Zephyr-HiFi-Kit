@@ -11,6 +11,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c（方案 §7）：曲库浏览屏引擎随岛迁到 frontend/packages/library，
+// 脚本名到文件位置的解析集中在 vm-assets.cjs，harness 这里仍按经典脚本形状整段求值。
+const { assetSource } = require("./vm-assets.cjs");
 
 function harness() {
   const elements = new Map();
@@ -42,8 +45,8 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const name of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "app.js", "library-browser.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(assets, name), "utf8"), context, { filename: name });
+  for (const name of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "library-browser.js"]) {
+    vm.runInContext(assetSource(name), context, { filename: name });
   }
   vm.runInContext(`req = (method, route, opts) => __api(method, route, opts?.body ? JSON.parse(opts.body) : undefined);
     toast = __toast;

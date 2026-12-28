@@ -9,6 +9,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c 子轮二：spectrum.js 现在是岛源码（packages/core/spectrum.js），装载统一走 vm-assets.cjs 的映射。
+const { assetSource } = require("./vm-assets.cjs");
 const response = data => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
 const errorResponse = (status, body) => ({ ok: false, status, json: async () => body, text: async () => JSON.stringify(body) });
 const now = () => Math.floor(Date.now() / 1000);
@@ -70,10 +72,10 @@ function harness({ qr = false, search = "" } = {}) {
   vm.createContext(context);
   // index.html loads the encoder ahead of every consumer. The default harness leaves it
   // out, so the gate is also proven to work without one.
-  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "play-access.js"];
+  const files = ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "settings-kernel.js", "i18n-settings-admin.js", "admin-views.js", "settings.js", "play-access.js"];
   if (qr) files.splice(files.indexOf("app.js"), 0, "qrcode.js");
   for (const file of files) {
-    vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+    vm.runInContext(assetSource(file), context, { filename: file });
   }
   h.run = code => vm.runInContext(code, context);
   h.run("toast=()=>{};setView=()=>{};confirmDlg=async()=>false");

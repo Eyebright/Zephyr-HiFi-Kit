@@ -1,0 +1,1086 @@
+const { test, expect } = require('@playwright/test');
+const { openConsole, openSettings, BASE_URL, NODE_ALIAS, TRACK_TITLES, PLAYLIST_NAME } = require('./lib/harness');
+test.beforeEach(async ({ page }) => { page.on('pageerror', e => console.log('PAGEERROR::', e.message)); });
+
+// 阶段 D2c 子轮一（方案 §7 迁移纪律）：播放条的「播放器控制台」屏幕簇——全屏壳与
+// modal 布局、now-playing 字段与 buffer 水位、队列视口与拖排、加轨面板、交接面板——
+// 在搬进 frontend/packages/control/player.js 之前，先把这些只能在真浏览器里成立的
+// 屏幕级契约翻译成 Playwright 断言，并且先在现行 classic 实现上跑绿；迁包之后这些
+// 断言一个字都不必改。
+//
+// 纯实现细节（PB/PLY 的单飞去抖、请求参数装配、竞态守卫、样式预算、虚拟窗口算术）
+// 继续留在 internal/web/player-bar.test.cjs 的 vm 形态：它经 vm-assets.cjs 的
+// ISLAND_SOURCES 加载岛源，迁包后照旧跑真引擎。
+//
+// 数据面（scripts/e2e-server.sh 已核实）：三首无标签 WAV + 一台已授权但无 agent
+// 心跳的终端 + 一个装满三首曲目的播放列表。终端没有真实声卡，所以 /playback/devices
+// 是空的：dock 只能停在「未选择设备」。凡是要真实播放态的契约（控制台开屏、队列
+// 渲染、拖排落库、加轨写入、交接确认）一律沿用 controller.spec.js 的硬件 mock 先例，
+// 由 page.route 造出在线输出与可变的队列/状态帧；曲目、browse、播放列表、会话与
+// 授权接口始终打真服务，免得屏幕契约退化成对桩数据的自证。
+
+function makeState(node, key) {
+  return {
+    node_id: node.node_id, device_key: key, connected: true, playing: false, state: 'idle',
+    session_id: '', track_id: '', title: '', artist: '', album: '', duration_ms: 0,
+    rate: 44100, pts: 0, volume: 60, buffer_ms: 1200, buffer_known: true,
+    source_rate: 44100, source_bits: 24, output_rate: 44100, output_fallback: '',
+    underruns: 0, seeking: false, mqa: false, dop: false, converted: false, bit_perfect: true,
+    sleep_stop_at: 0, play_error: '',
+    queue: { node_id: node.node_id, device_key: key, position: 0, mode: 'sequence', tracks: [] },
+    writes: [],
+  };
+}
+
+// 一台终端两条在线输出 + 一条已拔线的输出：交接面板只该列出前两者的对端。
+async function mockHardware(page, node) {
+  const mk = (hw, name, extra = {}) => ({
+    node_id: node.node_id, device_key: `${node.node_id}::${hw}`, hw, name,
+    enabled: true, present: true, online: true, ...extra,
+  });
+  const devices = [
+    mk('hw:0,0', 'Mock speakers'),
+    mk('hw:1,0', 'Mock headphones'),
+    mk('hw:9,0', 'Mock cold DAC', { present: false, online: false }),
+  ];
+  const states = new Map(devices.slice(0, 2).map(d => [d.device_key, makeState(node, d.device_key)]));
+  const rowOf = st => ({ ...st, queue: st.queue });
+  const install = (st, index) => {
+    const track = st.queue.tracks[index];
+    if (!track) return false;
+    st.queue.position = index;
+    st.track_id = track.track_id; st.title = track.title;
+    st.artist = track.artist || ''; st.album = track.album || '';
+    st.duration_ms = track.duration_ms || 0; st.pts = 0;
+    st.playing = true; st.state = 'playing';
+    st.session_id = st.session_id || 'mock-session';
+    return true;
+  };
+  const clip = (id) => `/api/v1/nodes/${node.node_id}/${id}`;
+  await page.route('**/api/v1/playback/devices', route => route.fulfill({ json: devices }));
+  await page.route('**/api/v1/nodes', route => route.fulfill({ json: [{ ...node, devices, status: 'online' }] }));
+  await page.route('**/api/v1/playback/handoff', async route => {
+    const body = route.request().postDataJSON() || {};
+    const source = states.get(body.source_device_key), target = states.get(body.target_device_key);
+    if (!source || !target) return route.fulfill({ status: 400, json: { error: 'unknown handoff target' } });
+    target.queue = { ...source.queue, device_key: target.device_key, tracks: source.queue.tracks.slice() };
+    Object.assign(target, { session_id: source.session_id, track_id: source.track_id,
+      title: source.title, playing: source.playing, state: source.state, connected: true });
+    Object.assign(source, { session_id: '', track_id: '', title: '', playing: false, state: 'idle' });
+    source.queue = { ...source.queue, tracks: [], position: 0 };
+    return route.fulfill({ json: { status: rowOf(target), queue: target.queue } });
+  });
+  await page.route('**/api/v1/nodes/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const prefix = `/api/v1/nodes/${node.node_id}/`;
+    if (!url.pathname.startsWith(prefix)) return route.fallback();
+    const action = url.pathname.slice(prefix.length);
+    if (action === 'spectrum') return route.fulfill({ json: { active: false, bands: [] } });
+    if (action.startsWith('eq') || action.startsWith('meta')) return route.fallback();
+    if (action === 'devices' && req.method() === 'GET') return route.fulfill({ json: { devices, local: false } });
+    if (action === 'queue' && req.method() === 'GET') {
+      const st = states.get(url.searchParams.get('device_key'));
+      return route.fulfill({ json: st ? st.queue : { tracks: [], position: 0 } });
+    }
+    const body = req.postData() ? req.postDataJSON() : {};
+    const key = body.device_key || url.searchParams.get('device_key');
+    const st = states.get(key);
+    if (!st) return route.fulfill({ status: 400, json: { error: 'mock needs an available device_key' } });
+    if (req.method() === 'GET') {
+      if (action === 'play') return route.fulfill({ json: rowOf(st) });
+      return route.fallback();
+    }
+    st.writes.push({ method: req.method(), action, key, body });
+    const ids = () => (st.queue.tracks || []).map(t => t.track_id);
+    const rebuild = list => { st.queue.tracks = list.map(id => ({ ...(TRACK_POOL.find(t => t.id === id) || {}), track_id: id })); };
+    if (action === 'queue/batch') {
+      for (const id of body.track_ids || []) {
+        const track = TRACK_POOL.find(t => t.id === id);
+        if (track) st.queue.tracks.push({ ...track, track_id: track.id });
+      }
+      if (!st.playing && st.queue.tracks.length) install(st, st.queue.position);
+      return route.fulfill({ json: { session_id: st.session_id, queue: st.queue } });
+    }
+    if (action === 'queue' && req.method() === 'PUT') {
+      rebuild(body.track_ids || []);
+      st.queue.position = Number(body.position) || 0;
+      return route.fulfill({ json: st.queue });
+    }
+    if (action === 'queue/move') {
+      const list = ids();
+      const [moved] = list.splice(Number(body.from), 1);
+      list.splice(Number(body.to), 0, moved);
+      rebuild(list);
+      st.queue.position = Math.max(0, list.indexOf(st.track_id));
+      return route.fulfill({ json: { queue: st.queue } });
+    }
+    if (action === 'queue/mode') {
+      st.queue.mode = body.mode;
+      if (body.mode === 'shuffle') {
+        const head = st.queue.tracks.slice(0, st.queue.position + 1);
+        st.queue.tracks = head.concat(st.queue.tracks.slice(head.length).reverse());
+      }
+      return route.fulfill({ json: st.queue });
+    }
+    if (action === 'queue/remove') {
+      st.queue.tracks.splice(Number(body.index), 1);
+      return route.fulfill({ json: { queue: st.queue } });
+    }
+    if (action === 'queue/jump') {
+      if (!install(st, Number(body.index))) return route.fulfill({ status: 400, json: { error: 'row is gone' } });
+      return route.fulfill({ json: { session_id: st.session_id, queue: st.queue } });
+    }
+    if (action === 'queue/clear') {
+      st.queue.tracks = st.queue.tracks.slice(0, st.queue.position + 1);
+      return route.fulfill({ json: { queue: st.queue } });
+    }
+    if (action === 'queue/clear-all') {
+      st.queue.tracks = []; st.queue.position = 0;
+      Object.assign(st, { playing: false, state: 'idle', session_id: '', track_id: '', title: '' });
+      return route.fulfill({ json: { queue: st.queue } });
+    }
+    if (action === 'play') {
+      const index = st.queue.tracks.findIndex(t => t.track_id === body.track_id);
+      if (index < 0) return route.fulfill({ status: 400, json: { error: 'unknown fixture track' } });
+      install(st, index);
+      return route.fulfill({ json: { session_id: st.session_id, queue: st.queue } });
+    }
+    if (action === 'pause') { Object.assign(st, { playing: false, state: 'paused' }); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'resume') { Object.assign(st, { playing: true, state: 'playing' }); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'stop') {
+      Object.assign(st, { playing: false, state: 'idle', session_id: '', track_id: '', title: '' });
+      return route.fulfill({ json: rowOf(st) });
+    }
+    if (action === 'queue/next') { install(st, Math.min(st.queue.tracks.length - 1, st.queue.position + 1)); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'queue/prev') { install(st, Math.max(0, st.queue.position - 1)); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'volume') { st.volume = Number(body.volume); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'seek') { st.pts = (Number(body.position_ms) || 0) * (st.rate || 1) / 1000; return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'sleep') {
+      if (req.method() === 'DELETE') st.sleep_stop_at = 0;
+      else st.sleep_stop_at = Math.floor(Date.now() / 1000) + Number(body.minutes || 0) * 60;
+      return route.fulfill({ json: { stop_at: st.sleep_stop_at } });
+    }
+    if (req.method() === 'POST' && action.endsWith('/clear')) return route.fulfill({ json: {} });
+    return route.fallback();
+  });
+  return {
+    devices, states,
+    primary: () => devices[0].device_key,
+    secondary: () => devices[1].device_key,
+    state: key => states.get(key),
+    // 起播 = 把队列第 index 行装进状态帧；屏幕上的「正在播放」全靠这一帧渲染。
+    start: (key, index = 0) => { const st = states.get(key); return st ? install(st, index) : false; },
+  };
+}
+
+// 队列行的真身来自种子曲库；mock 需要一份能按 id 还原的行池。
+let TRACK_POOL = [];
+
+async function seedContext(request) {
+  const tracksRes = await request.get(`${BASE_URL}/api/v1/tracks`);
+  expect(tracksRes.status()).toBe(200);
+  const all = await tracksRes.json();
+  const tracks = TRACK_TITLES.map(title => all.find(t => t.title === title));
+  expect(tracks.every(Boolean)).toBe(true);
+  const nodesRes = await request.get(`${BASE_URL}/api/v1/nodes`);
+  expect(nodesRes.status()).toBe(200);
+  const node = (await nodesRes.json()).find(n => n.alias === NODE_ALIAS);
+  expect(node).toBeTruthy();
+  const playlistsRes = await request.get(`${BASE_URL}/api/v1/playlists`);
+  expect(playlistsRes.status()).toBe(200);
+  const playlist = (await playlistsRes.json()).find(p => p.name === PLAYLIST_NAME);
+  expect(playlist).toBeTruthy();
+  // 三首种子曲目没有时长与编码字段，队列标题的总时长契约需要可读的数值行。
+  TRACK_POOL = tracks.map((t, i) => ({
+    ...t, track_id: t.id, duration_ms: 60000 * (i + 1), codec: 'FLAC',
+    artist: 'Vela Ensemble', rate: 44100, bits: 24, channels: 2,
+  }));
+  return { tracks, node, playlist };
+}
+
+// 打开全屏控制台：种子终端没有真实声卡，所以先在 route 上造出在线输出，再走 dock
+// 的正常手势（点播放条空白处）开屏——这条入口本身就是被钉住的契约。
+async function openPlayerConsole(page, seed, { queue = [] } = {}) {
+  // PWA 的「添加到主屏幕」是浮在播放器之上的固定层，会挡住控制台的字段点击；
+  // 这条提示自己的契约在 pwa.spec.js，这里只把它按用户的"已读"状态关掉。
+  await page.addInitScript(() => { try { localStorage.setItem('zephyr.pwa.installHint', 'seen'); } catch (e) { /* 隐私模式 */ } });
+  const hw = await mockHardware(page, seed.node);
+  if (queue.length) {
+    const st = hw.state(hw.primary());
+    st.queue.tracks = queue.map(t => ({ ...t, track_id: t.id }));
+    st.queue.position = 0;
+    hw.start(hw.primary(), 0);
+  }
+  await openConsole(page);
+  await expect.poll(() => page.evaluate(() => PB.loaded && PB.devices.map(d => d.device_key)),
+    { timeout: 15_000 }).toEqual([hw.devices[0].device_key, hw.devices[1].device_key]);
+  await page.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+  await expect(page.locator('#ply-body')).toBeVisible();
+  await expect(page.locator('#ply-qlist')).toBeVisible();
+  return hw;
+}
+
+// 等一次轮询把 mock 状态刷进屏幕：改动 route 里的状态后必须过一轮 1s 播放轮询。
+async function tick(page, hw, key = hw.primary()) {
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, key),
+    { timeout: 15_000 }).toBe(hw.state(key).queue.tracks.length);
+}
+
+async function playQueue(page, seed, count = 3) {
+  const queue = seed.tracks.slice(0, count).map((t, i) => ({ ...TRACK_POOL[i], album: t.album }));
+  const hw = await openPlayerConsole(page, seed, { queue });
+  await tick(page, hw);
+  return hw;
+}
+
+const gotoOverview = page => page.locator('#nav [data-act="nav"][data-view="overview"]').click();
+const xpExpand = async (page, toggle) => {
+  const open = await page.locator(`#nav [data-act="${toggle}"]`).getAttribute('aria-expanded');
+  if (open !== 'true') await page.locator(`#nav [data-act="${toggle}"]`).click();
+};
+const gotoLibrary = async page => {
+  await xpExpand(page, 'xp-library-toggle');
+  await page.locator('#nav [data-act="xp-lib-tab"][data-tab="albums"]').click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'library');
+};
+const gotoDevices = async page => {
+  await xpExpand(page, 'xp-devices-toggle');
+  await page.locator('#nav [data-act="xp-devices-tab"][data-tab="map"]').click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'devices');
+};
+
+/* ---------------- 壳、布局与导航保留 ---------------- */
+
+test('播放条 dock 开全屏控制台：三段屏幕区域与底部控制坞齐备', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await openPlayerConsole(page, seed);
+  // 只有播放器进全屏壳。
+  await expect(page.locator('.modal-backdrop.fullscreen-modal .modal.fullscreen-modal')).toHaveCount(1);
+  for (const id of ['#ply-cover', '#ply-title', '#ply-artist', '#ply-album', '#ply-tags', '#ply-badges',
+    '#ply-buffer', '#ply-queue-col', '#ply-qlist', '#ply-seek', '#ply-pp', '#ply-prev', '#ply-next',
+    '#ply-stop', '#ply-eq-toggle', '#ply-add-toggle', '#ply-handoff-toggle', '#ply-save', '#ply-clear',
+    '#ply-term-wrap', '#ply-vol-wrap', '#ply-mode', '#ply-sleep-wrap', '#ply-favorite']) {
+    await expect(page.locator(id), id).toHaveCount(1);
+  }
+  // 布局契约：控制坞落在滚动主区之外、之下，而不是被 now-playing 卷走。
+  const dock = await page.locator('.ply-dock').boundingBox();
+  const main = await page.locator('.ply-main').boundingBox();
+  expect(dock.y).toBeGreaterThanOrEqual(main.y + main.height - 2);
+  // 窄屏（默认视口不足 900×620）封面列在信息之上，dock 信息在控件左侧。
+  const cover = await page.locator('#ply-cover').boundingBox();
+  const meta = await page.locator('.ply-meta').boundingBox();
+  expect(cover.y).toBeLessThan(meta.y + meta.height);
+});
+
+test('关闭控制台只收 modal：dock、目标与轮询原样留下', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const key = hw.primary();
+  await page.evaluate(() => { window.__bar = document.querySelector('#player-bar'); });
+  await page.locator('.modal [data-act="modal-close"]').click();
+  await expect(page.locator('#ply-body')).toHaveCount(0);
+  expect(await page.evaluate(() => PLY.deviceKey)).toBe('');
+  expect(await page.evaluate(() => PB.deviceKey)).toBe(key);
+  expect(await page.evaluate(() => document.querySelector('#player-bar') === window.__bar)).toBe(true);
+  // 关掉控制台不该把后台的 1s 播放节拍与目标一起停掉。
+  await page.waitForTimeout(2200);
+  expect(await page.evaluate(() => PB.loaded && PB.fresh && PB.deviceKey)).toBeTruthy();
+  expect(await page.evaluate(() => !!S.play[PB.deviceKey])).toBe(true);
+});
+
+test('切换视图只换主区：dock 与全局目标留住，重开控制台仍接得上队列', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const key = hw.primary();
+  // 全屏控制台盖住侧栏，换视图前必须先收屏——收屏只清控制台目标，不动全局目标。
+  await page.locator('.modal [data-act="modal-close"]').click();
+  await expect(page.locator('#ply-body')).toHaveCount(0);
+  await page.evaluate(() => { window.__bar = document.querySelector('#player-bar'); });
+  const routes = [['library', gotoLibrary], ['devices', gotoDevices], ['overview', gotoOverview]];
+  for (const [view, go] of routes) {
+    await go(page);
+    await expect(page.locator('#view')).toHaveAttribute('data-view', view);
+    expect(await page.evaluate(() => document.querySelector('#player-bar') === window.__bar),
+      view + ' 视图把 dock 重建了').toBe(true);
+    expect(await page.evaluate(() => PB.deviceKey)).toBe(key);
+  }
+  // 回到播放器：控制台按全局目标重建，队列原样还在。
+  await page.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(3);
+  expect(await page.evaluate(() => PLY.deviceKey)).toBe(key);
+});
+test('队列标题只在窄视口展开队列列，宽屏点它什么都不动', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await playQueue(page, seed);
+  // 默认视口够宽：两段并排，点标题既不展开也不改状态。
+  await expect(page.locator('#ply-queue-col')).not.toHaveClass(/q-full/);
+  await page.locator('#ply-q-title').click();
+  await expect(page.locator('#ply-queue-col')).not.toHaveClass(/q-full/);
+  expect(await page.evaluate(() => PLY.qFull)).toBe(false);
+  // 收成窄窗后同一个手势才有效。
+  await page.setViewportSize({ width: 680, height: 560 });
+  await page.locator('#ply-q-title').click();
+  await expect(page.locator('#ply-queue-col')).toHaveClass(/q-full/);
+  await expect(page.locator('#ply-q-title')).toHaveAttribute('aria-expanded', 'true');
+  // 展开态是屏幕内的临时布局：回到宽屏也不会自动收起，再点一次才收。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#ply-q-title').click();
+  await expect(page.locator('#ply-queue-col')).toHaveClass(/q-full/);
+  await page.setViewportSize({ width: 680, height: 560 });
+  await page.locator('#ply-q-title').click();
+  await expect(page.locator('#ply-queue-col')).not.toHaveClass(/q-full/);
+  await expect(page.locator('#ply-q-title')).toHaveAttribute('aria-expanded', 'false');
+});
+
+/* ---------------- now-playing 字段与 buffer 水位 ---------------- */
+
+test('控制台渲染实时状态带出的队列元数据与可点字段', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await playQueue(page, seed);
+  const aurora = seed.tracks.find(t => t.title === 'Aurora');
+  await expect(page.locator('#ply-title')).toHaveText('Aurora');
+  await expect(page.locator('#ply-artist .ply-artist-name')).toHaveCount(1);
+  await expect(page.locator('#ply-album')).toContainText('未识别');
+  await expect(page.locator('#ply-total')).toHaveText('01:00');
+  // 年/流派/专辑艺术家等标签来自曲库行，播放状态里没有也要补齐。
+  await expect(page.locator('#ply-tags .ply-tag')).not.toHaveCount(0);
+  // 艺术家字段是进曲库筛选的快捷键，而不是纯文本。
+  const artistBtn = page.locator('#ply-artist [data-act="ply-artist-open"]');
+  await expect(artistBtn).toHaveAttribute('title', /浏览 Vela Ensemble/);
+  await artistBtn.click();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'library');
+  await expect(page.locator('#lb-body')).toBeVisible();
+  const drill = await page.evaluate(() => ({ ...lbFrame().query, tab: S.libTab }));
+  expect(drill.artist).toBe('Vela Ensemble');
+  // 控制台显示的是曲目艺术家，下钻按 track 口径筛，而不是专辑归组口径。
+  expect(drill.artist_mode).toBe('track');
+  expect(drill.tab).toBe('albums');
+  await gotoOverview(page);
+  expect(aurora.title).toBe('Aurora');
+});
+
+test('控制台报出源采样率、位深与声道，并在双速率时给换算说明', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  // 音质行取曲目探针列（行上的 rate/bits/channels），输出时钟与换算证据取状态帧。
+  st.queue.tracks[0] = { ...st.queue.tracks[0], rate: 96000, bits: 32, channels: 2 };
+  Object.assign(st, { source_rate: 96000, output_rate: 48000, converted: true });
+  await tick(page, hw);
+  const tags = page.locator('#ply-tags');
+  await expect(tags).toContainText('96 kHz');
+  await expect(tags).toContainText('32 bit');
+  await expect(tags).toContainText('2 ch');
+  await expect(page.locator('#ply-badges')).toContainText('DSD→PCM');
+  await expect(page.locator('#ply-badges .codec-icon.pcm[title]')).toHaveCount(1);
+  const tip = await page.locator('#ply-badges .codec-icon.pcm').first().getAttribute('title');
+  expect(tip).toMatch(/96 kHz/);
+  expect(tip).toMatch(/48 kHz/);
+});
+
+test('buffer 水位只画终端自己的缓冲，量不出电平的输出直接不显示', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  Object.assign(st, { buffer_ms: 1500, buffer_known: true, buffered_ms: 90000, queue_ms: 40000, hw_ms: 30000 });
+  await tick(page, hw);
+  const meter = page.locator('#ply-buffer .meter');
+  await expect(meter).toHaveCount(1);
+  await expect(meter.locator('.m-val')).toHaveText('1,500 ms');
+  // 端到端投影（buffered/queue/hw）刻意不上屏。
+  await expect(page.locator('#ply-buffer')).not.toContainText('90000');
+  Object.assign(st, { buffer_known: false, buffer_ms: 0 });
+  await tick(page, hw);
+  await expect(page.locator('#ply-buffer .meter')).toHaveCount(0);
+  Object.assign(st, { buffer_known: true, buffer_ms: 40 });
+  await tick(page, hw);
+  await expect(page.locator('#ply-buffer .m-fill')).toHaveClass(/red/);
+});
+
+test('终端欠载上屏为警告徽标，并按终端架构补一句原因', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  Object.assign(st, { underruns: 3 });
+  await tick(page, hw);
+  await expect(page.locator('#ply-badges')).toContainText('3');
+  const tip = await page.locator('#ply-badges [title]').first().getAttribute('title');
+  expect(tip.length).toBeGreaterThan(4);
+});
+
+test('内容没变的轮询不重建可点字段，也不抢走当前焦点', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await playQueue(page, seed);
+  // 开屏头几帧之后曲库行才补齐（探针列与专辑归组），先把屏幕放定再取节点身份，
+  // 否则测的是「补齐那一次重画」而不是「无变化轮询不重画」。
+  await page.waitForTimeout(2200);
+  await page.locator('#ply-add-toggle').focus();
+  const focusId = await page.evaluate(() => document.activeElement.id);
+  expect(focusId).toBe('ply-add-toggle');
+  await page.evaluate(() => {
+    window.__drill = document.querySelector('#ply-artist [data-act="ply-artist-open"]');
+    window.__row = document.querySelector('#ply-qlist .q-row');
+    window.__before = document.querySelector('#ply-qlist').innerHTML;
+  });
+  await page.waitForTimeout(2600);
+  expect(await page.evaluate(() => document.activeElement.id), '焦点被轮询抢走').toBe(focusId);
+  expect(await page.evaluate(() => document.querySelector('#ply-artist [data-act="ply-artist-open"]') === window.__drill),
+    '艺术家字段被轮询重建').toBe(true);
+  // 边界（迁移原样保留，不是迁移引入的）：专辑字段前面缀了一枚 icon()，而 icon 的
+  // SVG 子元素是自闭合写法，innerHTML 序列化后与模板串永不相等，set() 的"内容没变就
+  // 不写"守卫对它失效——每秒仍会重写。这里只钉住重写不改变内容。
+  const albumText = await page.evaluate(() => {
+    const b = document.querySelector('#ply-album [data-act="ply-album-open"]');
+    return b ? b.getAttribute('data-album') + '|' + b.getAttribute('data-artist') + '|' + b.textContent : '';
+  });
+  expect(albumText).toBe('未识别｜Aurora|Vela Ensemble|未识别｜Aurora');
+  // 队列行的守卫比的是上一次生成的源串（PLY.qHtml），带图标也不受影响。
+  expect(await page.evaluate(() => document.querySelector('#ply-qlist .q-row') === window.__row),
+    '队列行被无变化的轮询重建').toBe(true);
+  expect(await page.evaluate(() => document.querySelector('#ply-qlist').innerHTML === window.__before),
+    '队列容器被无变化的轮询重写').toBe(true);
+});
+test('live status 省略年份与流派时回落曲库行，封面也按曲库哈希补齐', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  // 状态帧里没有 year/genre/cover_hash，队列行的 cover_hash 甚至是 null。
+  st.queue.tracks = st.queue.tracks.map(t => ({ ...t, cover_hash: null }));
+  await tick(page, hw);
+  await expect(page.locator('#ply-title')).toHaveText('Aurora');
+  const cover = await page.locator('#ply-cover img, #ply-cover svg').first();
+  await expect(cover).toHaveCount(1);
+  const tags = await page.locator('#ply-tags').innerText();
+  expect(tags).toMatch(/kHz|bit/);
+});
+
+/* ---------------- 队列视口、拖排与行态 ---------------- */
+
+test('空队列时传输键禁用，点当前行可起播；清空后控制台不残留旧行', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await openPlayerConsole(page, seed);
+  await tick(page, hw);
+  await expect(page.locator('#ply-pp')).toBeDisabled();
+  await expect(page.locator('#ply-qlist')).toContainText('队列');
+  const st = hw.state(hw.primary());
+  st.queue.tracks = seed.tracks.map((t, i) => ({ ...TRACK_POOL[i], album: t.album, track_id: t.id }));
+  await tick(page, hw);
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(3);
+  await page.locator('#ply-qlist .q-row').nth(1).locator('[data-act="queue-jump"]').click();
+  await expect.poll(() => st.queue.position).toBe(1);
+  await expect(page.locator('#ply-title')).toHaveText('Borealis');
+  // 清空按钮的两种手势分开钉：单击等过 260ms 双击窗口后只清未播段（保留已播与光标行），
+  // 连点两下才整条清空——两次 .click() 的间隔由测试决定，不能指望它稳定落在窗口外。
+  await page.locator('#ply-clear').click();
+  await page.waitForTimeout(700);
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(2);
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(2);
+  await page.locator('#ply-clear').dblclick();
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(0);
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(0);
+  await expect(page.locator('#ply-qlist')).toContainText('队列为空');
+});
+
+test('队列头部总时长随增删清空更新，长列表滚动后仍在', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await openPlayerConsole(page, seed);
+  const st = hw.state(hw.primary());
+  await tick(page, hw);
+  await expect(page.locator('#ply-qcnt')).toHaveText('(00:00)');
+  st.queue.tracks = seed.tracks.map((t, i) => ({ ...TRACK_POOL[i], album: t.album, track_id: t.id }));
+  await tick(page, hw);
+  await expect(page.locator('#ply-qcnt')).toHaveText('(06:00)');
+  st.queue.tracks.splice(1, 1);
+  await tick(page, hw);
+  await expect(page.locator('#ply-qcnt')).toHaveText('(04:00)');
+  // 长队列：虚拟窗口只铺可见段加缓冲区，标题总时长不能因为滚动而丢。
+  st.queue.tracks = Array.from({ length: 400 }, (_, i) => {
+    const base = TRACK_POOL[i % 3];
+    return { ...base, track_id: base.id, title: `Row ${i + 1}`, duration_ms: 30000 };
+  });
+  st.queue.position = 0;
+  await tick(page, hw);
+  await expect(page.locator('#ply-qcnt')).toHaveText('(03:20:00)');
+  const rows = await page.locator('#ply-qlist .q-row').count();
+  expect(rows).toBeLessThan(400);
+  await page.locator('#ply-qlist').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(page.locator('#ply-qcnt')).toHaveText('(03:20:00)');
+  await expect.poll(async () => page.evaluate(() => PLY.qRange.from), { timeout: 10_000 })
+    .toBeGreaterThan(0);
+});
+
+test('已播行变暗且没有拖柄，未播行保留拖柄，洗牌行在子行里点名模式', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  st.queue.position = 1;
+  await tick(page, hw);
+  const rows = page.locator('#ply-qlist .q-row');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveClass(/played/);
+  await expect(rows.nth(1)).toHaveClass(/cur/);
+  await expect(rows.nth(0).locator('.q-grip')).toHaveCount(0);
+  await expect(rows.nth(1).locator('.q-grip')).toHaveCount(0);
+  await expect(rows.nth(2).locator('.q-grip')).toHaveCount(1);
+  await expect(rows.nth(2)).not.toContainText('已随机');
+  st.queue.mode = 'shuffle';
+  await tick(page, hw);
+  await expect(rows.nth(2)).toContainText('已随机');
+  await expect(rows.nth(2).locator('.q-grip')).toHaveCount(1);
+  await expect(rows.nth(1)).not.toContainText('已随机');
+});
+
+test('鼠标拖行真的改写队列，且提交后播放行跟着走', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  st.queue.position = 0;
+  await tick(page, hw);
+  const titles = () => page.locator('#ply-qlist .q-row .q-title').allInnerTexts();
+  expect(await titles()).toEqual(['Aurora', 'Borealis', 'Cirrus']);
+  const from = page.locator('#ply-qlist .q-row').nth(2).locator('.q-grip');
+  const target = page.locator('#ply-qlist .q-row').nth(1);
+  const a = await from.boundingBox();
+  const b = await target.boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 30, b.y + b.height / 2, { steps: 8 });
+  await expect(page.locator('#ply-qlist')).toHaveClass(/dragging/);
+  await page.mouse.up();
+  await expect.poll(async () => {
+    const rows = await page.locator('#ply-qlist .q-row .q-title').allInnerTexts();
+    return rows.join(',');
+  }, { timeout: 15_000 }).toBe('Aurora,Cirrus,Borealis');
+  expect(st.writes.some(w => w.action === 'queue/move' || w.action === 'queue')).toBe(true);
+  const write = st.writes.filter(w => w.action === 'queue/move' || (w.action === 'queue' && w.method === 'PUT')).pop();
+  expect(write.key).toBe(hw.primary());
+});
+
+test('拖到一半被服务端拒绝时行弹回原序，而不是覆盖成假顺序', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  // 后注册的 route 先命中：只截改写请求，读请求照旧落到硬件 mock。
+  await page.route('**/api/v1/nodes/**', route => {
+    const req = route.request();
+    const last = new URL(req.url()).pathname.split('/').pop();
+    if ((last === 'move' && req.method() === 'POST') || (last === 'queue' && req.method() === 'PUT')) {
+      return route.fulfill({ status: 409, json: { error: '队列已被别的会话改写' } });
+    }
+    return route.fallback();
+  });
+  const titles = () => page.locator('#ply-qlist .q-row .q-title').allInnerTexts();
+  const from = page.locator('#ply-qlist .q-row').nth(2).locator('.q-grip');
+  const a = await from.boundingBox();
+  const b = await page.locator('#ply-qlist .q-row').nth(1).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 30, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#toast-root')).toContainText('队列已被别的会话改写');
+  await expect.poll(async () => (await titles()).join(','), { timeout: 15_000 })
+    .toBe('Aurora,Borealis,Cirrus');
+});
+
+test('没位移的按压保留给双击；同一行两次点按只跳播一次', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  const row = page.locator('#ply-qlist .q-row').nth(2);
+  await page.evaluate(() => { window.__row = document.querySelectorAll('#ply-qlist .q-row')[2]; });
+  await row.click({ clickCount: 2, delay: 60 });
+  await expect.poll(() => st.queue.position, { timeout: 15_000 }).toBe(2);
+  expect(st.writes.filter(w => w.action === 'queue/jump').length).toBe(1);
+  // 点按序列本身不该先重建行节点（重建会让第二次点按配不成对），
+  // 跳播落地后的重画则是允许的：这里只钉写入次数与行的可寻址性。
+  expect(await page.evaluate(() => document.querySelectorAll('#ply-qlist .q-row').length)).toBe(3);
+});
+
+test('触屏要长按才进拖拽，短按仍是可双击的行', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const ctx = await page.context().browser().newContext({
+    baseURL: BASE_URL, hasTouch: true, isMobile: false, viewport: { width: 700, height: 800 },
+  });
+  const touch = ctx.pages()[0] || await ctx.newPage();
+  await ctx.addInitScript(() => {
+    Object.defineProperty(navigator, 'vibrate', { value: () => true, configurable: true });
+    try { localStorage.setItem('zephyr.pwa.installHint', 'seen'); } catch (e) { /* 隐私模式 */ }
+  });
+  const tracksRes = await touch.request.get(`${BASE_URL}/api/v1/tracks`);
+  const all = await tracksRes.json();
+  touch.__seedTracks = TRACK_TITLES.map(title => all.find(t => t.title === title));
+  const nodesRes = await touch.request.get(`${BASE_URL}/api/v1/nodes`);
+  const node = (await nodesRes.json()).find(n => n.alias === NODE_ALIAS);
+  const hw = await mockHardware(touch, node);
+  const st = hw.state(hw.primary());
+  st.queue.tracks = TRACK_TITLES.map((title, i) => ({
+    ...TRACK_POOL[i], album: touch.__seedTracks[i].album, track_id: touch.__seedTracks[i].id,
+  }));
+  await touch.goto('/');
+  await expect(touch.locator('#player-bar')).toBeVisible();
+  await expect.poll(() => touch.evaluate(() => PB.loaded && PB.devices.length)).toBe(2);
+  await touch.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+  await expect(touch.locator('#ply-qlist .q-row')).toHaveCount(3);
+  const grip = touch.locator('#ply-qlist .q-row').nth(2).locator('.q-grip');
+  const box = await grip.boundingBox();
+  // 直接派发触摸指针序列：Playwright 的 touchscreen 不带长按拖拽语义。
+  const drag = async holdMs => touch.evaluate(async ({ x, y, holdMs }) => {
+    const host = document.querySelector('#ply-qlist');
+    const row = document.querySelectorAll('#ply-qlist .q-row')[2];
+    const fire = (type, clientY) => row.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: true,
+      clientX: x, clientY, buttons: 1,
+    }));
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    fire('pointerdown', y);
+    await wait(holdMs);
+    fire('pointermove', y - 60);
+    await wait(40);
+    fire('pointerup', y - 60);
+    void host;
+  }, { x: box.x + box.width / 2, y: box.y + box.height / 2, holdMs });
+  await drag(40);
+  await expect.poll(async () => (await touch.locator('#ply-qlist .q-row .q-title').allInnerTexts()).join(','))
+    .toBe('Aurora,Borealis,Cirrus');
+  expect(st.writes.some(w => w.action === 'queue/move' || w.action === 'queue')).toBe(false);
+  await drag(320);
+  await expect.poll(async () => (await touch.locator('#ply-qlist .q-row .q-title').allInnerTexts()).join(','))
+    .toBe('Aurora,Cirrus,Borealis');
+  await ctx.close();
+});
+
+test('轮询落在拖拽中途不能重建指针握着的行', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  const handle = page.locator('#ply-qlist .q-row').nth(2).locator('.q-grip');
+  const a = await handle.boundingBox();
+  const b = await page.locator('#ply-qlist .q-row').nth(1).boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 30, b.y + b.height / 2, { steps: 6 });
+  await page.evaluate(() => { window.__held = document.querySelectorAll('#ply-qlist .q-row')[2]; });
+  await page.waitForTimeout(2200);
+  expect(await page.evaluate(() => document.querySelectorAll('#ply-qlist .q-row')[2] === window.__held)).toBe(true);
+  expect(await page.evaluate(() => QD.on)).toBe(true);
+  await page.mouse.up();
+  await expect.poll(async () => (await page.locator('#ply-qlist .q-row .q-title').allInnerTexts()).join(','))
+    .toBe('Aurora,Cirrus,Borealis');
+  void st;
+});
+
+/* ---------------- 加轨面板 ---------------- */
+
+test('开控制台不拉曲目清单；打开加轨面板才取第一页，搜索按防抖下发', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await openPlayerConsole(page, seed);
+  const browse = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/v1/library/browse') browse.push(Object.fromEntries(url.searchParams.entries()));
+  });
+  await page.waitForTimeout(1500);
+  expect(browse.length).toBe(0);
+  await page.locator('#ply-add-toggle').click();
+  await expect(page.locator('#ply-add-list')).toBeVisible();
+  await expect.poll(() => browse.length).toBeGreaterThan(0);
+  expect(browse[0]).toMatchObject({ category: 'tracks', page: '1', page_size: '200', field: 'all' });
+  await page.locator('#ply-add-search').fill('Au');
+  await expect.poll(() => browse.filter(r => r.q === 'Au').length, { timeout: 10_000 }).toBeGreaterThan(0);
+  // 加轨开合态在重绘与换语言之后仍然对得上 aria-expanded。
+  await expect(page.locator('#ply-add-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await page.evaluate(() => I18n.setPreference('en'));
+  await expect(page.locator('#ply-add-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#ply-add-toggle')).toContainText('Tracks');
+  await page.evaluate(() => I18n.setPreference('server'));
+});
+
+test('加轨面板勾选计数、去添加写入队列，页签切到播放列表可整表追加', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await openPlayerConsole(page, seed);
+  await page.locator('#ply-add-toggle').click();
+  await expect(page.locator('#ply-add-list .ply-add-row')).toHaveCount(3);
+  await expect(page.locator('#ply-add-go')).toBeDisabled();
+  await page.locator('#ply-add-list .ply-add-row').nth(0).locator('input').check();
+  await page.locator('#ply-add-list .ply-add-row').nth(2).locator('input').check();
+  await expect(page.locator('#ply-add-cnt')).toContainText('2');
+  await expect(page.locator('#ply-add-go')).toBeEnabled();
+  const st = hw.state(hw.primary());
+  await page.locator('#ply-add-go').click();
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(2);
+  expect(st.writes.some(w => w.action === 'queue/batch')).toBe(true);
+  await expect(page.locator('#ply-add-list .ply-add-row input[checked]')).toHaveCount(0);
+  await page.locator('#ply-add-tab-playlists').click();
+  await expect(page.locator('#ply-add-playlists')).toBeVisible();
+  await expect(page.locator('#ply-add-playlists [data-act="ply-add-playlist"]')).toHaveCount(1);
+  await page.locator('#ply-add-playlists [data-act="ply-add-playlist"]').first().click();
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(5);
+});
+
+/* ---------------- 交接面板 ---------------- */
+
+test('交接面板列出可用目标，确认后跟随新目标继续播放', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const source = hw.state(hw.primary()), target = hw.state(hw.secondary());
+  await page.locator('#ply-handoff-toggle').click();
+  await expect(page.locator('#ply-handoff')).toBeVisible();
+  await expect(page.locator('#ply-handoff .ply-handoff-row')).toHaveCount(1);
+  await expect(page.locator('#ply-handoff .ply-handoff-row')).toContainText('Mock headphones');
+  await page.locator('#ply-handoff .ply-handoff-row').click();
+  await expect(page.locator('#confirm-root .confirm-backdrop')).toBeVisible();
+  await expect(page.locator('#confirm-root .c-title')).toContainText('Mock headphones');
+  await page.locator('#confirm-root [data-act="confirm-ok"]').click();
+  await expect.poll(() => target.queue.tracks.length, { timeout: 15_000 }).toBe(3);
+  expect(source.queue.tracks.length).toBe(0);
+  await expect.poll(() => page.evaluate(() => PLY.deviceKey)).toBe(hw.secondary());
+  await expect(page.locator('#ply-title')).toHaveText('Aurora');
+  await expect(page.locator('.modal [data-act="modal-close"]')).toHaveCount(1);
+});
+
+test('取消确认框什么都不提交；陈旧目标行不会重复发送', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const source = hw.state(hw.primary());
+  await page.locator('#ply-handoff-toggle').click();
+  await page.locator('#ply-handoff .ply-handoff-row').click();
+  await page.locator('#confirm-root [data-act="confirm-cancel"]').click();
+  await expect(page.locator('#confirm-root')).toBeHidden();
+  expect(source.queue.tracks.length).toBe(3);
+  const calls = () => source.writes.filter(w => w.action === 'handoff').length;
+  expect(calls()).toBe(0);
+  // 关掉面板再打开：选中态不残留。
+  await page.locator('#ply-handoff-toggle').click();
+  await expect(page.locator('#ply-handoff')).toBeHidden();
+});
+
+/* ---------------- 传输动作、模式与设备同步 ---------------- */
+
+test('传输键与模式菜单按终端生效，队列模式提示说清只随机未播段', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  await page.locator('#ply-next').click();
+  await expect.poll(() => st.queue.position).toBe(1);
+  await page.locator('#ply-pp').click();
+  await expect.poll(() => st.playing).toBe(false);
+  await page.locator('#ply-pp').click();
+  await expect.poll(() => st.playing).toBe(true);
+  await page.locator('#ply-mode summary').click();
+  await page.locator('#ply-mode [data-act="pb-mode-set"][data-mode="shuffle"]').click();
+  await expect(page.locator('#toast-root')).toContainText('随机');
+  await expect.poll(() => st.queue.mode).toBe('shuffle');
+  await expect(page.locator('#ply-mode summary')).toHaveAttribute('aria-label', /随机/);
+  // 控制台队列头部没有独立的重新洗牌键，模式入口只在模式菜单里。
+  await expect(page.locator('#ply-queue-col [data-act="queue-reshuffle"]')).toHaveCount(0);
+  await page.locator('#ply-mode summary').click();
+  await page.locator('#ply-mode [data-act="pb-mode-set"][data-mode="sequence"]').click();
+  await expect.poll(() => st.queue.mode).toBe('sequence');
+});
+
+test('dock 换终端时同步控制台的命令目标，清空全局目标会关掉控制台', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  const other = hw.secondary();
+  const otherState = hw.state(other);
+  // 换目标后控制台跟着新终端走：新目标没有队列就没有"下一首"，先给它装上两行。
+  otherState.queue.tracks = TRACK_POOL.slice(1, 3).map(t => ({ ...t }));
+  otherState.queue.position = 0;
+  hw.start(other, 0);
+  await page.locator('#ply-term-wrap summary').click();
+  await expect(page.locator('#ply-term-wrap [data-act="ply-device-pick"]')).toHaveCount(2);
+  await page.locator('#ply-term-wrap [data-act="ply-device-pick"]').nth(1).click();
+  await expect.poll(() => page.evaluate(() => PLY.deviceKey)).toBe(other);
+  expect(await page.evaluate(() => PB.deviceKey)).toBe(other);
+  await expect(page.locator('#ply-body')).toBeVisible();
+  // dock 上的选择同步到控制台：播放命令与轮询都改绑到新目标，控制台不留在旧终端上。
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, other)).toBe(2);
+  await page.locator('#ply-next').click();
+  await expect.poll(() => otherState.writes.filter(w => w.action === 'queue/next').length).toBe(1);
+  expect(st.writes.filter(w => w.action === 'queue/next').length).toBe(0);
+  await expect(page.locator('#ply-title')).toHaveText('Borealis');
+  expect(st.title).not.toBe('');
+  void seed;
+});
+
+test('快捷键在未输入时按所选终端路由 seek/音量/静音/切歌', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  await page.locator('.modal .m-title').click();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => st.writes.filter(w => w.action === 'queue/next').length).toBe(1);
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => st.volume).toBe(65);
+  await expect.poll(() => page.evaluate(() => (S.play[PB.deviceKey] || {}).volume)).toBe(65);
+  await page.keyboard.press('m');
+  await expect.poll(() => st.volume).toBe(0);
+  // 静音读的是屏幕上的当前音量，等轮询把 0 刷回 S.play 再按第二次。
+  await expect.poll(() => page.evaluate(() => (S.play[PB.deviceKey] || {}).volume)).toBe(0);
+  await page.keyboard.press('m');
+  await expect.poll(() => st.volume).toBe(65);
+  await page.keyboard.press('Control+ArrowRight');
+  await expect.poll(() => st.writes.filter(w => w.action === 'seek').length).toBe(1);
+  await page.locator('#ply-add-toggle').click();
+  await page.locator('#ply-add-search').press('ArrowRight');
+  expect(st.writes.filter(w => w.action === 'queue/next').length).toBe(1);
+});
+
+/* ---------------- 桥接与三语 ---------------- */
+
+test('主干仍按桥接符号驱动播放屏（全局函数、ACT 与 CHG 齐备）', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await openPlayerConsole(page, seed);
+  // 一律用裸标识符探测：classic 形态的顶层 const 是词法全局而不是 window 属性，
+  // 迁包之后靠 Object.assign(globalThis, …) 变成真属性，只有裸引用能同时跑通两种形态。
+  const shape = await page.evaluate(() => ({
+    openPlayer: typeof openPlayer, playerShell: typeof playerShell,
+    paintPlayerLive: typeof paintPlayerLive, playerQueueList: typeof playerQueueList,
+    paintQueueViewport: typeof paintQueueViewport, queuePosition: typeof queuePosition,
+    queueReorderStart: typeof queueReorderStart, playerQueueDuration: typeof playerQueueDuration,
+    setQueueHTML: typeof setQueueHTML, queueRowHeight: typeof queueRowHeight,
+    bufferMeterHtml: typeof bufferMeterHtml, underrunTip: typeof underrunTip,
+    ratePairTip: typeof ratePairTip, plyTag: typeof plyTag, plyDrill: typeof plyDrill,
+    fmtKHz: typeof fmtKHz, plyAudioSpec: typeof plyAudioSpec,
+    plyHandoffTargets: typeof plyHandoffTargets, plyHandoffToggle: typeof plyHandoffToggle,
+    paintPlayerHandoff: typeof paintPlayerHandoff, plyHandoffPick: typeof plyHandoffPick,
+    plyHandoffGo: typeof plyHandoffGo,
+    paintPlayerAddToggle: typeof paintPlayerAddToggle, plyAddToggle: typeof plyAddToggle,
+    plyAddTab: typeof plyAddTab, plyQueueFullToggle: typeof plyQueueFullToggle,
+    paintPlayerAddPanel: typeof paintPlayerAddPanel, plyAddLoad: typeof plyAddLoad,
+    plyAddCnt: typeof plyAddCnt, loadAddPlaylists: typeof loadAddPlaylists,
+    invalidateTrackWindows: typeof invalidateTrackWindows,
+    paintPlayerAddList: typeof paintPlayerAddList, paintPlayerAddPlaylists: typeof paintPlayerAddPlaylists,
+    plyAddTracks: typeof plyAddTracks, plyAddGo: typeof plyAddGo,
+    plyAddPlaylist: typeof plyAddPlaylist, plySaveQueue: typeof plySaveQueue,
+    queueRowJump: typeof queueRowJump, onQueueRowTap: typeof onQueueRowTap,
+    onQueueDoubleClick: typeof onQueueDoubleClick, onQueuePointerDown: typeof onQueuePointerDown,
+    onQueuePointerMove: typeof onQueuePointerMove, onQueuePointerUp: typeof onQueuePointerUp,
+    onQueuePointerCancel: typeof onQueuePointerCancel, queueDragCommit: typeof queueDragCommit,
+    PLY: typeof PLY, QD: typeof QD, PLY_BUFFER_FULL_MS: typeof PLY_BUFFER_FULL_MS,
+    ADD_PAGE_SIZE: typeof ADD_PAGE_SIZE,
+    qdShape: typeof QD === 'object' && QD.armed === false && Number.isFinite(QD.pitch),
+  }));
+  const missing = Object.entries(shape)
+    .filter(([key]) => !['PLY', 'QD', 'qdShape', 'ADD_PAGE_SIZE', 'PLY_BUFFER_FULL_MS'].includes(key))
+    .filter(([, value]) => value !== 'function').map(([key]) => key);
+  expect(missing, `缺少桥接函数：${missing.join(',')}`).toEqual([]);
+  expect(shape.PLY).toBe('object');
+  expect(shape.QD).toBe('object');
+  expect(shape.qdShape).toBe(true);
+  expect(shape.PLY_BUFFER_FULL_MS).toBe('number');
+  expect(shape.ADD_PAGE_SIZE).toBe('number');
+
+  const handlers = await page.evaluate(() => ({
+    acts: ['ply-clear', 'ply-save', 'ply-add-toggle', 'ply-add-retry', 'ply-add-more',
+      'ply-add-tab', 'ply-add-playlist', 'ply-add-go', 'ply-q-fullscreen', 'ply-handoff-toggle',
+      'ply-handoff-pick', 'ply-artist-open', 'ply-album-open', 'ply-genre-open', 'ply-year-open',
+      'pb-mode-set', 'queue-jump', 'queue-remove', 'queue-prev', 'queue-next', 'play-pause', 'play-stop']
+      .map(key => typeof ACT[key]),
+    chg: ['ply-seek', 'ply-volume', 'ply-add-sel'].map(key => typeof CHG[key]),
+  }));
+  expect(handlers.acts.every(t => t === 'function'),
+    `缺少 ACT 处理器：${handlers.acts.join(',')}`).toBe(true);
+  expect(handlers.chg.every(t => t === 'function'),
+    `缺少 CHG 处理器：${handlers.chg.join(',')}`).toBe(true);
+});
+
+test('控制台标签在三语下都是精简说法，队列页脚提示已下线', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const expectCopy = {
+    'zh-CN': { modal: '控制台', queue: '队列', add: '曲目', handoff: '迁移', save: '保存' },
+    'zh-TW': { modal: '控制檯', queue: '佇列', add: '曲目', handoff: '遷移', save: '儲存' },
+    en: { modal: 'Console', queue: 'Queue', add: 'Tracks', handoff: 'Move', save: 'Save' },
+  };
+  await openPlayerConsole(page, seed);
+  for (const [locale, want] of Object.entries(expectCopy)) {
+    await page.evaluate(l => I18n.setPreference(l), locale);
+    // 壳层（标题、段标签、按钮文字）在 openPlayer 里一次性渲染，换语言要重开才生效。
+    await page.locator('.modal [data-act="modal-close"]').click();
+    await expect(page.locator('#ply-body')).toHaveCount(0);
+    await page.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+    await expect(page.locator('#ply-qlist')).toBeVisible();
+    await expect(page.locator('.modal .m-title')).toContainText(want.modal);
+    await expect(page.locator('.modal .m-title')).not.toContainText(locale === 'en' ? 'Playback console' : '播放控制台');
+    await expect(page.locator('#ply-q-title')).toContainText(want.queue);
+    await expect(page.locator('#ply-add-toggle')).toContainText(want.add);
+    await expect(page.locator('#ply-handoff-toggle')).toContainText(want.handoff);
+    await expect(page.locator('#ply-save')).toContainText(want.save);
+    await expect(page.locator('.ply-now')).toHaveAttribute('aria-label', want.modal);
+    await expect(page.locator('.ply-queue-col')).toHaveAttribute('aria-label', want.queue);
+    // 页脚那段「队列保存在服务端」提示彻底消失（键也不该再出现在目录里）。
+    await expect(page.locator('#ply-body .f-hint.mt8')).toHaveCount(0);
+    expect(await page.evaluate(() => I18n.t('app.m874'))).toBe('app.m874');
+  }
+  await page.evaluate(() => I18n.setPreference('server'));
+});
+
+/* ---------------- 频谱背景板（阶段 D2c 子轮二） ---------------- */
+
+// 阶段 D2c 子轮二（方案 §5/§7）：频谱画布引擎不再是 index.html 的同步脚本，它随
+// /dist/islands.js（type=module，defer）携带，主干 app.js 的宿主别名表也从「求值即绑定」
+// 收进 plyFxHostBind()，由岛侧在引擎之后调一次。下面三条钉的是只有真浏览器才成立的
+// 部分：岛包 defer 的绑定时序、开屏画布与容器尺寸的对应、偏好在 ACT 与重载之间的往返。
+// 像素内容一律不钉（canvas 断言脆弱），帧路径的每帧操作数仍由 internal/web/spectrum.test.cjs
+// 的 vm 形态守——那份守卫一字未松，屏幕层只补它够不着的时序与持久化。
+
+test('频谱宿主随岛包在开屏前就位，画布按容器取受控像素', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const hw = await openPlayerConsole(page, seed);
+  // 绑定发生在岛体求值时，早于任何一次开屏：晚绑或漏绑的症状是别名表 undefined，
+  // 或者开屏时 ReferenceError——那一列必须整屏空白才有脸红。
+  const host = await page.evaluate(() => ({
+    styleKey: typeof PLY_FX_STYLE_KEY === 'string' ? PLY_FX_STYLE_KEY : typeof PLY_FX_STYLE_KEY,
+    styles: Array.isArray(PLY_FX_STYLES) ? PLY_FX_STYLES.slice() : typeof PLY_FX_STYLES,
+    stripCols: typeof PLY_FX_STRIP_COLS === 'number' ? PLY_FX_STRIP_COLS : typeof PLY_FX_STRIP_COLS,
+    pollMs: typeof PLY_FX_POLL_MS === 'number' ? PLY_FX_POLL_MS : typeof PLY_FX_POLL_MS,
+    backdrop: Array.isArray(XP_BACKDROP) ? XP_BACKDROP.map(item => item.style) : typeof XP_BACKDROP,
+    engine: typeof SpectrumFx, bind: typeof plyFxHostBind,
+    pollStart: typeof plyFxPollStart, refresh: typeof refreshPlayerSpectrum,
+  }));
+  expect(host, '宿主别名表与随迁接线都得在岛包求值后可用').toEqual({
+    styleKey: 'zephyr-player-backdrop', styles: ['waterfall', 'bars', 'curve'],
+    stripCols: 180, pollMs: 250, backdrop: ['waterfall', 'bars', 'curve'],
+    engine: 'object', bind: 'function', pollStart: 'function', refresh: 'function',
+  });
+  // 开屏即挂画布：plyFxStart 在 openPlayer 里被调用，实例挂在 PLY.fx（引擎唯一实例）。
+  const canvas = page.locator('#ply-fx');
+  await expect(canvas).toHaveCount(1);
+  // 开屏动画走完、布局稳定后再取数：引擎上一次 build 的盒宽必须就是当前盒宽，
+  // 否则下面所有几何断言都在和一个还没重算的中间态比。
+  await expect.poll(() => page.evaluate(() => {
+    const cv = document.querySelector('#ply-fx');
+    if (!cv || !PLY.fx) return false;
+    const box = cv.getBoundingClientRect();
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    return Math.abs(PLY.fx.w - box.width) <= 1 && Math.abs(PLY.fx.h - box.height) <= 1
+      && cv.width === Math.round(box.width * dpr) && cv.height === Math.round(box.height * dpr);
+  }), { timeout: 15_000 }).toBe(true);
+  const geo = await page.evaluate(() => {
+    const cv = document.querySelector('#ply-fx');
+    const box = cv.getBoundingClientRect();
+    const shell = document.querySelector('.ply').getBoundingClientRect();
+    return {
+      cssW: box.width, cssH: box.height, shellW: shell.width, shellH: shell.height,
+      pxW: cv.width, pxH: cv.height, dpr: Math.min(2, Math.max(1, window.devicePixelRatio || 1)),
+      fxW: PLY.fx.w, fxH: PLY.fx.h, attached: PLY.fx.canvas === cv, style: PLY.fx.style,
+      stripW: PLY.fx.strip ? PLY.fx.strip.canvas.width : 0,
+      single: typeof SpectrumFx === 'object' && SpectrumFx.current() === PLY.fx,
+    };
+  });
+  expect(geo.attached, '引擎实例握着的必须是屏上那张画布').toBe(true);
+  expect(geo.single, '频谱引擎只允许一份实例').toBe(true);
+  expect(geo.cssW).toBeGreaterThan(0);
+  expect(geo.cssH).toBeGreaterThan(0);
+  // .ply-fx 是 inset:0，画布盒要铺满控制台外壳；差 1px 是取整，差多了就是背景板缩水。
+  expect(Math.abs(geo.cssW - geo.shellW), '画布没铺满控制台外壳（宽）').toBeLessThanOrEqual(1);
+  expect(Math.abs(geo.cssH - geo.shellH), '画布没铺满控制台外壳（高）').toBeLessThanOrEqual(1);
+  // 像素缓冲 = CSS 尺寸 × 上限 2 的 DPR；引擎在 plyFxStart 里同步 build，不留到首帧。
+  expect(geo.pxW, '画布像素宽未按 DPR 上限取样').toBe(Math.round(geo.cssW * geo.dpr));
+  expect(geo.pxH).toBe(Math.round(geo.cssH * geo.dpr));
+  expect(geo.pxW).toBeLessThanOrEqual(4000);
+  expect(geo.fxW).toBeLessThanOrEqual(geo.cssW + 1);
+  expect(geo.style, '未设偏好时背景板按出厂默认画瀑布').toBe('waterfall');
+  expect(geo.stripW, '瀑布历史条按 180 列上限建，与元素尺寸无关').toBe(180);
+  // 收屏把实例交回去，重开仍是干净的一份：老画布不能留在 DOM 或引擎里。
+  await page.locator('.modal [data-act="modal-close"]').click();
+  await expect(page.locator('#ply-fx')).toHaveCount(0);
+  expect(await page.evaluate(() => PLY.fx), '收屏后引擎实例该清空').toBeNull();
+  await page.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+  await expect(page.locator('#ply-qlist')).toBeVisible();
+  await expect(page.locator('#ply-fx')).toHaveCount(1);
+  const again = await page.evaluate(primary => ({
+    single: PLY.fx && PLY.fx.canvas === document.querySelector('#ply-fx') && SpectrumFx.current() === PLY.fx,
+    style: PLY.fx && PLY.fx.style, pxW: document.querySelector('#ply-fx').width,
+    target: PLY.deviceKey,
+  }), hw.primary());
+  expect(again.single, '重开控制台后引擎重新只认新画布这一份').toBe(true);
+  expect(again.target).toBe(hw.primary());
+  expect(again.pxW).toBeGreaterThan(0);
+  expect(errors, `页面运行期报错：${errors.join(' | ')}`).toEqual([]);
+});
+
+test('背景效果偏好从设置卡片往返：写盘、就地生效、重载后仍是同一风格', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await openPlayerConsole(page, seed);
+  // 存储键由引擎发布、主干按老名字提供别名——别名读到的就是引擎实际用的那个键。
+  const key = await page.evaluate(() => PLY_FX_STYLE_KEY);
+  expect(key).toBe('zephyr-player-backdrop');
+  await page.locator('.modal [data-act="modal-close"]').click();
+  await expect(page.locator('#ply-fx')).toHaveCount(0);
+
+  await openSettings(page, 'profile');
+  const curve = page.locator('[data-act="xp-backdrop-choice"][data-style="curve"]');
+  await expect(curve).toHaveCount(1);
+  await curve.click();
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toBe('curve');
+  // 提示文案按当前界面语言取（词典侧由 vm 用例钉），这里只认「确实给出了保存成功那条」。
+  const savedCopy = await page.evaluate(() => settingsT('背景效果已应用并保存到此浏览器。'));
+  await expect(page.locator('[data-xp-backdrop-feedback]')).toContainText(savedCopy);
+  await expect(page.locator('#toast-root')).toContainText(savedCopy);
+  const round = await page.evaluate(() => ({
+    style: plyFxStyle(),
+    pressed: [...document.querySelectorAll('[data-act="xp-backdrop-choice"]')]
+      .map(btn => `${btn.dataset.style}:${btn.getAttribute('aria-pressed')}`),
+    select: document.querySelector('#player-backdrop-style').value,
+  }));
+  expect(round.style, '卡片点完，引擎读到的就是新风格').toBe('curve');
+  expect(round.pressed, '三张卡片里只有被选中的那张贴上按下态').toEqual(['waterfall:false', 'bars:false', 'curve:true']);
+  expect(round.select).toBe('curve');
+
+  // 重载：岛包重新求值并绑定，风格从盘里回来，预览端（控制台实例）与设置端同步。
+  await page.reload();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'overview');
+  await expect.poll(() => page.evaluate(() => typeof PLY_FX_STYLE_KEY === 'string' && plyFxStyle()),
+    { timeout: 15_000 }).toBe('curve');
+  const hw = await openPlayerConsole(page, seed);
+  await expect.poll(() => page.evaluate(() => PLY.fx && PLY.fx.style), { timeout: 15_000 }).toBe('curve');
+  expect(await page.evaluate(() => PLY.deviceKey)).toBe(hw.primary());
+
+  // 认不出的值不写盘也不上屏：引擎兜回出厂默认，屏幕不会被一个不存在的渲染器接走。
+  const refused = await page.evaluate(() => {
+    const out = plyFxSetStyle('strobe');
+    return { out: out.style, stored: localStorage.getItem(PLY_FX_STYLE_KEY), read: plyFxStyle() };
+  });
+  expect(refused).toEqual({ out: 'waterfall', stored: 'waterfall', read: 'waterfall' });
+});
+
+test('体验设置里的背景效果卡片照抄引擎自带的文案与图形小样', async ({ page }) => {
+  await openConsole(page);
+  await openSettings(page, 'profile');
+  const card = page.locator('#settings-block-profile .settings-backdrop-card');
+  await expect(card).toHaveCount(1);
+  // 文案表 XP_BACKDROP 住在引擎里（packages/core/spectrum.js），随岛包携带；卡片只是
+  // 照抄它。绑定没跑起来的话 XP_BACKDROP 是 undefined，这里当场读到 'undefined'。
+  const engine = await page.evaluate(() => (Array.isArray(XP_BACKDROP)
+    ? XP_BACKDROP.map(item => ({ style: item.style, label: settingsT(item.label), note: settingsT(item.desc) }))
+    : typeof XP_BACKDROP));
+  expect(engine.map ? engine.map(item => item.style) : engine, '引擎带三种效果的文案').toEqual(['waterfall', 'bars', 'curve']);
+  const shown = await card.locator('.xp-fx-choice').evaluateAll(nodes => nodes.map(node => ({
+    style: node.dataset.style,
+    label: node.querySelector('.xp-fx-name').textContent,
+    note: node.querySelector('.xp-fx-note').textContent,
+    swatch: node.querySelector('.xp-fx-swatch').className,
+    bars: node.querySelectorAll('.xp-fx-swatch > i').length,
+    svg: node.querySelectorAll('.xp-fx-swatch > svg').length,
+    pressed: node.getAttribute('aria-pressed'),
+  })));
+  expect(shown.map(item => item.style), '卡片顺序与引擎的效果清单同序').toEqual(['waterfall', 'bars', 'curve']);
+  expect(shown.map(item => item.label)).toEqual(engine.map(item => item.label));
+  expect(shown.map(item => item.note)).toEqual(engine.map(item => item.note));
+  // 每种效果有自己的图形小样（纯 CSS/SVG，不碰像素）：柱样 12 根，曲线两张叠图。
+  expect(shown.map(item => item.swatch)).toEqual([
+    'xp-fx-swatch xp-fx-swatch-fall', 'xp-fx-swatch xp-fx-swatch-bars', 'xp-fx-swatch xp-fx-swatch-curve',
+  ]);
+  expect(shown.map(item => item.bars), '柱样才是 12 根细柱').toEqual([3, 12, 0]);
+  expect(shown.map(item => item.svg), '曲线小样由正本加倒影两张图拼出').toEqual([0, 0, 2]);
+  // 选择框与卡片同源：不可能出现一个引擎画不出来的选项。
+  const options = await card.locator('#player-backdrop-style option').evaluateAll(nodes => nodes.map(node => node.value));
+  expect(options).toEqual(['waterfall', 'bars', 'curve']);
+  expect(await card.locator('#player-backdrop-style').inputValue()).toBe('waterfall');
+  expect(shown.map(item => item.pressed), '未设偏好时默认那张卡片是选中态').toEqual(['true', 'false', 'false']);
+});

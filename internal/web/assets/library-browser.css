@@ -28,7 +28,7 @@ h1.lb-title-crumbs > nav > span { flex:0 0 auto; }
 .lb-entity .lb-name { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .lb-item-acts { display:flex; flex-wrap:wrap; gap:5px; }
 .lb-albums { display:grid; grid-template-columns:repeat(auto-fill,minmax(185px,1fr)); gap:18px; }
-.lb-album { min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:rgba(var(--white-rgb),.015); }
+.lb-album { min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:rgba(var(--hl-rgb),.015); }
 .lb-album-open { display:flex; flex-direction:column; gap:8px; width:100%; padding:0; border:0; background:none; color:inherit; text-align:left; cursor:pointer; font:inherit; }
 .lb-album-open:hover strong { color:var(--amber); }
 .lb-album-open .lb-art { width:100%; height:auto; aspect-ratio:1; border-radius:0; object-fit:cover; }
@@ -76,7 +76,7 @@ h1.lb-title-crumbs > nav > span { flex:0 0 auto; }
 /* Album detail page: large hero cover, track table and information sidebar. */
 .album-hero { display: flex; gap: 22px; padding: 20px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(180deg, rgba(var(--gold-rgb),.05), transparent 60%), var(--surface); }
 .album-hero-cover-btn { flex: none; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 16px; }
-.album-hero-cover { display: block; width: 220px; height: 220px; border-radius: 16px; object-fit: cover; box-shadow: 0 18px 40px rgba(var(--black-rgb),.45); }
+.album-hero-cover { display: block; width: 220px; height: 220px; border-radius: 16px; object-fit: cover; box-shadow: 0 18px 40px rgba(var(--shadow-rgb),.45); }
 .album-hero-empty { display: grid; place-items: center; color: var(--gold); background: linear-gradient(135deg, rgba(var(--amber-rgb),.16), rgba(var(--stone-rgb),.12)); }
 .album-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
 .album-hero-kicker { font-size: 10px; letter-spacing: .18em; color: var(--gold); font-weight: 700; }

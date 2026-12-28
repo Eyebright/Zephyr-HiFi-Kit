@@ -5,7 +5,8 @@
    Unknown data-act / data-change keys are silently ignored by the dispatchers
    (app.js onClick: `const fn = ACT[el.dataset.act]; if (!fn) return;`), so orphan
    producers and orphan handlers both accumulate unnoticed. This test statically
-   parses every producer string in assets/**.js|html and every ACT/CHG
+   parses every producer string in assets/**.js|html and in the island sources under
+   frontend/packages (ui, control: *.svelte; library + favorites: *.svelte + *.js), and every ACT/CHG
    registration site, then asserts both directions:
 
      A. every producer key has a registered handler;
@@ -17,11 +18,26 @@
 
    Registration sites parsed (must stay in sync if new ones appear):
      ACT: app.js `const ACT = {` main literal + Object.assign(ACT,{…}) in
-          app.js (2x), controller.js, experience.js, favorites.js,
-          library-browser.js, play-access.js, settings.js, terminal-center.js,
-          terminal-install.js, topology.js; plus direct `ACT["k"] =` assigns.
+          app.js (2x), experience.js,
+          frontend/packages/library/browse.js (阶段 D2c, was library-browser.js),
+          frontend/packages/favorites/engine.js (阶段 D2c, was favorites.js),
+          play-access.js, settings-kernel.js, settings.js,
+          terminal-center.js, terminal-install.js, topology.js; plus direct
+          `ACT["k"] =` assigns.
+          阶段 D3：已岛化的组件（frontend/packages 下 ui、control 两个目录的 .svelte）一并纳入扫描——它们通过
+          ui/host.js 的 actRegistry() 拿到主干同一张表，仍写成 `Object.assign(ACT, {…})`
+          的形状，所以 "controller-nav"（zephyr-controller-nav）在这里依旧是一对
+          「注册 + 产出」，不会被当成孤儿。
+          阶段 D2c：曲库浏览屏整屏岛化，产出与注册点一起搬到 packages/library——
+          壳的三个区域在 LibraryBrowser.svelte 的模板里，工具栏/卡片/分页里的
+          data-act 仍由 browse.js 的绘制函数拼出，岛目录扫描因此要连 .js 一起读
+          （那个文件没有 import/export，见 vm-assets.cjs）。
+          阶段 D2c 同时把收藏屏搬进 packages/favorites/engine.js。这块岛没有自己的壳：
+          #ov-favorites 卡片与「我喜欢的」页签的容器仍由主干 app.js 铺出，岛包只带引擎，
+          所以 favorite-* 的注册与产出成对出现在同一个岛文件里，扫描口径与 library 一致。
      CHG: app.js `const CHG = {` + Object.assign(CHG,{…}) in app.js,
-          experience.js, library-browser.js, settings.js; plus direct
+          experience.js, frontend/packages/library/browse.js,
+          frontend/packages/favorites/engine.js (阶段 D2c, was favorites.js), settings.js; plus direct
           `CHG["k"] =` assigns (app.js album-track-sel, terminal-center.js
           tc-dev-dsd / tc-task-filter).
 
@@ -39,7 +55,8 @@
       attribute scan nor the literal fallback sees the final keys. Verified call
       sites: volumePopoverHtml()/devicePopoverHtml()/paintDeviceMenu() are
       invoked with prefix "pb" (player bar, app.js) and "ply" (full player,
-      app.js playerShell → paintPlayerLive), producing exactly the four keys
+      frontend/packages/control/player.js playerShell → paintPlayerLive,
+      阶段 D2c 子轮一起随屏幕簇在岛源里), producing exactly the four keys
       listed below. NOTE: this is why "ply-device-pick" is NOT an orphan even
       though 方案 6.2 listed it as one — the doc's static scan missed the
       `${prefix}-` expansion.
@@ -64,6 +81,27 @@ const path = require("node:path");
 const assets = path.join(__dirname, "assets");
 const files = fs.readdirSync(assets).filter(f => /\.(js|html)$/.test(f));
 const sources = new Map(files.map(f => [f, fs.readFileSync(path.join(assets, f), "utf8")]));
+
+/* 阶段 D3：岛组件的标签与派发表都住在构建读取的这些目录里
+   （frontend/packages/ui、frontend/packages/control）。阶段 D2c 起还要读 .js：
+   曲库浏览屏的引擎 browse.js 没有模块语法（vm harness 要整段求值），注册点与
+   data-act 产出都在它里面。收藏屏同理，引擎在 packages/favorites/engine.js——
+   它没有自己的壳，但 ACT/CHG 注册与产出全部随岛包进来了。它们的键用仓库相对路径命名，
+   这样一旦不一致，报错直接指到岛文件而不是同名裸文件名。 */
+const islandDirs = [
+  path.join(__dirname, "..", "..", "frontend", "packages", "ui"),
+  path.join(__dirname, "..", "..", "frontend", "packages", "control"),
+  path.join(__dirname, "..", "..", "frontend", "packages", "library"),
+  path.join(__dirname, "..", "..", "frontend", "packages", "favorites")
+];
+for (const dir of islandDirs) {
+  if (!fs.existsSync(dir)) continue;
+  for (const f of fs.readdirSync(dir).filter(x => /\.(svelte|js)$/.test(x))) {
+    const label = path.relative(path.join(__dirname, "..", ".."), path.join(dir, f)).split(path.sep).join("/");
+    files.push(label);
+    sources.set(label, fs.readFileSync(path.join(dir, f), "utf8"));
+  }
+}
 const lineOf = (text, idx) => text.slice(0, idx).split("\n").length;
 
 /* ---------- attribute value parser (handles ${…} nesting and inner quotes) ---------- */
@@ -118,7 +156,7 @@ function depth1Keys(block) {
 }
 const registry = { ACT: new Map(), CHG: new Map() };
 const registrySpans = []; // definition spans excluded from the reference fallback
-for (const f of files.filter(x => x.endsWith(".js"))) {
+for (const f of files.filter(x => /\.(js|svelte)$/.test(x))) {
   const src = sources.get(f);
   const blocks = [
     [/const ACT = \{/g, "ACT"], [/Object\.assign\(ACT, ?\{/g, "ACT"],
@@ -179,8 +217,8 @@ for (const f of files) {
 
 /* Whitelist 2: keys assembled as `${prefix}-…`; verified call sites listed above. */
 const PREFIX_PRODUCERS = {
-  CHG: ["pb-volume", "ply-volume"],          // volumePopoverHtml(prefix = "pb") ← app.js player bar + playerShell("ply")
-  ACT: ["pb-device-pick", "ply-device-pick"] // paintDeviceMenu(prefix) ← app.js:1223 ("pb") + app.js:4866 ("ply")
+  CHG: ["pb-volume", "ply-volume"],          // volumePopoverHtml(prefix = "pb") ← app.js player bar + island playerShell("ply")
+  ACT: ["pb-device-pick", "ply-device-pick"] // paintDeviceMenu(prefix) ← app.js playerBar 段 + frontend/packages/control/player.js（"ply"，随屏幕簇入岛）
 };
 for (const bucket of ["ACT", "CHG"]) {
   for (const key of PREFIX_PRODUCERS[bucket]) addProducer(bucket, key, "app.js(prefix template)");
@@ -190,17 +228,18 @@ for (const bucket of ["ACT", "CHG"]) {
 const DYNAMIC_SITES = [
   'app.js data-act="${esc(opts.back.act)}"',       // viewError back button ← call sites pass literal act names
   'app.js data-act="${esc(link.act)}"',            // KPI link cards
-  'app.js data-act="${act}"',                      // ovRetry(act = "ov-retry"), tile(act, …), queue jump row
+  'app.js data-act="${act}"',                      // ovRetry(act = "ov-retry"), tile(act, …)
+  'frontend/packages/control/player.js data-act="${act}"', // plyDrill 字段下钻（阶段 D2c 子轮一起在岛源里）
   'app.js data-change="${prefix}-volume"',         // → PREFIX_PRODUCERS
   'app.js data-act="${prefix}-device-pick"',       // → PREFIX_PRODUCERS
   'app.js data-change="${esc(opts.selectEvent)}"', // trackRow select checkbox ← "lb-select"/"album-track-sel"
   'app.js data-act="${esc(opts.rowAct)}"',         // trackRow actions ← "album-track-play"
   'experience.js data-act="${action}"',            // xpButton helper
-  'favorites.js data-act="${action}"',             // favoriteTabs helper
+  'frontend/packages/favorites/engine.js data-act="${action}"', // favoriteTabs helper（阶段 D2c 起在岛源里）
   'play-access.js data-act="${action}"',           // play-access button helper
-  'settings.js data-act="${esc(action)}"',         // settingsBtn helper (+ data-legacy bridge, whitelist 3)
+  'settings-kernel.js data-act="${esc(action)}"',  // settingsBtn helper (+ data-legacy bridge, whitelist 3; 阶段 D2b-2 moved it into the kernel)
   'terminal-center.js data-act="${n.authorized ? "node-revoke" : "node-auth"}"',
-  'library-browser.js data-act="${LB.searchOpen ? "lb-search" : "lb-search-toggle"}"', // phone magnifier: open, then submit
+  'frontend/packages/library/browse.js data-act="${LB.searchOpen ? "lb-search" : "lb-search-toggle"}"', // phone magnifier: open, then submit (阶段 D2c 起在岛源里)
   'terminal-center.js data-act="${act}"',          // tcActionBtn helper
   'topology.js data-act="${n.authorized ? "node-revoke" : "node-auth"}"'
 ];

@@ -12,6 +12,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c（方案 §7）：曲库浏览屏引擎随岛迁到 frontend/packages/library，
+// 脚本名到文件位置的解析集中在 vm-assets.cjs，harness 这里仍按经典脚本形状整段求值。
+const { assetSource } = require("./vm-assets.cjs");
 const style = fs.readFileSync(path.join(assets, "style.css"), "utf8");
 const lb = fs.readFileSync(path.join(assets, "library-browser.css"), "utf8");
 
@@ -104,7 +107,7 @@ test("the mobile tile shrinks the bleed together with its padding", () => {
 });
 
 test("the grids still render the wrappers the bleed rules hang off", () => {
-  const browser = fs.readFileSync(path.join(assets, "library-browser.js"), "utf8");
+  const browser = assetSource("library-browser.js");
   assert.match(browser, /class="lb-album-cover"/, "the album tile wraps its art in the bleed container");
   assert.match(browser, /coverArt\(name, item\.artist, "lb-art"/, "and fills it with the cropped art class");
   const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");

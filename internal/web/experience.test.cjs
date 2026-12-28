@@ -5,6 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c（方案 §7）：曲库浏览屏引擎随岛迁到 frontend/packages/library，
+// 脚本名到文件位置的解析集中在 vm-assets.cjs，harness 这里仍按经典脚本形状整段求值。
+const { assetSource } = require("./vm-assets.cjs");
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
 // Small DOM mock: no browser, real network, production service or credentials.
@@ -121,7 +124,13 @@ function harness(saved, { storage = new Map(), storageFailures = {} } = {}) {
     __wizard: () => h.actions.push(["wizard"])
   };
   context.window = context; vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "app.js", "settings.js", "experience.js", "controller.js"]) vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js", "control-player.js", "settings-kernel.js", "i18n-settings-admin.js", "admin-views.js", "settings.js", "experience.js", "terminal-ops.js"]) vm.runInContext(assetSource(file), context, { filename: file }); // 阶段 D2c 子轮一：改走 assetSource——control-player.js 是岛源码，映射见 vm-assets.cjs
+  // 阶段 D3：手机底栏的 controllerT/controllerNav 桥接随 controller.js 一起迁进
+  // zephyr-controller-nav 岛，vm 里跑不了 Svelte 组件 —— 这里按岛发布的同一份契约打桩：
+  // 侧栏设备组只用到 devices 这一条文案，字典随岛迁移后主干仍只按 typeof 探测取用。
+  // 「主干见桥才渲染设备组」与「重绘经桥」两条守卫留在下面断言里，屏幕级行为由
+  // e2e/nav.spec.js 钉。
+  vm.runInContext('I18n.register("controller", { devices: ["播放设备", "播放裝置", "Devices"] }); globalThis.controllerT = key => I18n.t("controller." + key); globalThis.controllerNav = () => { globalThis.__controllerNavPaints = (globalThis.__controllerNavPaints || 0) + 1; };', context);
   vm.runInContext("req=(method, route, opts)=>__api(method, route, opts?.body ? JSON.parse(opts.body) : undefined); toast=__toast; setView=__view; openWizard=__wizard; if(!NAV.some(n=>n.id==='settings')) NAV.push({id:'settings',name:'设置',icon:'settings'}); renderSidebarNav();", context);
   h.run = code => vm.runInContext(code, context); h.elements = elements; h.listeners = listeners; h.document = document;
   h.input = (id, value) => { const el = elements.get("#" + id) || new Element("input", { id }); el.value = value; return el; };
@@ -134,6 +143,17 @@ const dismissedKey = "zephyr-onboarding-dismissed";
 const onboarding = h => h.elements.get("#onboarding-root");
 const onboardingButton = (h, action) => onboarding(h).children.find(el => el.dataset.act === action);
 const writes = h => h.calls.filter(c => c.method !== "GET");
+// 阶段 D2c：曲库屏幕壳住在 LibraryBrowser.svelte 里，假 DOM 跑不了编译后的 Svelte
+// 组件。下面这份字符串是组件模板的等价物（.card.lb-browser 与三个区域 id 一字不
+// 差），铺进宿主等价于 connectedCallback → mount()。屏幕级 DOM 契约（岛确实铺出这些
+// 区域）由 e2e/library.spec.js 钉住，这里只让本文件的经典脚本断言继续跑得动。
+const LIBRARY_ISLAND_SHELL = `<section class="card lb-browser"><div id="lb-header"></div><div id="lb-body"></div><div id="lb-pages"></div></section>`;
+function mountLibraryIsland(h) {
+  const host = h.elements.get("#lb-island");
+  assert.ok(host, "shellLibraryBrowser() must hand back the zephyr-library-browser host");
+  assert.equal(host.tagName, "zephyr-library-browser");
+  host.innerHTML = LIBRARY_ISLAND_SHELL;
+}
 function assertDismissed(h) {
   assert.equal(h.run("XP.dismissed"), true);
   assert.equal(h.run("XP.active"), false);
@@ -193,6 +213,8 @@ test("播放设备 is a pinned secondary menu where 设置 used to be and every 
   const html = h.elements.get("#nav").innerHTML;
   assert.match(html, /class="nav-bottom"><div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle" data-act="xp-devices-toggle" aria-expanded="true"/);
   assert.match(html, /id="sidebar-devices" class="xp-settings-children">[\s\S]*data-act="xp-devices-tab" data-tab="map"[\s\S]*data-act="xp-devices-tab" data-tab="list"/, "the group ships map and list and never renders empty");
+  // 阶段 D3：侧栏每次重绘都要经桥把手机底栏一起刷一遍（岛挂在 nav 里，主干不感知它）。
+  assert.ok(h.run("__controllerNavPaints") > 0, "renderSidebarNav repaints the phone nav through the bridge");
   assert.doesNotMatch(html, /settings-open/);
   h.mobile = true; h.run("experienceInit(); toggleExperienceNav(true)");
   assert.doesNotMatch(h.elements.get("#nav").innerHTML, /data-act="settings-open"/, "the mobile drawer keeps no dead settings entry");
@@ -209,6 +231,9 @@ test("the devices sub-entries route between the map and the list, with no packag
   const nav = h.elements.get("#nav").innerHTML;
   assert.doesNotMatch(nav, /data-act="xp-devices-tab" data-tab="packages"/, "软件包与源 moved into settings");
   h.run("tpSetMode = mode => { TOPO = { mode }; }");
+  // 阶段 D2b: sub-tab routing only runs live once the lazy terminal bundle is up;
+  // the TOPO stub above is what the real topology.js would have installed.
+  h.run("terminalBundleReady = () => true;");
   h.run("ACT['xp-devices-tab']({ tab: 'list' })");
   assert.equal(h.run("S.view"), "devices");
   assert.equal(h.run("devicesSubTab()"), "list");
@@ -1532,7 +1557,7 @@ test("language changes repaint cached library and audit views without remounting
   for (const route of ["library", "audit"]) await t.test(route, () => {
     const h = harness();
     h.run(fs.readFileSync(path.join(assets, "i18n-features.js"), "utf8"));
-    h.run(fs.readFileSync(path.join(assets, "library-browser.js"), "utf8"));
+    h.run(assetSource("library-browser.js"));
     h.run(`S.view=${JSON.stringify(route)}; S.search='keep'; S.sel.add('selected');
       S.play={node_id:'playing',position:42}; S.nodeQueue.playing=[{id:'queued'}];
       S.auditFilter='settings.update'; S.audit=[{action:'settings.update',actor:'keep',target:'cached-target',at:1,result:'ok'}];
@@ -1540,6 +1565,7 @@ test("language changes repaint cached library and audit views without remounting
       LB.page={page:2,page_size:24,total:25,total_tracks:25,items:[{kind:'album',name:'Cached album',value:'Cached album',artist:'Keep artist',track_count:1}]};`);
     const view = h.elements.get("#view");
     view.innerHTML = h.run(route === "library" ? "shellLibraryBrowser()" : "shellAudit()");
+    if (route === "library") mountLibraryIsland(h);
     // The flat mock cannot resolve class selectors; supply just the audit title.
     const title = h.input("language-audit-title", ""); h.elements.set("#view .sec-title", title);
     const originalHTML = view.innerHTML;
@@ -1726,10 +1752,13 @@ test("settings translation retains embedded async roots and repaints cached auth
   });
 });
 
-test("assets order keeps experience between settings and terminal-center", () => {
+test("experience stays eager while the terminal workspace moved to the lazy bundle", () => {
   const html = fs.readFileSync(path.join(assets, "index.html"), "utf8");
-  assert.ok(html.indexOf('src="/settings.js"') < html.indexOf('src="/experience.js"'));
-  assert.ok(html.indexOf('src="/experience.js"') < html.indexOf('src="/terminal-center.js"'));
+  assert.ok(html.indexOf('src="/settings-kernel.js"') < html.indexOf('src="/experience.js"'), "阶段 D2b-2: only the settings kernel is eager; the console joins the lazy admin bundle");
+  assert.ok(html.indexOf('src="/experience.js"') < html.indexOf('src="/play-access.js"'), "the boot chain keeps experience before the pairing gate");
+  assert.ok(!html.includes('src="/terminal-center.js"'), "阶段 D2b: terminal-center loads lazily via LAZY_BUNDLES");
+  const app = fs.readFileSync(path.join(assets, "app.js"), "utf8");
+  assert.match(app, /const LAZY_BUNDLES = \{[^}]*terminal-center\.js/, "the manifest owns the retired shell entry");
   assert.match(html, /id="onboarding-root"/); assert.match(html, /aria-controls="sidebar" aria-expanded="false"/);
 });
 

@@ -10,6 +10,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assets = path.join(__dirname, "assets");
+// 阶段 D2c 子轮二：spectrum.js 现在是岛源码（packages/core/spectrum.js），装载统一走 vm-assets.cjs 的映射。
+const { assetSource } = require("./vm-assets.cjs");
 const index = fs.readFileSync(path.join(assets, "index.html"), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -147,8 +149,8 @@ function harness() {
   };
   context.window = context;
   vm.createContext(context);
-  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "app.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(assets, file), "utf8"), context, { filename: file });
+  for (const file of ["i18n.js", "i18n-app.js", "i18n-features.js", "i18n-settings.js", "i18n-errors.js", "realtime.js", "api.js", "spectrum.js", "theme.js", "app.js"]) {
+    vm.runInContext(assetSource(file), context, { filename: file });
   }
   vm.runInContext(`req = __request; toast = __toast;`, context);
   h.run = source => vm.runInContext(source, context);
@@ -241,12 +243,12 @@ test("a failing poll keeps the banner untouched: the connection banner owns outa
 test("the poll registers once under the shared manager and never stacks timers", async () => {
   const h = harness();
   h.run("startScanBanner()");
-  const first = h.run(`polls.get("scans")`);
+  const first = h.run(`polls.get("scans").timer`);
   assert.ok(first, "the scans poll lives in the shared poll manager");
   assert.equal(h.intervals.get(first).ms, 5000);
   assert.equal(h.calls.length, 0, "registration alone fetches nothing");
   h.run("startScanBanner()");
-  const second = h.run(`polls.get("scans")`);
+  const second = h.run(`polls.get("scans").timer`);
   assert.equal(h.run(`polls.size`), 1);
   assert.equal(h.intervals.size, 1, "re-registering stops the previous interval first");
   assert.notEqual(second, undefined);

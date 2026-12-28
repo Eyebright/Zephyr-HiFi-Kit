@@ -1,3 +1,36 @@
+// 阶段 D2c（方案 §5 packages/favorites、§7 迁移纪律）：收藏屏的绘制引擎，自
+// internal/web/assets/favorites.js 原样迁入。这块屏幕没有自己的壳：它寄生在概览的
+// #ov-favorites 卡片与曲库「我喜欢的」页签的 #lb-header / #lb-body / #lb-pages 上
+// （后三者由 packages/library 的 zephyr-library-browser 岛铺出），所以这次只换脚本
+// 来源，一个 DOM 契约都不动。
+//
+// 两条硬约束，改动前先读：
+//  1. 本文件不得出现 import / export。internal/web 的 vm harness（favorites、
+//     album-bulk、i18n 三个 .test.cjs，经 vm-assets.cjs 的 ISLAND_SOURCES 映射）
+//     仍旧把源码整段 vm.runInContext 进假 DOM 里跑真引擎，模块语法会让它们全部
+//     退化成桩。岛包一侧由 shells/web/islands.js 以 `import "./engine.js"` 的
+//     副作用形式并入：Rollup 只把它平铺进岛包自己的模块作用域，不会额外套一层
+//     函数，但也正因如此它不再是全局作用域（见下）。
+//  2. 主干符号（$、esc、enc、featT、I18n、S、ACT、CHG、LB、OV、XP、PB 以及
+//     api/toast/icon/empty/secHead/coverArt/artistLabel/openAlbumPage/openPushPicker/
+//     openPlPicker/refreshLibraryBrowser/lbFrame/paintLibraryBrowserHeader/
+//     availablePlaybackDevice/playbackNodeID/refreshPlayerBar 等）继续按自由标识符
+//     调用：classic 脚本的顶层 const 是全局词法绑定，defer 的岛模块在同一个全局
+//     词法环境里解析得到；function 声明本来就是 globalThis 属性。因此本文件的 body
+//     与迁移前逐字相同，harness 事后重写 `api = …`、`toast = __toast` 依旧生效——
+//     不要在文件顶部把它们快照成局部绑定。
+//
+// 词条不迁：fvT = featT 继续引用主干 app.js 的 features 词典（F4 约定，见 app.js 第
+// 20 行的说明），i18n.test.cjs 的活键扫描与 scripts/i18n-deadkeys.cjs 的语料根都按
+// fav* 前缀认引用，换词典只会造出假死键。
+//
+// 打包后模块作用域不等于全局，主干按老名字调用的一切靠文件末尾的契约发布块补回
+// globalThis（与 packages/library/browse.js 的尾部同一手法）。守卫同步点在
+// act-consistency（岛目录扫描 + DYNAMIC_SITES 标签）、style-guard（岛目录类名扫描）、
+// i18n.test（键引用扫描）、pwa.test（岛包必须带上引擎与代表 ACT 键）、
+// web_test.go 的脚本顺序表，以及 index.html 与 sw.js 的出屏清单。
+// 屏幕级 DOM 契约（区域 id、类名、心形状态、分页、多选、语音入口、问候语）由
+// e2e/favorites.spec.js 钉住：它先在迁移前对 classic 实现跑绿，再对岛实现跑绿。
 "use strict";
 
 // F4: shared features wrapper from app.js (featT); fvT kept as a binding for its calls.
@@ -228,11 +261,11 @@ async function favBulkQueue(next) {
 }
 function paintFavoriteLibrary() {
   const root = $("#lb-body"), p = FV.page; if (!root || !p) return;
-  root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<input class="inp" type="search" id="fav-search" data-voice value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span>${FV.kind === "track" ? `<button class="btn sm" data-act="favorite-push-all" ${p.total ? "" : "disabled"}>${icon("send", 14)} ${esc(fvT("favPushAll"))}</button>` : ""}</div>` +
+  root.innerHTML = `<div class="fav-heading">${favoriteTabs(FV.kind, "favorite-library-kind")}<label class="fav-query">${esc(fvT("favSearch"))}<zephyr-voice-field><input class="inp" type="search" id="fav-search" value="${esc(lbFrame().query.q)}" placeholder="${esc(fvT("favSearchPlaceholder"))}"></zephyr-voice-field></label><button class="btn sm" data-act="favorite-search">${esc(fvT("search"))}</button><span class="hint">${esc(fvT("favCount", { count: I18n.number(p.total) }))}</span>${FV.kind === "track" ? `<button class="btn sm" data-act="favorite-push-all" ${p.total ? "" : "disabled"}>${icon("send", 14)} ${esc(fvT("favPushAll"))}</button>` : ""}</div>` +
     (FV.kind === "track" ? favBulkBar() : "") +
     (p.items.length ? (FV.kind === "album" ? `<div class="lb-albums">${p.items.map((item, index) => favoriteAlbumCard(item, index)).join("")}</div>` : `<div class="fav-list">${p.items.map((item, index) => favoriteRow(item, index, "library")).join("")}</div>`) : empty("heart", fvT(lbFrame().query.q ? "favNoMatches" : "favEmpty"), "", true));
   const pages = Math.max(1, Math.ceil(p.total / p.page_size));
-  $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="lb-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="lb-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
+  $("#lb-pages").innerHTML = `<div class="lb-pagination"><span>${esc(fvT("pageItems", { page: I18n.number(p.page), pages: I18n.number(pages), count: I18n.number(p.total) }))}</span><button class="btn sm" data-act="fav-page" data-page="${p.page - 1}" ${p.page <= 1 ? "disabled" : ""}>${esc(fvT("previousPage"))}</button><button class="btn sm" data-act="fav-page" data-page="${p.page + 1}" ${p.page >= pages ? "disabled" : ""}>${esc(fvT("nextPage"))}</button></div>`;
 }
 function favoriteRecord(ds) {
   if (ds.scope === "library" && (S.view !== "library" || S.libTab !== "favorites" || LB.busy)) return null;
@@ -270,6 +303,12 @@ Object.assign(ACT, {
   "favorite-preview-refresh": refreshFavoritePreview,
   "favorite-library-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.kind = ds.kind; FV.sel.clear(); lbFrame().query.page = 1; return refreshLibraryBrowser(); },
   "favorite-search": () => { lbFrame().query.q = $("#fav-search").value; lbFrame().query.page = 1; return refreshLibraryBrowser(); },
+  // 勘误（阶段 D2c 顺手修复既有缺陷）：迁移前本页脚按钮借用曲库的 "lb-page" 键并传
+  // data-page，但 lb-page 处理器只认 data-offset 且把 q.page 复位为 1——收藏分页器
+  // 从来翻不动页（browse 与 favorites 两套分页体系错位，早于岛化存在）。收藏走
+  // /favorites 的 page/page_size 真页码体系，故用本屏自有键直接推进 q.page，
+  // 越界空尾页仍由 refreshFavoriteLibrary 的夹回逻辑兜底。
+  "fav-page": ds => { if (LB.busy) return; const n = Math.floor(Number(ds.page)); if (!(n >= 1)) return; lbFrame().query.page = n; return refreshLibraryBrowser(); },
   "favorite-push-all": async () => {
     if (S.libTab !== "favorites" || FV.kind !== "track") return;
     const q = lbFrame().query.q || "";
@@ -304,3 +343,29 @@ Object.assign(CHG, {
 });
 document.addEventListener("profile-updated", paintFavoritePreview);
 document.addEventListener("keydown", e => { if (e.target.id === "fav-search" && e.key === "Enter") { e.preventDefault(); ACT["favorite-search"](); } });
+
+/* ---------- 阶段 D2c：契约发布 ----------
+   迁移前这份引擎是 index.html 直接加载的 classic 脚本，顶层名字对主干天然可见；
+   并入岛包后它是模块作用域，主干仍按老名字调用的那一批符号必须挂回 globalThis
+   （与 packages/library/browse.js 尾部同一手法）。名单口径 = 引擎之外还在引用它的
+   地方：assets/app.js（概览绘制 refreshFavoritePreview:1024 / paintFavoritePreview:1061、
+   概览专辑卡 favoriteAlbumHeart:1293、ensureAlbumFavorites:1379、播放条与播放器壳
+   favoritePlayerShell:1628/3653、paintPlayerFavorite:1749/4672、专辑页封面键
+   favoriteAlbumButton:3249）、packages/library/browse.js（曲目行专辑收藏键
+   favoriteAlbumButton:299、页签取数 refreshFavoriteLibrary:357 与整屏重绘
+   paintFavoriteLibrary:430 两处都不带 typeof 守卫、专辑墙 ensureAlbumFavorites:422/448、
+   卡片心形 favoriteAlbumHeart:617）；agent/、android-remote/、zat/、cmd/ 与终端侧
+   脚本对这份引擎零引用（已 grep 核实）。余下名字随表发布，理由是 vm harness
+   （favorites.test.cjs 直接调用 31 个入口）与 e2e/favorites.spec.js 的桥接断言把
+   整张表面当契约钉住，岛壳以后接管屏幕时也不必回头改这里。
+   vm 侧不依赖这段（假 DOM 里它本就是全局绑定），classic 侧也没有同名声明，两处
+   都不会互相遮蔽。新增对外符号就加进这张表。 */
+Object.assign(globalThis, {
+  fvT, FV, favoriteIdentity, favoriteKey, favoritePlayerShell, paintPlayerFavorite,
+  refreshPlayerFavorite, changeFavorite, favoriteAlbumButton, favoriteAlbumPair,
+  syncAlbumFavorite, loadFavoriteAlbums, ensureAlbumFavorites, albumFavoriteState,
+  applyAlbumHeart, favoriteAlbumHeart, toggleAlbumFavorite, favoriteGreeting,
+  favoriteTabs, paintFavoritePreview, refreshFavoritePreview, favoriteRow,
+  favoriteAlbumCard, refreshFavoriteLibrary, favBulkBar, favResolveSelection,
+  favSelectedCount, favBulkQueue, paintFavoriteLibrary, favoriteRecord, playFavorite
+});

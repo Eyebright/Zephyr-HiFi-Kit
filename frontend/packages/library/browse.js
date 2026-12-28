@@ -1,3 +1,32 @@
+// 阶段 D2c（方案 §5 packages/library、§7 迁移纪律）：曲库浏览屏的浏览/绘制引擎，
+// 自 internal/web/assets/library-browser.js 原样迁入。屏幕壳（.card.lb-browser 与
+// #lb-header / #lb-body / #lb-pages 三个区域）搬进了同目录的 LibraryBrowser.svelte，
+// 由 zephyr-library-browser 岛在挂载时铺出来；这里只留行为——状态帧栈、分页、云端
+// 实时目录、专辑墙多选、绘制函数与 ACT/CHG 注册点，逐条对齐迁移前的实现。
+//
+// 两条硬约束，改动前先读：
+//  1. 本文件不得出现 import / export。internal/web 的 vm harness（album-bulk、
+//     album-selection、album-sources、favorites、folder-drill、grid-alignment、
+//     live-browse、player-bar、experience 九个 .test.cjs，经 vm-assets.cjs 的
+//     ISLAND_SOURCES 映射）仍把源码整段 vm.runInContext 进假 DOM 里跑真引擎，
+//     模块语法会让它们全部退化成桩。岛包一侧由 shells/web/islands.js 以
+//     `import "./browse.js"` 的副作用形式并入：Rollup 只把它平铺进岛包自己的模块
+//     作用域，不会额外套一层函数，但也正因如此它不再是全局作用域（见下）。
+//  2. 主干符号（$、esc、enc、featT、I18n、S、ACT、CHG、ALB、PB 与 api/toast/
+//     icon/albumPage* 等）继续按自由标识符调用：classic 脚本的顶层 const 是全局
+//     词法绑定，defer 的岛模块在同一个全局词法环境里解析得到；function 声明本来
+//     就是 globalThis 属性。因此本文件的 body 与迁移前逐字相同，harness 事后重写
+//     `toast = __toast`、`openPushPicker = …` 依旧生效——不要在文件顶部把它们
+//     快照成局部绑定。
+//
+// 打包后模块作用域不等于全局，主干按老名字调用的一切靠文件末尾的契约发布块补回
+// globalThis（与 D3 岛里 globalThis.controllerT = … 同一手法）。新增/删除对外符号
+// 时同步那块名单：internal/web/assets/{app,favorites,experience}.js 与上述 harness
+// 都从那里取符号；守卫同步点在 act-consistency（岛目录扫描 + DYNAMIC_SITES 标签）、
+// style-guard（岛目录类名扫描）、i18n.test（键引用扫描）、album-cover-bleed（绘制
+// 结构钉值）、copies_contract_test.go、web_test.go、index.html 与 sw.js 的出屏清单。
+// 屏幕级 DOM 契约（区域 id、类名、工具栏、分页、多选、钻取栈、语音入口）由
+// e2e/library.spec.js 钉住；它先在迁移前对 classic 实现跑绿，再对岛实现跑绿。
 "use strict";
 
 // F4: the identical features wrapper now lives once in app.js (featT); lbT is a binding
@@ -204,8 +233,13 @@ function lbState() {
   return LB.states[category];
 }
 function lbFrame() { return lbState().frames.at(-1); }
+// 阶段 D2c：屏幕壳的标记住在 packages/library/LibraryBrowser.svelte，主干按老名字
+// 拿到的只是岛的宿主标签。<div> 换成自定义元素后布局不变——岛包的 :global 规则把
+// 宿主设成 display:contents，.card.lb-browser 仍是 #view 的直接布局盒子。
+// id="lb-island" 是 vm 侧的挂载接缝句柄：假 DOM 跑不了编译后的组件，
+// experience.test.cjs 靠它把组件模板的等价物铺进宿主。
 function shellLibraryBrowser() {
-  return `<section class="card lb-browser"><div id="lb-header"></div><div id="lb-body"></div><div id="lb-pages"></div></section>`;
+  return `<zephyr-library-browser id="lb-island"></zephyr-library-browser>`;
 }
 function lbOptions(options, value) {
   return options.map(([id, label]) => `<option value="${esc(id)}" ${String(value) === String(id) ? "selected" : ""}>${esc(label)}</option>`).join("");
@@ -252,7 +286,7 @@ function paintLibraryBrowserHeader() {
     ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
     <div class="lb-toolbar toolbar${LB.searchOpen ? " search-open" : ""}">
       <label class="lb-scope">${esc(lbT("libSearchScope"))}<select class="inp" data-change="lb-field" aria-label="${esc(lbT("libSearchScope"))}">${lbOptions(categoryFields, q.field)}</select></label>
-      <label class="lb-query">${esc(lbT("search"))}<input class="inp" type="search" id="lb-search" data-voice value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></label>
+      <label class="lb-query">${esc(lbT("search"))}<zephyr-voice-field><input class="inp" type="search" id="lb-search" value="${esc(q.q)}" placeholder="${esc(lbT(q.category === "years" ? "libYearPlaceholder" : "libSearchPlaceholder"))}" aria-label="${esc(lbT("libSearch"))}"></zephyr-voice-field></label>
       <button class="btn lb-go" data-act="lb-search">${esc(lbT("search"))}</button>
       <button class="btn ghost lb-search-toggle" data-act="${LB.searchOpen ? "lb-search" : "lb-search-toggle"}" aria-expanded="${LB.searchOpen}" aria-label="${esc(lbT(LB.searchOpen ? "search" : "libSearchToggle"))}" title="${esc(lbT(LB.searchOpen ? "search" : "libSearchToggle"))}">${icon("search", 15)}</button>
       <label>${esc(lbT("libSort"))}<select class="inp" data-change="lb-sort" aria-label="${esc(lbT("libSortLabel"))}">${lbOptions(categorySorts, q.sort)}</select></label>
@@ -845,3 +879,25 @@ document.addEventListener("keydown", e => {
   if (e.target.id === "lb-artist-page-num" && e.key === "Enter") { e.preventDefault(); ACT["lb-artist-jump"](); }
 });
 document.addEventListener("input", e => { if (e.target.id === "lb-search") lbFrame().query.q = e.target.value; });
+
+/* ---------- 阶段 D2c：契约发布 ----------
+   迁移前这份引擎是 index.html 直接加载的 classic 脚本，顶层名字对主干天然可见；
+   并入岛包后它是模块作用域，主干仍按老名字调用的那一批符号必须挂回 globalThis
+   （与 D3 岛里 globalThis.controllerT = … 同一手法，见 host.js 的反向说明）。
+   名单口径 = 引擎之外还在引用它的地方：assets/app.js（视图渲染、播放条、专辑页）、
+   packages/favorites/engine.js（同包内的收藏引擎）、assets/experience.js（换语言重绘），
+   以及 internal/web 的
+   vm harness 与跨层契约里钉住的名字。vm 侧不依赖这段（假 DOM 里它本就是全局绑定），
+   classic 侧也没有任何同名声明，两处都不会互相遮蔽。
+   新增对外符号就加进这张表；漏掉的名字会立刻在 e2e/library.spec.js 的屏级断言
+   和 internal/web 的 harness 里报出来。 */
+Object.assign(globalThis, {
+  lbT, LIB_CATEGORIES, LB, LB_PAGE_SIZES, LB_GRIDS, lbDefaultDirection, lbLiveKind,
+  lbAlbumKey, lbSelectedText, lbResolveSelection, lbPageSize, lbAlignGrid, lbGridResized,
+  lbState, lbFrame, shellLibraryBrowser, paintLibraryBrowserHeader, refreshLibraryBrowser,
+  libraryBrowserLanguageChanged, paintLibraryBrowserItems, paintArtistIndex, lbTrackRow,
+  lbBulkBar, lbSelectPage, lbSelectFiltered, lbItem, lbAlbumCard, lbItemQuery,
+  lbDefaultAlbumsQuery, openArtistAlbums, openLibraryAlbum, openLibraryArtist,
+  openLibraryGenre, openLibraryYear, libraryBrowserTab, openLibraryTab,
+  libraryBrowserSearch, lbPick
+});
