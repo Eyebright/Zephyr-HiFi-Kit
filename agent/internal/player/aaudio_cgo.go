@@ -89,6 +89,19 @@ func aaudioFormat(f zat.Format) (C.aaudio_format_t, error) {
 	}
 }
 
+// aaudioFormatABI reports the header's own numbering for the PCM formats the
+// negotiation rule compares against, so the android test job can keep the
+// plain-int mirrors in aaudio_format.go honest.
+func aaudioFormatABI() map[string]int {
+	return map[string]int{
+		"UNSPECIFIED":    int(C.AAUDIO_FORMAT_UNSPECIFIED),
+		"PCM_I16":        int(C.AAUDIO_FORMAT_PCM_I16),
+		"PCM_I24_PACKED": int(C.AAUDIO_FORMAT_PCM_I24_PACKED),
+		"PCM_I32":        int(C.AAUDIO_FORMAT_PCM_I32),
+		"PCM_FLOAT":      int(C.AAUDIO_FORMAT_PCM_FLOAT),
+	}
+}
+
 // openAAudio builds and opens an AAudio output stream in SHARED mode. A rate of
 // 0 leaves the sample rate unset so AAudio picks the device's native clock; the
 // caller then resamples the source to that rate. Forcing a specific rate makes
@@ -106,6 +119,15 @@ func openAAudio(sf C.aaudio_format_t, rate, channels int, exclusive bool, perf C
 	}
 	C.AAudioStreamBuilder_setChannelCount(b, C.int32_t(channels))
 	C.AAudioStreamBuilder_setPerformanceMode(b, perf)
+	// Request a ~1s hardware ring. The default capacity on a USB DAC's direct
+	// output is one HAL period (~10ms here), which underruns on the first
+	// scheduler or Wi-Fi hiccup: the render loop is paced by the AAudio clock, so
+	// a 10ms ring has no margin and the stream goes silent for hundreds of
+	// milliseconds while it refills. A deep ring lets the already-buffered PCM
+	// (8 software chunks, server pace cap 600ms) absorb jitter without audible
+	// dropouts. Latency is irrelevant for network playback, and SHARED mode may
+	// clamp this to its own maximum — still far larger than the default.
+	C.AAudioStreamBuilder_setBufferCapacityInFrames(b, C.int32_t(aaudioBufferCapacityFrames(rate)))
 	if scoped {
 		switch C.zatApplyDeviceId(b, C.int32_t(deviceID)) {
 		case 0:
@@ -153,13 +175,29 @@ func (p *aaudioPlayer) openStreamNegotiated(rate, channels int) (*C.AAudioStream
 	for _, c := range ladder {
 		s, rc := openAAudio(c.sf, c.rate, channels, false, c.perf, p.deviceID, p.scoped)
 		if rc == C.AAUDIO_OK {
+			actual := int(C.AAudioStream_getFormat(s))
+			if !streamFormatAcceptable(int(c.sf), actual) {
+				// The open succeeded but Android answered with a different sample
+				// width than requested — a 16-bit mixer under a packed-24 request is
+				// the usual case in shared mode. Writing the source's own frames to
+				// it plays every track fast and thin, so reject the rung and let the
+				// ladder fall through to the float combo, which pcmToFloat handles.
+				C.AAudioStream_close(s)
+				lastRC = C.AAUDIO_ERROR_INVALID_FORMAT
+				slog.Warn("aaudio stream sample width rejected",
+					"requested_format", int(c.sf),
+					"stream_format", actual,
+					"device", p.device)
+				continue
+			}
 			p.opened = c
 			slog.Info("aaudio stream opened",
 				"requested_rate", c.rate,
 				"stream_rate", int(C.AAudioStream_getSampleRate(s)),
 				"performance_mode", int(c.perf),
 				"requested_format", int(c.sf),
-				"stream_format", int(C.AAudioStream_getFormat(s)),
+				"stream_format", actual,
+				"buffer_capacity_frames", int(C.AAudioStream_getBufferCapacityInFrames(s)),
 				"device", p.device)
 			return s, nil
 		}

@@ -67,3 +67,22 @@ func TestAAudioOpenBadFormat(t *testing.T) {
 		t.Fatal("expected error opening an unsupported format")
 	}
 }
+
+// TestAAudioFormatConstsMirrorABI ties the plain-int copies in aaudio_format.go
+// to AAudio's header. streamFormatAcceptable compares a mirrored 4 against the
+// value getFormat returns, so a drifted copy would silently reopen the very
+// width-desync hole the check closes.
+func TestAAudioFormatConstsMirrorABI(t *testing.T) {
+	mirrors := map[string]int{
+		"UNSPECIFIED":    aaudioFormatUnspecified,
+		"PCM_I16":        aaudioFormatInt16,
+		"PCM_I24_PACKED": aaudioFormatInt24,
+		"PCM_I32":        aaudioFormatInt32,
+		"PCM_FLOAT":      aaudioFormatFloat,
+	}
+	for name, abi := range aaudioFormatABI() {
+		if abi != mirrors[name] {
+			t.Errorf("AAUDIO_FORMAT_%s = %d, mirror says %d", name, abi, mirrors[name])
+		}
+	}
+}
