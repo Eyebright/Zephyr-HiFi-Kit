@@ -1,5 +1,5 @@
 {
   "schema": "update-sig/v1",
   "key_id": "zephyr-update-2026a",
-  "sig": "pzij9WL4tcY9ALdWjl9fjbQ3NgFRNkzVmTDCbguU4m0wkT99E/KxJhAnpZYNyW+To+wGT6jFKVSha2qD26IIAQ=="
+  "sig": "ZmHlqJTY0uf4+hDvzegieWisLeroZI2tyBSKcgKa8oX9kUfbXSQTmq32NnPFYk1qThdBDI/x2kK1D+TiuLBsCQ=="
 }
