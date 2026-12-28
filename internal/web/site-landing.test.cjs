@@ -247,3 +247,61 @@ test("P1 copy governance: zh-CN vocabulary fence, first-mention glosses, share b
       file + " share copy stays factual about competitors and versions");
   }
 });
+
+// Phase A5: light/dark theming ships on the marketing pages, not just the console.
+test("every language page boots the theme before stylesheets", () => {
+  for (const f of Object.keys(PAGES)) {
+    const html = read(f);
+    const boot = html.indexOf('data-theme-pref');
+    assert.ok(boot > 0, f + ": theme bootstrap script missing");
+    assert.ok(boot < html.indexOf('<script src="app.js'), f + ": bootstrap must precede app.js");
+    const style = html.indexOf('<link rel="stylesheet"');
+    assert.ok(style > 0 && boot < style, f + ": bootstrap must run before stylesheets");
+    assert.match(html, /localStorage\.getItem\("zephyr-theme"\)/, f + ": must read the shared storage key");
+  }
+});
+
+test("theme-color metas come in a dark/light pair on every page", () => {
+  for (const f of Object.keys(PAGES)) {
+    const html = read(f);
+    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#07090d">/, f);
+    assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#f6f4ef">/, f);
+    assert.equal(html.match(/name="theme-color"/g).length, 2, f + ": exactly the paired theme-color metas");
+  }
+});
+
+test("every page carries the theme toggle chip", () => {
+  for (const f of Object.keys(PAGES)) {
+    const html = read(f);
+    assert.ok(html.includes('id="theme-toggle"'), f + ": toggle button missing");
+    for (const ic of ["theme-ic-auto", "theme-ic-light", "theme-ic-dark"]) {
+      assert.ok(html.includes(ic), f + ": missing icon " + ic);
+    }
+  }
+});
+
+test("site stylesheet keeps the sentinel with generated light blocks", () => {
+  const css = read("style.css");
+  assert.ok(css.includes("/* @tokens:start"), "sentinel start missing");
+  assert.ok(css.includes("/* @tokens:end */"), "sentinel end missing");
+  assert.match(css, /^\[data-theme="light"\]\{$/m, "generated light block missing");
+  assert.match(css, /@media \(prefers-color-scheme: light\)\{/, "no-JS light fallback missing");
+  assert.match(css, /:root:not\(\[data-theme\]\)\{/, "fallback must stay opt-out once JS sets data-theme");
+  assert.match(css, /color-scheme:dark;/, "dark color-scheme line missing");
+});
+
+test("no baked colors survive in site CSS outside the sentinel", () => {
+  const css = read("style.css");
+  const outside = css.slice(css.indexOf("/* @tokens:end */"));
+  assert.equal((outside.match(/#[0-9a-fA-F]{3,8}\b/g) || []).length, 0, "hex literal outside @tokens block");
+  assert.equal((outside.match(/rgba?\(\s*\d/g) || []).length, 0, "raw rgb(a) literal outside @tokens block");
+});
+
+test("site canvas and hue picker are theme-aware", () => {
+  const js = read("app.js");
+  assert.ok(js.includes("fleetPalette"), "fleet palette snapshot missing");
+  assert.ok(!/setProperty\("--amber"/.test(js), "inline --amber writes would pin the hue across themes");
+  assert.ok(js.includes('"--amber-user"') && js.includes('"--amber-user-ink"'), "hue picker must write both -user layers");
+  assert.ok(js.includes("removeProperty"), "reset must clear the -user properties");
+  assert.ok(js.includes('localStorage.getItem(THEME_KEY)') || js.includes("themePref"), "theme preference must persist via zephyr-theme");
+});

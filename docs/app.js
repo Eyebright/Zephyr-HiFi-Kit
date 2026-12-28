@@ -20,12 +20,85 @@
   function T(en, cn, tw) { return LANG === "en" ? en : LANG === "tw" ? (tw === undefined ? cn : tw) : cn; }
 
   var HUES = {
-    amber: { key: "#f6a821", lit: "#ffd479", sig: "#ff8a3d" },
-    cyan: { key: "#34d3eb", lit: "#a8e9f5", sig: "#4aa8ff" },
-    magenta: { key: "#ff5db1", lit: "#ffa8d4", sig: "#9b8cff" },
-    green: { key: "#46e08a", lit: "#a9f5cd", sig: "#34d3eb" }
+    amber: { key: "#f6a821", lit: "#ffd479", sig: "#ff8a3d", keyInk: "#8a5200", litInk: "#8a6a12", sigInk: "#b45c14" },
+    cyan: { key: "#34d3eb", lit: "#a8e9f5", sig: "#4aa8ff", keyInk: "#0e6d81", litInk: "#0e6d81", sigInk: "#1f5fa8" },
+    magenta: { key: "#ff5db1", lit: "#ffa8d4", sig: "#9b8cff", keyInk: "#b03578", litInk: "#b03578", sigInk: "#5b4bc4" },
+    green: { key: "#46e08a", lit: "#a9f5cd", sig: "#34d3eb", keyInk: "#1a7a45", litInk: "#1a7a45", sigInk: "#0e6d81" }
   };
   var C = { online: "#46e08a", play: "#f6a821", off: "#ff6b6b", upd: "#34d3eb", idle: "#5d6d83", sel: "#ffffff" };
+
+  /* Theme-aware canvas paint: the fleet scene reads computed tokens instead
+     of baked literals, so switching to light keeps glows, strokes and labels
+     readable. PAL is refreshed whenever the theme or the hue picker changes. */
+  var PAL = null;
+  function tokenHex(cs, name, fallback) {
+    var v = (cs.getPropertyValue(name) || "").trim();
+    return /^[#0-9a-zA-Z,()%. ]+$/.test(v) ? v : fallback;
+  }
+  function fleetPalette() {
+    if (typeof getComputedStyle !== "function") return C ? {} : {};
+    var cs = getComputedStyle(document.documentElement);
+    var p = {
+      amber: tokenHex(cs, "--amber", "#f6a821"),
+      gold: tokenHex(cs, "--gold", "#ffd479"),
+      warm3: tokenHex(cs, "--warm-3", "#ff8a3d"),
+      cyan: tokenHex(cs, "--cyan", "#34d3eb"),
+      green: tokenHex(cs, "--green", "#46e08a"),
+      red: tokenHex(cs, "--red", "#ff6b6b"),
+      violet: tokenHex(cs, "--violet", "#9b8cff"),
+      blue: tokenHex(cs, "--blue", "#4aa8ff"),
+      faint: tokenHex(cs, "--faint", "#5d6d83"),
+      grid: tokenHex(cs, "--muted", "#93a2b7"),
+      sel: tokenHex(cs, "--sel-fg", "#ffffff"),
+      onGold: tokenHex(cs, "--on-gold", "#20160a"),
+      cvStroke: tokenHex(cs, "--cv-stroke", "rgba(0,0,0,.35)"),
+      cvHilite: tokenHex(cs, "--cv-hilite", "rgba(255,255,255,.35)"),
+      cvRing: tokenHex(cs, "--cv-ring", "rgba(255,255,255,.5)"),
+      cvGhost: tokenHex(cs, "--cv-ghost", "rgba(255,107,107,.07)"),
+      cvHole: tokenHex(cs, "--cv-hole", "rgba(7,9,13,.82)")
+    };
+    Object.assign(C, { online: p.green, play: p.amber, off: p.red, upd: p.cyan, idle: p.faint, sel: p.sel });
+    return p;
+  }
+  /* Hue picker writes the -user indirections (both dark and ink variants) so
+     an inline setProperty can no longer pin --amber across theme switches. */
+  function hueApply(h) {
+    var st = document.documentElement.style;
+    st.setProperty("--amber-user", h.key);
+    st.setProperty("--gold-user", h.lit);
+    st.setProperty("--warm3-user", h.sig);
+    st.setProperty("--amber-user-ink", h.keyInk);
+    st.setProperty("--gold-user-ink", h.litInk);
+    st.setProperty("--warm3-user-ink", h.sigInk);
+    PAL = fleetPalette();
+  }
+  function hueReset() {
+    var st = document.documentElement.style;
+    ["--amber-user", "--gold-user", "--warm3-user", "--amber-user-ink", "--gold-user-ink", "--warm3-user-ink"]
+      .forEach(function (n) { st.removeProperty(n); });
+    PAL = fleetPalette();
+  }
+
+  /* ─────────── theme toggle ─────────── */
+  var THEME_KEY = "zephyr-theme";
+  function themePref() { try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; } }
+  function themeSys() { return window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; }
+  function themeApply() {
+    var p = themePref();
+    var explicit = p === "light" || p === "dark";
+    var t = explicit ? p : themeSys();
+    var d = document.documentElement;
+    d.setAttribute("data-theme", t);
+    d.setAttribute("data-theme-pref", explicit ? p : "auto");
+    PAL = fleetPalette();
+    try { window.dispatchEvent(new CustomEvent("zephyr-theme-changed", { detail: { theme: t } })); } catch (e) {}
+  }
+  function themeCycle() {
+    var cur = themePref();
+    var next = cur === "light" ? "dark" : cur === "dark" ? null : "light";
+    try { if (next) localStorage.setItem(THEME_KEY, next); else localStorage.removeItem(THEME_KEY); } catch (e) {}
+    themeApply();
+  }
 
   /* ─────────── toast ─────────── */
   var toastRoot = $("#toast-root");
@@ -532,10 +605,7 @@
   if (cMode) cMode.addEventListener("change", function () { F.p.mode = cMode.value; paintStats(); });
   if (cTheme) cTheme.addEventListener("change", function () {
     F.p.theme = cTheme.value;
-    var h = HUES[F.p.theme];
-    document.documentElement.style.setProperty("--amber", h.key);
-    document.documentElement.style.setProperty("--gold", h.lit);
-    document.documentElement.style.setProperty("--warm-3", h.sig);
+    hueApply(HUES[F.p.theme]);
     toast(T("Signal palette switched to: ", "信号配色已切换：", "信號配色已切換：") + cTheme.selectedOptions[0].textContent, "ok");
   });
   ["playgate", "grid", "ghost"].forEach(function (k) {
@@ -657,10 +727,7 @@
     F.p.theme = pick(Object.keys(HUES));
     F.p.grid = Math.random() < .4; F.p.ghost = Math.random() < .4;
     syncControls(); rebuild(); paintRingCtl();
-    var h = HUES[F.p.theme];
-    document.documentElement.style.setProperty("--amber", h.key);
-    document.documentElement.style.setProperty("--gold", h.lit);
-    document.documentElement.style.setProperty("--warm-3", h.sig);
+    hueApply(HUES[F.p.theme]);
     Audio2.blip(700, .16, "triangle", .12);
     toast(T("Parameters randomized", "参数已随机化", "參數已隨機化"), "ok");
   });
@@ -671,9 +738,7 @@
     F.nodes = []; F.packets = []; F.sel = null; closeDetail();
     syncControls(); rebuild(); paintRingCtl(); paintJobs();
     var run = $("#d-run"); if (run) { run.textContent = T("Start rollout", "开始灰度下发", "開始灰度下發"); run.disabled = false; }
-    document.documentElement.style.setProperty("--amber", "#f6a821");
-    document.documentElement.style.setProperty("--gold", "#ffd479");
-    document.documentElement.style.setProperty("--warm-3", "#ff8a3d");
+    hueReset();
     toast(T("Default parameters restored", "已恢复默认参数", "已恢復預設參數"), "info");
   });
   var dExport = $("#d-export");
@@ -735,7 +800,7 @@
     }).join("");
   }
   var SC = { precheck: [T("Precheck", "预检", "預檢"), "cyan"], resolve_deps: [T("Resolve deps", "解析依赖", "解析依賴"), "cyan"], waiting_idle: [T("Waiting for idle", "等待空闲", "等待空閒"), "amber"], downloading: [T("Downloading", "下载", "下載"), "cyan"], verifying: [T("Verifying", "验签", "驗簽"), "violet"], installing: [T("Installing", "安装", "安裝"), "amber"], rendering_config: [T("Rendering config", "渲染配置", "渲染配置"), "cyan"], enabling_units: [T("Enabling units", "启用单元", "啟用單元"), "cyan"], validating: [T("Validating", "验证", "驗證"), "violet"], done: [T("Done", "完成", "完成"), "green"], rejected: [T("Blocked", "已拦截", "已攔截"), "red"], failed_rolledback: [T("Rolled back", "已回滚", "已回滾"), "red"] };
-  var PC = { cyan: "rgba(52,211,235,.14);color:#34d3eb", amber: "rgba(246,168,33,.15);color:#f6a821", violet: "rgba(155,140,255,.15);color:#9b8cff", green: "rgba(70,224,138,.14);color:#46e08a", red: "rgba(255,107,107,.15);color:#ff6b6b" };
+  var PC = { cyan: "rgba(var(--cyan-rgb),.14);color:var(--cyan)", amber: "rgba(var(--amber-rgb),.15);color:var(--amber)", violet: "rgba(var(--violet-rgb),.15);color:var(--violet)", green: "rgba(var(--green-rgb),.14);color:var(--green)", red: "rgba(var(--red-rgb),.15);color:var(--red)" };
   function paintJobs() {
     var box = $("#dj-list"), cnt = $("#dj-count"); if (!box) return;
     if (cnt) cnt.textContent = T(F.jobs.length + " jobs", F.jobs.length + " 个任务", F.jobs.length + " 個任務");
@@ -829,9 +894,11 @@
     fctx.setTransform(s.dpr, 0, 0, s.dpr, 0, 0);
     fctx.clearRect(0, 0, w, h);
     var cx = w / 2, cy = h / 2, base = Math.min(w, h) / 2;
-    var hue = HUES[F.p.theme], gl = F.p.glow / 100, sz = F.p.size / 100;
+    if (!PAL) PAL = fleetPalette();
+    var hue = { key: PAL.amber, lit: PAL.gold, sig: PAL.warm3 };
+    var gl = F.p.glow / 100, sz = F.p.size / 100;
     if (F.p.grid) {
-      fctx.strokeStyle = "rgba(147,162,183,.09)"; fctx.lineWidth = 1;
+      fctx.strokeStyle = hexA(PAL.grid, .09); fctx.lineWidth = 1;
       for (var g = 1; g <= 4; g++) { fctx.beginPath(); fctx.arc(cx, cy, base * (0.22 * g), 0, 6.2832); fctx.stroke(); }
       for (var a = 0; a < 12; a++) {
         fctx.beginPath(); fctx.moveTo(cx, cy);
@@ -850,13 +917,13 @@
         if (n.status === "offline" && !F.p.ghost) return;
         var act = n.upd > 0;
         fctx.beginPath(); fctx.moveTo(cx, cy); fctx.lineTo(n.x, n.y);
-        fctx.strokeStyle = act ? "rgba(52,211,235," + (0.16 + gl * 0.3) + ")" : "rgba(147,162,183," + (0.05 + gl * 0.07) + ")";
+        fctx.strokeStyle = act ? hexA(PAL.cyan, 0.16 + gl * 0.3) : hexA(PAL.grid, 0.05 + gl * 0.07);
         fctx.lineWidth = act ? 1.3 : 0.7; fctx.stroke();
       });
     }
     var cr = 20 + Math.sin(t * 0.002) * 2.2;
     var cg = fctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 3.4);
-    cg.addColorStop(0, "rgba(246,168,33," + (0.22 + gl * 0.3) + ")"); cg.addColorStop(1, "rgba(246,168,33,0)");
+    cg.addColorStop(0, hexA(PAL.amber, 0.22 + gl * 0.3)); cg.addColorStop(1, hexA(PAL.amber, 0));
     fctx.fillStyle = cg; fctx.beginPath(); fctx.arc(cx, cy, cr * 3.4, 0, 6.2832); fctx.fill();
     fctx.beginPath();
     for (var k = 0; k < 6; k++) {
@@ -868,8 +935,8 @@
     var hg = fctx.createLinearGradient(cx - cr, cy - cr, cx + cr, cy + cr);
     hg.addColorStop(0, hue.lit); hg.addColorStop(1, hue.key);
     fctx.fillStyle = hg; fctx.globalAlpha = .92; fctx.fill(); fctx.globalAlpha = 1;
-    fctx.strokeStyle = "rgba(255,255,255,.35)"; fctx.lineWidth = 1; fctx.stroke();
-    fctx.fillStyle = "#20160a"; fctx.font = "600 9px " + "ui-monospace,monospace"; fctx.textAlign = "center"; fctx.textBaseline = "middle";
+    fctx.strokeStyle = PAL.cvHilite; fctx.lineWidth = 1; fctx.stroke();
+    fctx.fillStyle = PAL.onGold; fctx.font = "600 9px " + "ui-monospace,monospace"; fctx.textAlign = "center"; fctx.textBaseline = "middle";
     fctx.fillText("SRV", cx, cy + .5);
 
     F.nodes.forEach(function (n) {
@@ -892,9 +959,9 @@
         fctx.strokeStyle = C.upd; fctx.lineWidth = 2; fctx.stroke();
       }
       fctx.beginPath(); fctx.arc(n.x, n.y, r, 0, 6.2832);
-      if (off && F.p.ghost) { fctx.fillStyle = "rgba(255,107,107,.07)"; fctx.fill(); fctx.setLineDash([3, 3]); fctx.strokeStyle = hexA(C.off, .6); fctx.lineWidth = 1.2; fctx.stroke(); fctx.setLineDash([]); }
-      else { fctx.fillStyle = col; fctx.globalAlpha = .93; fctx.fill(); fctx.globalAlpha = 1; fctx.strokeStyle = "rgba(0,0,0,.35)"; fctx.lineWidth = 1; fctx.stroke(); }
-      if (n.dac && !off) { fctx.beginPath(); fctx.arc(n.x, n.y, r * 0.4, 0, 6.2832); fctx.fillStyle = "rgba(7,9,13,.82)"; fctx.fill(); }
+      if (off && F.p.ghost) { fctx.fillStyle = PAL.cvGhost; fctx.fill(); fctx.setLineDash([3, 3]); fctx.strokeStyle = hexA(C.off, .6); fctx.lineWidth = 1.2; fctx.stroke(); fctx.setLineDash([]); }
+      else { fctx.fillStyle = col; fctx.globalAlpha = .93; fctx.fill(); fctx.globalAlpha = 1; fctx.strokeStyle = PAL.cvStroke; fctx.lineWidth = 1; fctx.stroke(); }
+      if (n.dac && !off) { fctx.beginPath(); fctx.arc(n.x, n.y, r * 0.4, 0, 6.2832); fctx.fillStyle = PAL.cvHole; fctx.fill(); }
       if (n.flash > 0) {
         fctx.beginPath(); fctx.arc(n.x, n.y, r + (1 - n.flash) * 22, 0, 6.2832);
         fctx.strokeStyle = hexA(C.online, n.flash * .7); fctx.lineWidth = 2; fctx.stroke();
@@ -902,7 +969,7 @@
       }
       if (n === F.sel || n === hover) {
         fctx.beginPath(); fctx.arc(n.x, n.y, r + 8, 0, 6.2832);
-        fctx.strokeStyle = n === F.sel ? C.sel : "rgba(255,255,255,.5)"; fctx.lineWidth = n === F.sel ? 2 : 1.2; fctx.stroke();
+        fctx.strokeStyle = n === F.sel ? C.sel : PAL.cvRing; fctx.lineWidth = n === F.sel ? 2 : 1.2; fctx.stroke();
       }
     });
     for (var p = F.packets.length - 1; p >= 0; p--) {
@@ -915,6 +982,7 @@
   }
   function hexA(hex, a) {
     var h = hex.replace("#", "");
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
     var r = parseInt(h.substring(0, 2), 16), g = parseInt(h.substring(2, 4), 16), b = parseInt(h.substring(4, 6), 16);
     return "rgba(" + r + "," + g + "," + b + "," + a + ")";
   }
@@ -1085,6 +1153,19 @@
       if (location.hash) a.href = a.getAttribute("href").split("#")[0] + location.hash;
     });
   });
+
+  /* Theme toggle: auto → light → dark → auto, persisted in zephyr-theme. */
+  var themeBtn = $("#theme-toggle");
+  if (themeBtn) themeBtn.addEventListener("click", themeCycle);
+  if (window.matchMedia) {
+    var themeMq = matchMedia("(prefers-color-scheme: light)");
+    var mqOn = themeMq.addEventListener ? "addEventListener" : themeMq.addListener ? "addListener" : null;
+    if (mqOn) themeMq[mqOn]("change", function () {
+      var p = themePref();
+      if (p !== "light" && p !== "dark") themeApply();
+    });
+  }
+  themeApply();
 
   /* ─────────── GitHub star pulse ─────────── */
   // Live count from the GitHub API; never a hand-typed number. Offline or rate-limited,
