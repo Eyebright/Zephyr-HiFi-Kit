@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit · 和风HiFi音乐播放套件
 
-**版本 1.20 · 发布标签 `v1.20`**
+**版本 1.21 · 发布标签 `v1.21`**
 
 [语言入口](README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [安装与部署](INSTALL.md) · [版本更新](CHANGELOG.md)
 
@@ -8,9 +8,9 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 
 服务端支持 Linux amd64/arm64 和 Windows amd64；Linux 播放终端使用 ALSA 音频版，Android 终端使用 AAudio。**Linux 与 Windows 服务端都能通过系统默认输出直接播放，也可推流到远程终端；Windows 侧不是自动注册的系统服务。**
 
-## 1.20 更新要点
+## 1.21 更新要点
 
-1.20 是多端统一前端落地的一批：控制台请求·实时·频谱收敛为单一源模块，管理面按访加载，首屏负载直降三成六，另得官网与控制台日夜间、kiosk 投放屏与安卓遥控壳：
+1.21 是多端统一前端落地的一批：控制台请求·实时·频谱收敛为单一源模块，管理面按访加载，首屏负载直降三成六，另得官网与控制台日夜间、kiosk 投放屏与安卓遥控壳：
 
 - 单一源底座：`frontend/` 工程与设计令牌成为控制台与官网的共同真源，构建产物入库由 CI 漂移门把关；ApiCore 条件 GET 让复读请求 304 零载荷复用同一已解析对象，播放层级在发出前硬禁全部管理端点（禁表与服务端路由双向对齐）。
 - 实时与流量：设备事件流单一源，SSE 存活时挂事件轮询停定频、断流降级自动回落；管理面节点抽屉 60 秒窗口实测较旧版请求 −59%、字节 −70%，降级路径与旧版逐项同形。
@@ -191,7 +191,7 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 | 智能体接入 | `hifihub-player` MCP 插件复用服务端管理 API，提供曲库检索、队列与播放控制、每设备均衡；本机自动取得管理会话，远程部署需自带会话 Cookie；不绕过席位授权与播放门控 |
 | 备份与维护 | 音乐数据导出/恢复、封面容量/缺失/孤立统计与清理；曲库导出只含封面元数据，封面文件须随整个数据目录备份；导出不是包含密码、节点身份和原音频的整机备份 |
 
-这些是源码能力说明，不是全部平台的验收结论。1.20 沿用 CI 自动验证流程（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC 与所有 NAS 均已验证。同一份曲库可在多台设备独立收听，但服务端不做跨终端时钟同步，因此不能按「同步多房间」系统验收。
+这些是源码能力说明，不是全部平台的验收结论。1.21 沿用 CI 自动验证流程（含 Windows 实机任务与音频构建测试），本机生产环境亦持续验证；仍不承诺全部音频格式、任意 DAC 与所有 NAS 均已验证。同一份曲库可在多台设备独立收听，但服务端不做跨终端时钟同步，因此不能按「同步多房间」系统验收。
 
 ### 音频版本怎么选
 
@@ -295,26 +295,26 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 - 播放保护双侧门禁，升级绝不中断出声
 - 控制台实时状态：检查 · 升级 · 收敛 · 挂起重试
 
-## 获取 1.20
+## 获取 1.21
 
-从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v1.20`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
+从[现有项目 Releases](https://github.com/Eyebright/Zephyr-HiFi-Kit/releases)选择 `v1.21`。包名与用途如下，下载后核对发布校验和；此表不表示资产已经上传。
 
 | 用途 | 发布资产 |
 |---|---|
 | Linux 多架构服务端管理包 | `Zephyr-HiFi-Kit-server-1.20.tar.gz` |
-| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-1.20-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.20-audio-arm64.tar.gz` |
-| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-1.20-windows-amd64.zip` |
-| Windows amd64 服务端安装程序（可选，按当前用户安装） | `Zephyr-HiFi-Kit-server-1.20-windows-amd64-setup.exe` |
-| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-1.20-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.20-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.20-linux-armhf.deb` |
-| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-1.20-linux.tar.gz` |
-| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.20-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.20-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.20-audio-armhf.tar.gz` |
+| Linux 服务端音频包 | `Zephyr-HiFi-Kit-server-1.21-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-server-1.21-audio-arm64.tar.gz` |
+| Windows amd64 服务端 | `Zephyr-HiFi-Kit-server-1.21-windows-amd64.zip` |
+| Windows amd64 服务端安装程序（可选，按当前用户安装） | `Zephyr-HiFi-Kit-server-1.21-windows-amd64-setup.exe` |
+| Linux 终端管理 deb | `Zephyr-HiFi-Kit-terminal-1.21-linux-amd64.deb` / `Zephyr-HiFi-Kit-terminal-1.21-linux-arm64.deb` / `Zephyr-HiFi-Kit-terminal-1.21-linux-armhf.deb` |
+| Linux 终端管理合集 | `Zephyr-HiFi-Kit-terminal-1.21-linux.tar.gz` |
+| Linux 音频终端包 | `Zephyr-HiFi-Kit-terminal-1.21-audio-amd64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.21-audio-arm64.tar.gz` / `Zephyr-HiFi-Kit-terminal-1.21-audio-armhf.tar.gz` |
 | Android 串流端点（独立版本线） | `Zephyr-Connect-Endpoint-<版本>.apk`，见 GitHub Releases |
-| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-1.20-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
-| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.20` |
+| 智能体插件（MCP） | `Zephyr-HiFi-Kit-mcp-plugin-1.21-windows-amd64.zip` / `-linux-amd64.zip` / `-linux-arm64.zip` |
+| 容器镜像 | `ghcr.io/eyebright/zephyr-hifi-kit-server:1.21` |
 
-对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 管理包使用 `hifihub-agent_1.20_<arch>.deb`，音频包使用 `hifihub-agent_1.20_<arch>_audio.deb`，不要仅为改名迁移现有配置。
+对外名称统一为 Zephyr HiFi Kit，**内部 `hifihub` 的服务名、目录、环境变量和 API 保持兼容**。终端 deb 的内部 `Package` 仍为 `hifihub-agent`，`/dl/` 管理包使用 `hifihub-agent_1.21_<arch>.deb`，音频包使用 `hifihub-agent_1.21_<arch>_audio.deb`，不要仅为改名迁移现有配置。
 
-智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-1.20-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
+智能体插件与服务端同版本分发：解压对应平台的 `Zephyr-HiFi-Kit-mcp-plugin-1.21-<平台>.zip`，把其中的 `hifihub-player` 目录放入智能体的插件目录；包内 `.mcp.json` 已按平台指向 `bin/hifihub-mcp`。默认连接本机 `http://127.0.0.1:8080` 并自动取得管理会话，远程部署需自行设置 `HIFIHUB_BASE_URL` 与 `HIFIHUB_SESSION_COOKIE`。详见[插件说明](plugins/hifihub-player/README.md)。
 
 ## 快速开始
 
@@ -326,13 +326,13 @@ Zephyr HiFi Kit 把音乐文件、曲库和本地或网络播放设备连接起�
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://zephyr.hk/install.ps1 | iex"
 ```
 
-脚本使用现有 `Zephyr-HiFi-Kit-server-1.20-windows-amd64-setup.exe`，按当前用户安装到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，创建开始菜单入口与登录自启，不注册 Windows 服务、不改防火墙与执行策略；装完后在前台启动服务端，`Ctrl+C` 停止。仅支持 Windows amd64（ARM64 Windows 11 走 x64 模拟，不支持 32 位）；`irm | iex` 无法直接传参，指定版本用 `$env:ZEPHYR_VERSION='1.20'`，保存脚本后也可用 `-Version 1.20`、`-DryRun`、`-NoStart`。详见 [INSTALL.md](INSTALL.md) 2.1。
+脚本使用现有 `Zephyr-HiFi-Kit-server-1.21-windows-amd64-setup.exe`，按当前用户安装到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，创建开始菜单入口与登录自启，不注册 Windows 服务、不改防火墙与执行策略；装完后在前台启动服务端，`Ctrl+C` 停止。仅支持 Windows amd64（ARM64 Windows 11 走 x64 模拟，不支持 32 位）；`irm | iex` 无法直接传参，指定版本用 `$env:ZEPHYR_VERSION='1.21'`，保存脚本后也可用 `-Version 1.21`、`-DryRun`、`-NoStart`。详见 [INSTALL.md](INSTALL.md) 2.1。
 
 离线或受限环境可手动安装：解压 ZIP，在 PowerShell 中进入解压后的同名目录：
 
 ```powershell
-Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.20-windows-amd64.zip -DestinationPath .
-Set-Location .\Zephyr-HiFi-Kit-server-1.20-windows-amd64
+Expand-Archive -LiteralPath .\Zephyr-HiFi-Kit-server-1.21-windows-amd64.zip -DestinationPath .
+Set-Location .\Zephyr-HiFi-Kit-server-1.21-windows-amd64
 .\start.ps1
 ```
 
@@ -340,7 +340,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.20-windows-amd64
 
 若 PowerShell 执行策略限制脚本，不要全局关闭执行策略；[安装指南](INSTALL.md)提供手动设置环境变量并直接运行 EXE 的等价方法。LAN 访问须明确配置 `HIFIHUB_LISTEN`、仅向可信 LAN 开放防火墙，并考虑 TLS/反代限制。
 
-同版本另有 `Zephyr-HiFi-Kit-server-1.20-windows-amd64-setup.exe`：装的就是上面这个 ZIP 的目录内容，按当前用户放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，给开始菜单入口和可选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。详见 [安装指南](INSTALL.md) 2.10。
+同版本另有 `Zephyr-HiFi-Kit-server-1.21-windows-amd64-setup.exe`：装的就是上面这个 ZIP 的目录内容，按当前用户放到 `%LOCALAPPDATA%\Zephyr-HiFi-Kit\server`，给开始菜单入口和可选的登录自启，不注册 Windows 服务、不改防火墙与执行策略，卸载只删程序目录并保留数据目录。详见 [安装指南](INSTALL.md) 2.10。
 
 ### Linux 服务端
 
@@ -352,7 +352,7 @@ Set-Location .\Zephyr-HiFi-Kit-server-1.20-windows-amd64
 curl -fsSL https://zephyr.hk/install.sh | sudo bash
 ```
 
-仅支持 Linux amd64/arm64，需要 root 与 systemd；默认安装管理版，音频版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`），指定版本用 `--version 1.20`，只看解析结果用 `--dry-run`。
+仅支持 Linux amd64/arm64，需要 root 与 systemd；默认安装管理版，音频版追加 `--audio`（`curl -fsSL https://zephyr.hk/install.sh | sudo bash -s -- --audio`），指定版本用 `--version 1.21`，只看解析结果用 `--dry-run`。
 
 离线或受限环境可手动安装：
 
@@ -360,7 +360,7 @@ curl -fsSL https://zephyr.hk/install.sh | sudo bash
 sudo apt-get update
 sudo apt-get install -y gnupg
 tar -xzf Zephyr-HiFi-Kit-server-1.20.tar.gz
-cd Zephyr-HiFi-Kit-server-1.20/server
+cd Zephyr-HiFi-Kit-server-1.21/server
 sudo ./install.sh
 curl -fsS http://127.0.0.1:8080/api/v1/health
 ```
@@ -387,7 +387,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 
 ## 升级与安全
 
-- **从 0.4.3 升到 1.20 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
+- **从 0.4.3 升到 1.21 必须手动安装一次**：旧自动更新器硬编码旧包名，不能靠新版本修复旧进程的资产选择。
 - Windows 使用“停止进程 → 完整备份数据和配置 → 替换程序/分发集 → 保留原数据目录启动”的手动升级方式，不承诺自更新。容器通过更换镜像并保留数据卷升级。
 - Linux 自升级与终端版本收敛受启用状态、发布资产、校验、运行权限和播放保护约束，不保证所有安装环境无操作自动升级。
 - 生产保持 `HIFIHUB_SIGNATURE_MODE=enforce`；需要签名校验时安装 GPG 并导入可信公钥。私钥留在离线/受控签名端；发布包不包含私钥、密码或私人曲库。用户自备的本地包无需自行签名：缺少 detached 签名时由服务端本机密钥代签并验签后入库，可用 `HIFIHUB_SIGNING_KEY` 固定签发密钥。
@@ -400,7 +400,7 @@ Windows 包内 `dist/` 是管理版终端分发集。要实际出声，按 [INST
 使用满足 `go.mod` 的 Go 工具链（当前声明 `go 1.27.4`）。在仓库根目录运行：
 
 ```sh
-VERSION=1.20 sh scripts/build-release.sh
+VERSION=1.21 sh scripts/build-release.sh
 go test ./...
 go -C agent test ./...
 node --test internal/web/*.test.cjs
