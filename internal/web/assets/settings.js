@@ -706,7 +706,7 @@ async function settingsSaveMountScan(id) {
 // the review. The only thing it can do is append the chosen folders to that source's 忽略目录
 // field: files on the netdisk and on the NAS are never touched, and the album view clears up on
 // the next incremental scan of that source.
-const IGNORE_MAX_ENTRIES = 1000, IGNORE_MAX_ENTRY_BYTES = 300, IGNORE_MAX_BYTES = 32000;
+const IGNORE_MAX_ENTRIES = 2000, IGNORE_MAX_ENTRY_BYTES = 300, IGNORE_MAX_BYTES = 256000;
 function settingsDupKey(member) { return member.source_id + "\u0000" + String(member.dir).toLowerCase(); }
 // The exclusion column is capped by its stored byte length, not by how many characters a folder
 // name looks like: a Chinese name costs three bytes per character, so an estimate built on
