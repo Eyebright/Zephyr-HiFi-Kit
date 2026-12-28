@@ -1,15 +1,15 @@
 {
   "schema": "update-index/v1",
-  "generated_at": 1798448632,
+  "generated_at": 1798453265,
   "channels": [
     {
       "channel": "stable",
       "file": "stable.json",
       "url": "https://zephyr.hk/update/v1/stable.json",
       "recommended": "1.20",
-      "sequence": 1798086696,
-      "generated_at": 1798448632,
-      "not_after": 1802336632
+      "sequence": 1798086697,
+      "generated_at": 1798453265,
+      "not_after": 1802341265
     }
   ]
 }
