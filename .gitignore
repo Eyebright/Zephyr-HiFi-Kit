@@ -64,3 +64,11 @@ playwright-report/
 # launch-week marketing drafts: channel copy, poster scripts and the personal
 # screen recordings they are cut from. Local working material, not product source.
 docs/marketing/
+
+# frontend pipeline
+frontend/node_modules/
+
+# 前端岛产物入库（frontend/README.md 2026-12-28 决策）：
+# 上面全局 dist/ 规则会让跳过 npm build 的 go build 出包缺岛,
+# CI 的漂移门 (git diff --exit-code internal/web/assets) 依赖这份被跟踪的产物。
+!internal/web/assets/dist/

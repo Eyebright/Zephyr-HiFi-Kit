@@ -1,0 +1,52 @@
+# Line-ending policy, scoped on purpose.
+#
+# The node regression tests (site-landing, i18n, style-guard) and the CI
+# drift check compare file contents verbatim, and the index stores LF.
+# A Windows checkout with core.autocrlf=true silently rewrites text to CRLF
+# and turns those guards red (observed 2026-12-28). Pin LF for everything the
+# generated-asset pipeline touches or emits; leave unrelated paths alone so
+# the three legacy CRLF files in the tree do not appear modified overnight.
+
+/internal/web/assets/** text eol=lf
+/internal/web/*.test.cjs text eol=lf
+/internal/web/*_test.go text eol=lf
+/docs/** text eol=lf
+/frontend/** text eol=lf
+*.sh text eol=lf
+*.service text eol=lf
+*.rules text eol=lf
+
+# Never touch byte content of real assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg text eol=lf
+*.flac binary
+*.mp3 binary
+*.wav binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.so binary
+*.dll binary
+*.exe binary
+*.aar binary
+*.apk binary
+*.jar binary
+*.pdf binary
+
+# Generated-file diff folding (linguist-generated): files the pipeline now
+# owns end-to-end. The i18n dictionaries are regenerated whole-file from
+# frontend/packages/i18n/*.json (A6 transitional gate passed byte-identical).
+# style.css / docs/style.css hold generated @tokens blocks inside hand-written
+# rules, and sw.js only carries a generated version constant — linguist folds
+# per-file, not per-block, so those stay unfolded.
+/internal/web/assets/i18n-app.js linguist-generated
+/internal/web/assets/i18n-features.js linguist-generated
+/internal/web/assets/i18n-settings.js linguist-generated
+/internal/web/assets/i18n-errors.js linguist-generated
+/internal/web/assets/dist/islands.js linguist-generated
+/internal/web/assets/dist/islands.css linguist-generated

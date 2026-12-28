@@ -1,0 +1,19 @@
+{
+  "name": "zephyr-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Build pipeline for the embedded console (internal/web/assets) and the zephyr.hk site (docs): design tokens, i18n dictionaries, later the Svelte control layer. Phase A is pure Node on purpose; Vite enters only when Svelte components actually need bundling.",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "build:idempotent": "node tools/build.mjs --idempotent"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "svelte": "^5.63.0",
+    "vite": "^8.4.6"
+  }
+}

@@ -31,8 +31,23 @@ jobs:
         with:
           node-version: '24'
 
+      # Phase A pipeline: generated assets are committed on purpose (they ride
+      # the go:embed single-binary story), so CI rebuilds them and fails on any
+      # drift instead of trusting the working tree. npm run build must also be
+      # byte-idempotent across double runs. Scope is explicit: never release/,
+      # which keeps full-package snapshots of older front-ends.
+      - name: Frontend generated-asset build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          node tools/build.mjs --idempotent
+
+      - name: Generated-asset drift check
+        run: git diff --exit-code internal/web/assets docs frontend
+
       - name: Frontend regression tests
-        run: node --test internal/web/*.test.cjs agent/internal/ui/*.test.cjs
+        run: node --test internal/web/*.test.cjs agent/internal/ui/*.test.cjs frontend/test/*.test.cjs
 
       # i18n dead-key audit (report-only this round): the script and the
       # --strict gate knob live in scripts/i18n-deadkeys.cjs. Nothing here

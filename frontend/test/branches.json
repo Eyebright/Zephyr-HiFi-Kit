@@ -1,0 +1,18 @@
+{
+  "note": "关口 G1 判据 3 基线（方案 §3/§246）：userAgent/平台信号出现在决策点（if/三元/逻辑短路/switch-case）的行数，严格扫描 frontend/test/branches.test.cjs 的 SIGNAL×DECIDE 规则。必须在阶段 D 开跑前锁定，CI 断言现状不多于此值。",
+  "generated": "2026-12-28",
+  "branch": "feat/phase-a-主题与构建地基",
+  "head": "7e1ff4f",
+  "scanned": {
+    "dirs": ["internal/web/assets", "docs", "frontend/packages"],
+    "ext": [".js", ".mjs"]
+  },
+  "gatedDecisions": 4,
+  "hits": [
+    { "file": "internal/web/assets/pwa.js", "line": 29, "why": "const agent = navigator.userAgent 读取（安装指引分流的取值行）" },
+    { "file": "internal/web/assets/pwa.js", "line": 30, "why": "maxTouchPoints>1 && MacIntel 的 iPadOS-on-desktop 判定" },
+    { "file": "internal/web/assets/pwa.js", "line": 31, "why": "iPad|iPhone|iPod 测试的三元取分支" },
+    { "file": "internal/web/assets/pwa.js", "line": 32, "why": "Android|HarmonyOS|MiuiBrowser 的三元取分支" }
+  ],
+  "comments": "四处同属 pwa.js 的\"手动安装指引按系统分流\"，是方案 §3 点名保留的必要兼容分支（iOS Safari 无 beforeinstallprompt、安卓 WebView 提示差异）；docs/app.js 与 tokens 源无 UA 决策。CSS 的 -webkit- 前缀不计（非行为分支）。"
+}
