@@ -64,7 +64,16 @@ test('the server machine lists its own enumerated audio outputs', async ({ page,
   const activated = registry.devices.filter(d => d.enabled).map(d => d.device_key).sort();
   expect(localKeys, `registry=${JSON.stringify(registry.devices.map(d => [d.hw, d.enabled, d.present]))} picker=${JSON.stringify(aggregate.filter(d => d.node_id === 'local').map(d => [d.hw, d.present]))}`).toEqual(activated);
   if (registry.devices.length) {
-    expect(activated.length, 'an output enumerated for the first time starts activated').toBe(registry.devices.length);
+    // The server registers a host output switched off and waits for the operator to
+    // opt in — internal/node/devices.go SyncDevices, pinned by
+    // TestSyncDevicesRegistersHostOutputsSwitchedOff and
+    // TestSyncDevicesKeepsOnlyOperatorSwitches. A freshly seeded store therefore
+    // activates nothing on its own; the picker only offers a row after the switch is
+    // flipped below. (阶段 D 收尾勘误：旧断言 "starts activated" 编码的是已被废弃的
+    // older-build forced-on 语义，与现行实现自相矛盾——同文件第 61-65 行本就按
+    // "switched off is deliberately absent" 比对 picker。无音频机器上本分支被
+    // registry.devices.length 守卫跳过，长期掩盖了这处冲突，故此前只报环境性失败。)
+    expect(activated.length, 'a freshly enumerated host output waits for the operator to switch it on').toBe(0);
   }
 
   await openConsole(page);
@@ -81,7 +90,11 @@ test('the server machine lists its own enumerated audio outputs', async ({ page,
     return;
   }
   for (const d of registry.devices) {
-    const key = page.locator('#nd-table .tc-dev-key', { hasText: `local::${d.hw}` });
+    // terminal-center.js renders the key cell with the node prefix deliberately
+    // stripped (deviceKey.slice(indexOf("::")+2)), so the filter matches the bare
+    // hw. (阶段 D 收尾勘误：旧写法带 "local::" 前缀，是短键显示改版之前的格式，
+    // 此前从未暴露——执行一直在上面的激活断言处中止。)
+    const key = page.locator('#nd-table .tc-dev-key', { hasText: d.hw });
     await expect(key).toHaveCount(1);
     await expect(key.locator('xpath=ancestor::tr[1]')).toContainText(d.name || d.reported_name || d.hw);
     // The DSD route belongs to terminals with a bit path; the local sink only converts.
@@ -116,7 +129,7 @@ test('an output the server no longer has is listed but not selectable', async ({
   await page.locator('#nd-chips [data-act="nd-filter"][data-f="online"]').click();
   const node = await localRow(page);
   await expandDevices(node);
-  const tr = page.locator('#nd-table .tc-dev-key', { hasText: `local::${stale.hw}` }).locator('xpath=ancestor::tr[1]');
+  const tr = page.locator('#nd-table .tc-dev-key', { hasText: stale.hw }).locator('xpath=ancestor::tr[1]');
   await expect(tr).toContainText('未上报');
   await expect(tr.locator('[data-act="pb-device-pick"]')).toHaveCount(0);
 });

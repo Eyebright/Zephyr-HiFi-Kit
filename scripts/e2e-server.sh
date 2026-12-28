@@ -74,7 +74,18 @@ jsonstr(){ printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -1 | cut -d'"' 
 jsonint(){ printf '%s' "$1" | grep -o "\"$2\":[0-9][0-9]*" | head -1 | cut -d: -f2; }
 jsonbool(){ printf '%s' "$1" | grep -oE "\"$2\":(true|false)" | head -1 | cut -d: -f2; }
 # req <method> <path> [json body] -> sets CODE and BODY
-req(){ CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' ${NODE_SECRET:+-H "X-Node-Secret: $NODE_SECRET"} -X "$1" "$BASE$2" ${3:+-d "$3"}); BODY=$(cat "$TMP/resp"); }
+# The body travels over stdin, never argv: Git Bash hands non-ASCII argv to the
+# native curl.exe through a lossy codepage conversion, so a UTF-8 path under a
+# Cyrillic profile (C:\Users\мау) arrives mangled and /mounts rejects it. Raw
+# stdin bytes bypass the conversion entirely.
+req(){
+  if [ "$#" -gt 2 ] && [ -n "$3" ]; then
+    CODE=$(printf '%s' "$3" | curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' ${NODE_SECRET:+-H "X-Node-Secret: $NODE_SECRET"} --data-binary @- -X "$1" "$BASE$2")
+  else
+    CODE=$(curl -s -o "$TMP/resp" -w '%{http_code}' -b "$TMP/cookies" -c "$TMP/cookies" -H "Origin: http://127.0.0.1:$PORT" -H 'Content-Type: application/json' ${NODE_SECRET:+-H "X-Node-Secret: $NODE_SECRET"} -X "$1" "$BASE$2")
+  fi
+  BODY=$(cat "$TMP/resp")
+}
 
 # le32 prints the four little-endian bytes of a decimal value as printf octal
 # escapes, so a WAV header can be emitted without a binary-capable shell helper.
