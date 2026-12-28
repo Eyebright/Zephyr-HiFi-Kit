@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.20 — 开发中
+
+**中文**
+
+- **多端统一前端地基（`frontend/`）**：新增前端工程与构建管线——设计令牌单一源（`packages/tokens/tokens.json`）经 `steps-tokens` 生成控制台与官网的令牌块，`steps-core` 把底座模块逐字节发布为运行时资产，`build.mjs --idempotent` 与 CI 漂移门（重建后 `git diff --exit-code`）把生成物入库策略钉成契约；`.gitattributes` 将管线触及路径统一为 LF。
+- **请求层 ApiCore（`internal/web/assets/api.js`）**：控制台请求收敛为单一源。复读 GET 自动带 `If-None-Match`，304 直接复用同一已解析对象（零响应体、零重复解析）；播放授权层级（tier=play）在 fetch 之前硬禁全部管理端点，禁表逐行镜像服务端路由注册并配双向漂移测试——新增 admin 路由忘同步即测试红。
+- **实时层 Realtime（`realtime.js`）**：设备事件流单一源：按 topic 分发、页面隐藏暂停、断线封顶退避；SSE 存活期间挂事件轮询停定频、降级自动回落。管理面节点抽屉实测（60 秒窗口）较旧版请求 −59%、字节 −70%，降级回落后与旧版逐项同形。
+- **频谱画布引擎抽出（`frontend/packages/core/spectrum.js`）**：app.js 内 696 行频谱簇逐字迁为单一源模块，宿主耦合只剩 init 钩子；主题切换走 `retheme()`，LUT/渐变重建而瀑布历史存活。真浏览器帧耗时采样与旧版在 0.1ms 精度下持平（p95 0.30ms）。
+- **首屏瘦身与管理面按访加载**：终端五件套与设置管理束改为懒加载（含占位卡与失败重试卡），语音·曲库·收藏·播放条·导航五屏岛化、经典资产清退，`i18n` 语料按 boot/admin 切块；首屏同步负载 464.9 → **298.3KB gz（−36%）**，DOM 契约与离线预缓存清单不变。
+- **终端侧**：agent 控制台新增 `?surface=kiosk` 投放屏触摸面（独立传输面板、默认面样式零泄漏）；新增 `android-remote/` 安卓遥控壳（Capacitor + MediaSession 镜像 + 服务端播放端点直控）与本地构建线。
+- **前端缓存与回归**：`sw.js` `CACHE_VERSION` 由内容指纹重算；`node --test` 1,026 项（含 agent 42）、Go web/api 全绿、构建 17 件逐字节一致、deadkeys 0、Playwright 全量 **109 passed / 1 skipped**；304 复用、管理面请求数、频谱帧耗时三项浏览器端复核补账闭环。
+
+**English**
+
+- **Unified front-end foundation (`frontend/`)**: a new workspace and build pipeline — design tokens have one source (`packages/tokens/tokens.json`) feeding both console and site token blocks, `steps-core` publishes runtime assets byte-for-byte, and `build.mjs --idempotent` plus a CI drift gate pin the committed-generated-assets strategy; `.gitattributes` pins LF across the pipeline.
+- **ApiCore request layer**: every console request rides one module. Repeat GETs send `If-None-Match` and a 304 returns the same parsed object (zero body, zero re-parse); play-tier sessions are hard-blocked from all admin endpoints before fetch, with the block list mirroring the server's route registry under a two-way drift test.
+- **Realtime layer**: a single SSE dispatcher pauses when the page hides, reconnects with capped backoff, and suspends event-attached polling while live. Measured over a 60-second admin window: −59% requests and −70% bytes versus the old build, with the degraded fallback byte-identical in shape to the old behavior.
+- **Spectrum engine extracted** into `frontend/packages/core/spectrum.js` — 696 verbatim lines out of app.js, seven host hooks, `retheme()` rebuilding LUTs while the waterfall history survives. Real-browser frame sampling matches the old engine within 0.1 ms (p95 0.30 ms).
+- **Lean first paint, lazy admin**: terminal and settings bundles now load on demand (placeholder + retry cards), five screens are island-ized with the classic assets retired, and i18n splits into boot/admin blocks; synchronous first-paint payload drops 464.9 → 298.3 KB gz (−36%) with DOM contracts and precache coverage unchanged.
+- **Terminals**: the agent console gains a `?surface=kiosk` TV/touch surface with its own transport panel and zero default-surface leakage; new `android-remote/` Capacitor shell mirrors MediaSession and drives playback endpoints directly, with a local build script.
+- **Cache & regression**: `CACHE_VERSION` is recomputed by content fingerprint; 1,026 node guard tests (incl. agent 42), Go web/api suites, a byte-stable 17-artifact build, zero dead keys and Playwright 109 passed / 1 skipped are green, closing the three browser-side rechecks (304 reuse, admin request counts, spectrum frame cost).
+
 ## 1.19 — 2026-12-27
 
 **中文**

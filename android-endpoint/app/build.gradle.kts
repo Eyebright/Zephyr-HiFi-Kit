@@ -14,7 +14,7 @@ val keystoreProps = Properties().apply {
     if (hasKeystore) load(FileInputStream(keystorePropsFile))
 }
 
-val releaseVersion = providers.gradleProperty("zephyrVersion").orElse("1.19").get()
+val releaseVersion = providers.gradleProperty("zephyrVersion").orElse("1.20").get()
 val versionParts = releaseVersion.split('.').map { it.toInt() }
 require(versionParts.size in 2..3 && versionParts.all { it in 0..999 })
 // Each part gets a 1000-wide slot (parts 0..999): monotonic across majors
