@@ -1,10 +1,13 @@
 package usbplayer
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"hifihub/agent/internal/player"
 	"hifihub/agent/internal/usbfs"
@@ -22,13 +25,17 @@ type Transport interface {
 
 var openTransport = newTransport
 
-// Player sends negotiated PCM or DoP bytes unchanged to a claimed USB endpoint.
+// Player sends negotiated PCM or DoP bytes unchanged to a claimed USB
+// endpoint, except for one widening case: a stream opened at a format the
+// DAC does not pack natively (see open) is bit-extended to the negotiated
+// hardware format on the way in.
 type Player struct {
-	provider Provider
-	device   string
-	format   zat.Format
-	rate     int
-	channels int
+	provider  Provider
+	device    string
+	format    zat.Format
+	srcFormat zat.Format
+	rate      int
+	channels  int
 	geometry usbfs.Geometry
 	endpoint byte
 	fbEP     byte
@@ -44,6 +51,7 @@ type Player struct {
 	closed    bool
 	perfect   bool
 	detail    string
+	written   atomic.Int64
 }
 
 func New(provider Provider, device string) *Player {
@@ -74,11 +82,10 @@ func (p *Player) open(req Request) error {
 	if req.Rate <= 0 || req.Channels <= 0 || req.Format.BytesPerSample() <= 0 {
 		return fmt.Errorf("usbplayer: invalid PCM format %s/%d Hz/%d ch", req.Format, req.Rate, req.Channels)
 	}
-	advertised, dop := false, false
+	advertised, formats, dop := false, []zat.Format(nil), false
 	for _, dev := range p.provider.Devices() {
 		if dev.ID == req.Device {
-			advertised = true
-			dop = dev.DoP
+			advertised, formats, dop = true, dev.Formats, dev.DoP
 			break
 		}
 	}
@@ -87,6 +94,15 @@ func (p *Player) open(req Request) error {
 	}
 	if req.DoP && !dop {
 		return errors.New("usbplayer: DoP has not been confirmed for this DAC")
+	}
+	// Many USB DACs pack every PCM sample into four-byte slots (S32_4/S24_4
+	// alternates) and offer no format matching a 16- or 24-bit wire stream.
+	// Opening those at S32_LE and sign-extending on write stays lossless,
+	// where refusing outright would drop the session back to the shared HAL.
+	src := req.Format
+	if !req.DoP && src != zat.S32LE && (src == zat.S16LE || src == zat.S24LE) &&
+		listsFormat(formats, zat.S32LE) {
+		req.Format = zat.S32LE
 	}
 	p.mu.Lock()
 	if p.transport != nil || p.closed {
@@ -100,12 +116,22 @@ func (p *Player) open(req Request) error {
 	}
 	if res.Rate != req.Rate || res.Channels != req.Channels || res.Subslot != req.Format.BytesPerSample() {
 		_ = p.provider.Close()
-		return fmt.Errorf("usbplayer: host converted %s/%d Hz/%d ch to %d B/%d Hz/%d ch", req.Format, req.Rate, req.Channels, res.Subslot, res.Rate, res.Channels)
+		return p.openFailed("usbplayer: host converted %s/%d Hz/%d ch to %d B/%d Hz/%d ch", req.Format, req.Rate, req.Channels, res.Subslot, res.Rate, res.Channels)
 	}
 	tr, err := openTransport(res.FD)
 	if err != nil {
 		_ = p.provider.Close()
-		return err
+		return p.openFailed("%v", err)
+	}
+	// The host app cannot switch alternates itself: Android's controlTransfer
+	// only sends the raw request, leaving the kernel's alternate record stale
+	// so every isochronous submit fails with ENOENT. The usbfs ioctl keeps
+	// device and kernel in step.
+	if si, ok := tr.(interface{ SetInterface(int, int) error }); ok && res.Alt > 0 {
+		if err := si.SetInterface(res.Interface, res.Alt); err != nil {
+			_ = p.provider.Close()
+			return p.openFailed("usbplayer: set alternate %d on interface %d: %v", res.Alt, res.Interface, err)
+		}
 	}
 	fps := res.FramesPerSecond
 	if clock, ok := tr.(interface{ FramesPerSecond() (int, error) }); ok {
@@ -125,7 +151,7 @@ func (p *Player) open(req Request) error {
 		return errors.New("usbplayer: host did not confirm a bit-perfect DoP path")
 	}
 	p.mu.Lock()
-	p.format, p.rate, p.channels = req.Format, req.Rate, req.Channels
+	p.format, p.srcFormat, p.rate, p.channels = req.Format, src, req.Rate, req.Channels
 	p.geometry, p.endpoint, p.fbEP, p.transport = g, byte(res.Endpoint), byte(res.FeedbackEndpoint), tr
 	p.perfect, p.detail = res.BitPerfect, res.Detail
 	p.chunks = make(chan []byte, pcmQueueChunks)
@@ -141,23 +167,96 @@ func (p *Player) open(req Request) error {
 
 const pcmQueueChunks = 8
 
+// openFailed reports an after-claim open error through the note channel:
+// these errors make the ZAT session fall back to the shared HAL without any
+// Kotlin-side log of their own.
+func (p *Player) openFailed(format string, args ...any) error {
+	err := fmt.Errorf(format, args...)
+	if n, ok := p.provider.(noticer); ok {
+		n.Note("usb open fail: " + err.Error())
+	}
+	return err
+}
+
 func (p *Player) startPump() {
 	p.mu.RLock()
 	tr, g, ep, fb := p.transport, p.geometry, p.endpoint, p.fbEP
 	chunks, cancel, done, ending := p.chunks, p.cancel, p.done, p.ending
 	p.mu.RUnlock()
+	go p.noteRun(g, done)
 	go func() {
+		var stats *usbfs.Stats
 		var err error
 		if fb != 0 {
-			_, err = tr.PumpAsync(ep, fb, g, g.PacketsPerURB(), g.DepthFor(4), p.source(chunks, cancel, ending), cancel)
+			stats, err = tr.PumpAsync(ep, fb, g, g.PacketsPerURB(), g.DepthFor(8), p.source(chunks, cancel, ending), cancel)
 		} else {
-			_, err = tr.Pump(ep, g, g.PacketsPerURB(), g.DepthFor(4), p.source(chunks, cancel, ending), cancel)
+			stats, err = tr.Pump(ep, g, g.PacketsPerURB(), g.DepthFor(8), p.source(chunks, cancel, ending), cancel)
 		}
 		p.mu.Lock()
 		p.err = err
 		p.mu.Unlock()
+		p.exitNote(stats, err)
 		close(done)
 	}()
+}
+
+// noticer is the optional provider side of pump telemetry: androidcore
+// forwards these lines to logcat, where the agent's dropped stderr cannot
+// reach. Hosts without the method simply skip the reporting.
+type noticer interface{ Note(string) }
+
+func (p *Player) exitNote(stats *usbfs.Stats, err error) {
+	n, ok := p.provider.(noticer)
+	if !ok {
+		return
+	}
+	if stats == nil {
+		n.Note(fmt.Sprintf("pump exit: err=%v", err))
+		return
+	}
+	n.Note(fmt.Sprintf("pump exit: submitted=%d completed=%d bytes=%d frames=%d failures=%d short=%d fb=%d err=%v",
+		stats.Submitted, stats.Completed, stats.Bytes, stats.Frames, stats.Failures, stats.ShortSlots, stats.Feedback, err))
+}
+
+// liveReporter exposes the usbfs handle's URB counters when the transport has
+// them; test transports without Live simply skip the extra field.
+func (p *Player) liveReporter() (func() (int64, int64, int64, int32, int32, string), bool) {
+	p.mu.RLock()
+	tr := p.transport
+	p.mu.RUnlock()
+	lv, ok := tr.(interface {
+		Live() (int64, int64, int64, int32, int32, string)
+	})
+	if !ok {
+		return nil, false
+	}
+	return lv.Live, true
+}
+
+func (p *Player) noteRun(g usbfs.Geometry, done <-chan struct{}) {
+	n, ok := p.provider.(noticer)
+	if !ok {
+		return
+	}
+	const period = 5 * time.Second
+	t := time.NewTicker(period)
+	defer t.Stop()
+	var last int64
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			w := p.written.Load()
+			urb := ""
+			if lv, ok := p.liveReporter(); ok {
+				s, c, f, st, ac, det := lv()
+				urb = fmt.Sprintf(" urbs=sub %d out %d fb %d last_status=%d last_bytes=%d %s", s, c, f, st, ac, det)
+			}
+			n.Note(fmt.Sprintf("pump live: wrote=%d B/5s nominal=%d total_writes=%d%s", w-last, int64(g.BytesPerSecond())*int64(period/time.Second), w, urb))
+			last = w
+		}
+	}
 }
 
 func (p *Player) source(chunks <-chan []byte, cancel <-chan struct{}, ending <-chan struct{}) usbfs.Source {
@@ -191,6 +290,7 @@ func (p *Player) source(chunks <-chan []byte, cancel <-chan struct{}, ending <-c
 func (p *Player) Write(pcm []byte) error {
 	p.mu.RLock()
 	frameBytes, chunks, cancel, done := p.frameBytes(), p.chunks, p.cancel, p.done
+	hw, wire := p.format, p.srcFormat
 	err, closed := p.err, p.closed
 	p.mu.RUnlock()
 	if err != nil {
@@ -205,8 +305,12 @@ func (p *Player) Write(pcm []byte) error {
 	if len(pcm)%frameBytes != 0 {
 		return fmt.Errorf("usbplayer: %d bytes is not whole %d-byte samples", len(pcm), frameBytes)
 	}
+	if hw != wire {
+		pcm = widenPCM(pcm, wire)
+	}
 	select {
 	case chunks <- pcm:
+		p.written.Add(int64(len(pcm)))
 		return nil
 	case <-done:
 		return p.Health()
@@ -215,7 +319,47 @@ func (p *Player) Write(pcm []byte) error {
 	}
 }
 
-func (p *Player) frameBytes() int { return p.format.BytesPerSample() * p.channels }
+// frameBytes sizes the wire stream: Write validates what the ZAT session
+// sends, which is srcFormat-wide even when the endpoint was opened wider.
+func (p *Player) frameBytes() int {
+	f := p.srcFormat
+	if f == "" {
+		f = p.format
+	}
+	return f.BytesPerSample() * p.channels
+}
+
+func listsFormat(formats []zat.Format, want zat.Format) bool {
+	for _, f := range formats {
+		if f == want {
+			return true
+		}
+	}
+	return false
+}
+
+// widenPCM sign-extends 16- or 24-bit packed samples into 32-bit slots,
+// byte-for-byte the value a hardware S32_4 alternate expects.
+func widenPCM(pcm []byte, from zat.Format) []byte {
+	bps := from.BytesPerSample()
+	out := make([]byte, len(pcm)/bps*4)
+	switch from {
+	case zat.S16LE:
+		for i, o := 0, 0; i+2 <= len(pcm); i, o = i+2, o+4 {
+			v := int32(int16(binary.LittleEndian.Uint16(pcm[i:]))) << 16
+			binary.LittleEndian.PutUint32(out[o:], uint32(v))
+		}
+	case zat.S24LE:
+		for i, o := 0, 0; i+3 <= len(pcm); i, o = i+3, o+4 {
+			v := int32(pcm[i]) | int32(pcm[i+1])<<8 | int32(pcm[i+2])<<16
+			if v&0x800000 != 0 {
+				v |= ^0xFFFFFF
+			}
+			binary.LittleEndian.PutUint32(out[o:], uint32(v<<8))
+		}
+	}
+	return out
+}
 
 func (p *Player) Drain() error {
 	p.mu.RLock()

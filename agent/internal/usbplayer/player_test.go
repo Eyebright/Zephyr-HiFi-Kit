@@ -194,3 +194,65 @@ func TestPlayerValidatesDoPAndProviderGeometry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlayerWidensWireToAdvertisedS32(t *testing.T) {
+	tr := &fakeTransport{calls: make(chan struct{}, 8)}
+	installFakeTransport(t, tr)
+	provider := &fakeProvider{devices: []Device{{ID: "usb:test", Formats: []zat.Format{zat.S32LE}}}}
+	p := New(provider, "usb:test")
+	if err := p.Open(zat.S16LE, 44100, 2, "usb:test"); err != nil {
+		t.Fatal(err)
+	}
+	if provider.req.Format != zat.S32LE {
+		t.Fatalf("host was asked for %s, want the advertised S32_LE", provider.req.Format)
+	}
+	wire := []byte{0x01, 0x00, 0xFF, 0xFF, 0x00, 0x80, 0xFF, 0x7F}
+	want := []byte{
+		0x00, 0x00, 0x01, 0x00,
+		0x00, 0x00, 0xFF, 0xFF,
+		0x00, 0x00, 0x00, 0x80,
+		0x00, 0x00, 0xFF, 0x7F,
+	}
+	if err := p.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.Lock()
+	out := append([]byte(nil), tr.out...)
+	tr.mu.Unlock()
+	if !bytes.Contains(out, want) {
+		t.Fatalf("widened PCM missing from the USB stream: %x", out)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlayerWidensS24WireToAdvertisedS32(t *testing.T) {
+	tr := &fakeTransport{calls: make(chan struct{}, 8)}
+	installFakeTransport(t, tr)
+	provider := &fakeProvider{devices: []Device{{ID: "usb:test", Formats: []zat.Format{zat.S32LE}}}}
+	p := New(provider, "usb:test")
+	if err := p.Open(zat.S24LE, 96000, 2, "usb:test"); err != nil {
+		t.Fatal(err)
+	}
+	wire := []byte{0x01, 0x02, 0x03, 0xFF, 0xFF, 0x80}
+	want := []byte{0x00, 0x01, 0x02, 0x03, 0x00, 0xFF, 0xFF, 0x80}
+	if err := p.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Drain(); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.Lock()
+	out := append([]byte(nil), tr.out...)
+	tr.mu.Unlock()
+	if !bytes.Contains(out, want) {
+		t.Fatalf("widened 24-bit PCM missing from the USB stream: %x", out)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

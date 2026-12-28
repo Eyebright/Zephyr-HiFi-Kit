@@ -32,6 +32,8 @@ type Response struct {
 	Subslot         int    `json:"subslot"`
 	FramesPerSecond int    `json:"frames_per_second"`
 	BitPerfect      bool   `json:"bit_perfect"`
+	Interface       int    `json:"interface"`
+	Alt             int    `json:"alt"`
 	Detail          string `json:"detail,omitempty"`
 }
 

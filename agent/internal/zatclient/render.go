@@ -1100,6 +1100,14 @@ func (s *session) deviceReport(now time.Time) ([]string, []zat.ALSADevice) {
 	if s.c.devices != nil {
 		devs = s.c.devices()
 	}
+	// The exclusive "usb:" outputs ship only through the USB provider, exactly
+	// as in capabilities(); without them the first STATUS tick would wipe them
+	// from the source's reported-device registry and gate later plays.
+	if s.c.usb != nil {
+		for _, d := range s.c.usb.Devices() {
+			devs = append(devs, zat.ALSADevice{HW: d.ID, Name: d.Name})
+		}
+	}
 	hws := make([]string, 0, len(devs))
 	info := make([]zat.ALSADevice, 0, len(devs))
 	for _, d := range devs {

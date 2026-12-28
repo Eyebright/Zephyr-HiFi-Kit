@@ -96,6 +96,14 @@ func (p *androidUSBProvider) Close() error {
 	return err
 }
 
+// Note forwards pump telemetry to the Kotlin host, which writes it to logcat.
+func (p *androidUSBProvider) Note(msg string) {
+	_, _ = p.call(struct {
+		Op  string `json:"op"`
+		Msg string `json:"msg"`
+	}{Op: "note", Msg: msg})
+}
+
 func (p *androidUSBProvider) call(req any) (usbplayer.Response, error) {
 	encoded, err := json.Marshal(req)
 	if err != nil {

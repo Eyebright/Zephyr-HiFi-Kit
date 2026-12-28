@@ -166,11 +166,13 @@ func (p *Pacer) WindowSamples(from, n int) []int {
 }
 
 // WindowBytes returns the per-frame byte sizes for the given window and their
-// total: exactly WindowSamples scaled by the sample frame width.
+// total: every WindowSamples entry scaled by the sample frame width, because
+// the pump feeds these straight into the isochronous packet descriptors.
 func (p *Pacer) WindowBytes(from, n int) (sizes []int, total int) {
 	sizes = p.WindowSamples(from, n)
-	for _, s := range sizes {
-		total += s * p.sampleBytes
+	for i, s := range sizes {
+		sizes[i] = s * p.sampleBytes
+		total += sizes[i]
 	}
 	return sizes, total
 }
