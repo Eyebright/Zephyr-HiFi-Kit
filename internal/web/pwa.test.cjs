@@ -116,7 +116,48 @@ test("finite precache covers index assets and controller additions, never server
   const indexPaths = [...source("index.html").matchAll(/(?:src|href)="(\/[^"?#]+\.(?:js|css|png|svg|ico|webmanifest))"/g)]
     .map(match => match[1]);
   for (const asset of indexPaths) assert.ok(h.paths.includes(asset), asset);
-  for (const asset of ["/controller.js", "/controller.css", "/pwa.js", "/manifest.webmanifest"]) assert.ok(h.paths.includes(asset), asset);
+  for (const asset of ["/controller.css", "/pwa.js", "/manifest.webmanifest"]) assert.ok(h.paths.includes(asset), asset);
+  // 阶段 D3：手机底栏随 controller.js 迁入 /dist/islands.js 岛包。清单里必须同时
+  // 落下这条资产，否则离线壳会为一个不再出屏的文件去抓取，整套装入直接判失败。
+  // 阶段 D2c：曲库浏览屏同理——library-browser.js 现在是岛包里的 browse.js。
+  assert.equal(h.paths.includes("/controller.js"), false, "/controller.js leaves the precache with the island migration");
+  assert.equal(h.paths.includes("/library-browser.js"), false, "/library-browser.js leaves the precache with the library island migration");
+  assert.ok(h.paths.includes("/library-browser.css"), "the library stylesheet stays a classic asset");
+  // 阶段 D2c：收藏屏引擎同理——favorites.js 现在是岛包里的 packages/favorites/engine.js；
+  // 样式表不受屏岛化影响，favorites.css 仍旧是 index.html 直接引的经典资产。
+  assert.equal(h.paths.includes("/favorites.js"), false, "/favorites.js leaves the precache with the favorites island migration");
+  assert.ok(h.paths.includes("/favorites.css"), "the favorites stylesheet stays a classic asset");
+  // 阶段 D2c 子轮二：频谱画布引擎（packages/core/spectrum.js）也搬进 /dist/islands.js，
+  // /spectrum.js 不再是出屏资产；预缓存里留个抓不到的条目会让整套装入直接失败。
+  assert.equal(h.paths.includes("/spectrum.js"), false, "/spectrum.js leaves the precache with the spectrum engine migration");
+  // 反向的一半：岛包必须真的带上曲库引擎。Rollup 按可达性裁剪模块，browse.js 是靠
+  // 自身顶层的 Object.assign(ACT/CHG/globalThis, …) 才留在包里的；漏发布、被摇掉或
+  // 岛没注册，症状都是离线壳照常装完、音乐库一片空白。这里钉住壳标签、宿主 id 句柄
+  // 与几个只有引擎里才有的 ACT 键，让构建退化在测试里红，而不是在浏览器里。
+  const bundle = source("dist/islands.js");
+  for (const needle of ["zephyr-library-browser", "lb-island", '"lb-open"', '"lb-album-select"', '"lb-artist-mode"']) {
+    assert.ok(bundle.includes(needle), `the islands bundle must carry the library engine (${needle})`);
+  }
+  // 收藏屏这一半更要钉住：它的岛没有自己的 Custom Element，宿主容器（#ov-favorites 与
+  // 「我喜欢的」页签区域）由主干 app.js 铺出，绘制逻辑全靠 islands.js 里那条纯副作用
+  // import 让 Rollup 认为可达。导入一旦被当成无用行删掉，离线壳照常装完、收藏屏一片空白。
+  // 宿主 id 与批量条/预览区/专辑墙的 ACT 键只存在于引擎里，拿它们当探针最稳。
+  for (const needle of ['fav-list', '"favorite-preview-kind"', '"favorite-bulk-enqueue"', '"favorite-album-open"']) {
+    assert.ok(bundle.includes(needle), `the islands bundle must carry the favorites engine (${needle})`);
+  }
+  // 阶段 D2c 子轮一：播放器控制台屏幕簇同样是「无壳岛 + 纯副作用 import」——#ov-player
+  // 骨架仍由主干铺出，开屏/睡眠/队列拖排/加轨/交接逻辑全在 packages/control/player.js。
+  // 这些 ACT 键与函数名只存在于岛源里，主干一旦被误当成仍自带该簇，探针就会红。
+  for (const needle of ['"ply-q-fullscreen"', '"sleep-set"', '"ply-save"', "plyAddLoad"]) {
+    assert.ok(bundle.includes(needle), `the islands bundle must carry the player console engine (${needle})`);
+  }
+  // 阶段 D2c 子轮二：频谱画布引擎是「无壳引擎伴侣」——没有 Custom Element，全靠
+  // islands.js 的侧挂 import 保持可达，再由岛体调 globalThis.plyFxHostBind?.() 让主干
+  // app.js 把 PLY_FX_* 别名与唯一实例接上。前两根探针证明引擎本体在包里，第三根证明
+  // 握手调用点没被摇树或改名磨掉；少了任何一根，离线壳都能装完而播放器背景板一片空白。
+  for (const needle of ["zephyr-player-backdrop", "plyFxApplySpectrum", "plyFxHostBind"]) {
+    assert.ok(bundle.includes(needle), `the islands bundle must carry the spectrum engine (${needle})`);
+  }
   assert.equal(new Set(h.paths).size, h.paths.length);
   // F2: ZEPHYR_CONFIG is inlined into the shell, so there is no external
   // /server-config.js left to precache — an offline cold start cannot miss it.
@@ -124,7 +165,10 @@ test("finite precache covers index assets and controller additions, never server
   assert.equal(h.paths.includes("/server-config.js"), false);
   assert.match(source("index.html"), /<script>"use strict";[\s\S]*?globalThis\.ZEPHYR_CONFIG = \{ serverBase: "" \};<\/script>/);
   assert.equal(h.paths.includes("/sw.js"), false);
-  assert.equal(h.paths.some(url => /api|media|cover|stream|token|\?/.test(url)), false);
+  // Dynamic surfaces only: /api/... reads, media/cover/stream/token URLs and
+  // query-carried config. "api" must stay anchored to a path segment, or the
+  // static core script /api.js (阶段 C) trips it.
+  assert.equal(h.paths.some(url => /\/api\/|media|cover|stream|token|\?/.test(url)), false);
 });
 
 test("install validates and caches a complete anonymous revalidated shell", async () => {
@@ -147,6 +191,8 @@ test("install validates and caches a complete anonymous revalidated shell", asyn
 });
 
 test("missing assets returned as 200 SPA HTML abort installation without touching old caches", async () => {
+  // 阶段 D3：被投毒的探针资产从 /controller.js 换成 /pwa.js（前者已随岛包下线）——
+  // 这组断言只要求它是清单里的任意一项。
   for (const invalid of [
     new Response("SPA fallback", { headers: { "Content-Type": "text/html" } }),
     new Response("missing", { status: 404 }),
@@ -155,15 +201,15 @@ test("missing assets returned as 200 SPA HTML abort installation without touchin
     new Response("vary", { headers: { "Content-Type": "text/javascript", "Vary": "Cookie" } }),
     new Response("vary", { headers: { "Content-Type": "text/javascript", "Vary": "Authorization" } }),
     new Response("vary", { headers: { "Content-Type": "text/javascript", "Vary": "*" } }),
-    Object.defineProperty(assetResponse("/controller.js"), "redirected", { value: true }),
-    Object.defineProperty(assetResponse("/controller.js"), "url", { value: "https://external.test/controller.js" }),
-    Object.defineProperty(assetResponse("/controller.js"), "type", { value: "opaque" })
+    Object.defineProperty(assetResponse("/pwa.js"), "redirected", { value: true }),
+    Object.defineProperty(assetResponse("/pwa.js"), "url", { value: "https://external.test/pwa.js" }),
+    Object.defineProperty(assetResponse("/pwa.js"), "type", { value: "opaque" })
   ]) {
     const h = workerHarness();
     const old = h.prefix + "v0";
     await h.caches.open(old);
     await h.caches.open("unrelated-app");
-    h.fetch = request => new URL(request.url).pathname === "/controller.js" ? invalid : assetResponse(new URL(request.url).pathname);
+    h.fetch = request => new URL(request.url).pathname === "/pwa.js" ? invalid : assetResponse(new URL(request.url).pathname);
     await assert.rejects(h.lifecycle("install"), /Invalid shell asset/);
     assert.equal(await h.caches.has(h.name), false);
     assert.equal(await h.caches.has(old), true);
@@ -176,7 +222,7 @@ test("network and quota installation failures roll back without removing an olde
     const h = workerHarness(), old = h.prefix + "v0";
     await h.caches.open(old);
     if (failure === "network") h.fetch = () => { throw new Error("offline"); };
-    else h.failPut = "/controller.js";
+    else h.failPut = "/pwa.js";
     await assert.rejects(h.lifecycle("install"), /offline|quota/);
     assert.equal(await h.caches.has(h.name), false);
     assert.equal(await h.caches.has(old), true);
