@@ -346,7 +346,7 @@ const SETTINGS_I18N_ADMIN_ENTRIES = {
   "已移除的源": ["已移除的來源", "Removed source"],
   "{files} 首 · {size} · 与保留副本重合 {pct}%": ["{files} 首 · {size} · 與保留副本重疊 {pct}%", "{files} tracks · {size} · {pct}% shared with the kept copy"],
   "可清理 {files} 首 · {size}": ["可清理 {files} 首 · {size}", "Reclaims {files} tracks · {size}"],
-  "清单按可清理的体积排序，这里只显示前 {count} 组。": ["清單依可清理的體積排序，此處僅顯示前 {count} 組。", "Sorted by reclaimable size; only the first {count} groups are shown here."],
+  "未复核清单按可清理的体积排序，这里只显示前 {count} 组；已复核的组全部显示。": ["未複核清單依可清理的體積排序，此處僅顯示前 {count} 組；已複核的組全部顯示。", "Unreviewed groups are sorted by reclaimable size and only the first {count} appear here; every reviewed group is listed."],
   "清单来自 {time} 的索引重建。": ["清單來自 {time} 的索引重建。", "The list was rebuilt from the index at {time}."],
   "忽略所选目录…": ["忽略所選目錄…", "Ignore selected folders…"],
   "所选标记为不重复": ["將所選標記為不重複", "Mark selected as distinct"],

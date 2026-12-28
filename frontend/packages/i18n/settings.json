@@ -5250,10 +5250,10 @@
     },
     {
       "indent": "  ",
-      "key": "清单按可清理的体积排序，这里只显示前 {count} 组。",
+      "key": "未复核清单按可清理的体积排序，这里只显示前 {count} 组；已复核的组全部显示。",
       "values": [
-        "清單依可清理的體積排序，此處僅顯示前 {count} 組。",
-        "Sorted by reclaimable size; only the first {count} groups are shown here."
+        "未複核清單依可清理的體積排序，此處僅顯示前 {count} 組；已複核的組全部顯示。",
+        "Unreviewed groups are sorted by reclaimable size and only the first {count} appear here; every reviewed group is listed."
       ]
     },
     {
