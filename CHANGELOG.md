@@ -9,27 +9,27 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
-## 1.20 — 开发中
+## 1.20 — 2026-12-28
 
 **中文**
 
-- **多端统一前端地基（`frontend/`）**：新增前端工程与构建管线——设计令牌单一源（`packages/tokens/tokens.json`）经 `steps-tokens` 生成控制台与官网的令牌块，`steps-core` 把底座模块逐字节发布为运行时资产，`build.mjs --idempotent` 与 CI 漂移门（重建后 `git diff --exit-code`）把生成物入库策略钉成契约；`.gitattributes` 将管线触及路径统一为 LF。
-- **请求层 ApiCore（`internal/web/assets/api.js`）**：控制台请求收敛为单一源。复读 GET 自动带 `If-None-Match`，304 直接复用同一已解析对象（零响应体、零重复解析）；播放授权层级（tier=play）在 fetch 之前硬禁全部管理端点，禁表逐行镜像服务端路由注册并配双向漂移测试——新增 admin 路由忘同步即测试红。
-- **实时层 Realtime（`realtime.js`）**：设备事件流单一源：按 topic 分发、页面隐藏暂停、断线封顶退避；SSE 存活期间挂事件轮询停定频、降级自动回落。管理面节点抽屉实测（60 秒窗口）较旧版请求 −59%、字节 −70%，降级回落后与旧版逐项同形。
-- **频谱画布引擎抽出（`frontend/packages/core/spectrum.js`）**：app.js 内 696 行频谱簇逐字迁为单一源模块，宿主耦合只剩 init 钩子；主题切换走 `retheme()`，LUT/渐变重建而瀑布历史存活。真浏览器帧耗时采样与旧版在 0.1ms 精度下持平（p95 0.30ms）。
-- **首屏瘦身与管理面按访加载**：终端五件套与设置管理束改为懒加载（含占位卡与失败重试卡），语音·曲库·收藏·播放条·导航五屏岛化、经典资产清退，`i18n` 语料按 boot/admin 切块；首屏同步负载 464.9 → **298.3KB gz（−36%）**，DOM 契约与离线预缓存清单不变。
-- **终端侧**：agent 控制台新增 `?surface=kiosk` 投放屏触摸面（独立传输面板、默认面样式零泄漏）；新增 `android-remote/` 安卓遥控壳（Capacitor + MediaSession 镜像 + 服务端播放端点直控）与本地构建线。
-- **前端缓存与回归**：`sw.js` `CACHE_VERSION` 由内容指纹重算；`node --test` 1,026 项（含 agent 42）、Go web/api 全绿、构建 17 件逐字节一致、deadkeys 0、Playwright 全量 **109 passed / 1 skipped**；304 复用、管理面请求数、频谱帧耗时三项浏览器端复核补账闭环。
+- **控制台换引擎，打开更快、跑得更省**：前端代码归并成一套共享模块，首屏要下载的内容减少三成六（464.9 → 298.3KB gzip）。页面联网时不再定时反复问服务器"有没有变化"，改为服务器主动推送；实测管理页一分钟的背景请求少了近六成、流量少了七成。重复打开同一份列表时，浏览器只问一句"变了吗"，没变就一个字节都不再下载。
+- **日夜与主题**：控制台和官网统一支持深浅色与三套主题，外观设定来自同一份设计令牌，换主题不再各改各的。
+- **播放权限更严**：以"仅播放"身份接入的会话，从请求发出的源头就够不到任何管理接口；这份禁表与服务端路由表逐行对齐，漏同步会直接测试报警。
+- **频谱画布独立成模块**：换主题只重建配色，瀑布历史不丢；真浏览器实测每帧耗时与旧版持平（p95 0.3ms），播放界面不掉帧。
+- **投放屏模式（kiosk）**：终端自带的控制台加 `?surface=kiosk` 即变大按钮大字的触摸界面，带独立播控条，适合电视、车机、床头屏；普通界面样式零变化。
+- **安卓遥控壳（新）**：`android-remote/` 工程把手机变成遥控器——镜像手机的媒体键/耳机线控，直连服务端播放接口；本地脚本构建，暂不走应用商店。
+- **质量底线**：1,026 项前端守卫用例、Go 契约测试与 109 个真实浏览器场景全绿；前端构建产物逐字节可复现，CI 每次重建都会比对防篡改。
 
 **English**
 
-- **Unified front-end foundation (`frontend/`)**: a new workspace and build pipeline — design tokens have one source (`packages/tokens/tokens.json`) feeding both console and site token blocks, `steps-core` publishes runtime assets byte-for-byte, and `build.mjs --idempotent` plus a CI drift gate pin the committed-generated-assets strategy; `.gitattributes` pins LF across the pipeline.
-- **ApiCore request layer**: every console request rides one module. Repeat GETs send `If-None-Match` and a 304 returns the same parsed object (zero body, zero re-parse); play-tier sessions are hard-blocked from all admin endpoints before fetch, with the block list mirroring the server's route registry under a two-way drift test.
-- **Realtime layer**: a single SSE dispatcher pauses when the page hides, reconnects with capped backoff, and suspends event-attached polling while live. Measured over a 60-second admin window: −59% requests and −70% bytes versus the old build, with the degraded fallback byte-identical in shape to the old behavior.
-- **Spectrum engine extracted** into `frontend/packages/core/spectrum.js` — 696 verbatim lines out of app.js, seven host hooks, `retheme()` rebuilding LUTs while the waterfall history survives. Real-browser frame sampling matches the old engine within 0.1 ms (p95 0.30 ms).
-- **Lean first paint, lazy admin**: terminal and settings bundles now load on demand (placeholder + retry cards), five screens are island-ized with the classic assets retired, and i18n splits into boot/admin blocks; synchronous first-paint payload drops 464.9 → 298.3 KB gz (−36%) with DOM contracts and precache coverage unchanged.
-- **Terminals**: the agent console gains a `?surface=kiosk` TV/touch surface with its own transport panel and zero default-surface leakage; new `android-remote/` Capacitor shell mirrors MediaSession and drives playback endpoints directly, with a local build script.
-- **Cache & regression**: `CACHE_VERSION` is recomputed by content fingerprint; 1,026 node guard tests (incl. agent 42), Go web/api suites, a byte-stable 17-artifact build, zero dead keys and Playwright 109 passed / 1 skipped are green, closing the three browser-side rechecks (304 reuse, admin request counts, spectrum frame cost).
+- **A faster, quieter console**: front-end code now lives in one shared module set, and the first load ships 36% less (464.9 → 298.3 KB gz). Pages stop re-asking the server "anything new?" on a timer — the server pushes changes instead; measured over a minute on the admin views, background requests drop ~59% and traffic ~70%. Re-opening the same list sends only "has it changed?", and unchanged answers cost zero bytes.
+- **Day/night and themes**: console and website share one set of design tokens, offering dark/light and three themes consistently.
+- **Stricter play access**: sessions signed in as "playback only" are blocked from every admin endpoint before a request leaves the browser, and the block list is kept line-by-line in sync with the server's routes — drift fails the tests.
+- **Spectrum canvas is its own module**: switching themes rebuilds colors without losing the waterfall history, and real-browser sampling shows per-frame cost on par with the old engine (p95 0.3 ms).
+- **Kiosk surface**: add `?surface=kiosk` to a terminal's console for a touch layout with big controls and its own transport bar — for TVs, car displays, bedside screens. The normal surface is untouched.
+- **New Android remote shell**: `android-remote/` turns a phone into a remote — it mirrors hardware media keys and drives the server's playback endpoints directly; built locally via script.
+- **Quality floor**: 1,026 front-end guard tests, Go contract suites and 109 real-browser scenarios are green; front-end build output is byte-for-byte reproducible and CI re-verifies it on every run.
 
 ## 1.19 — 2026-12-27
 
