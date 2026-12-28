@@ -43,6 +43,19 @@ const SITES = [
     bound: /versionParts\.all\s*\{\s*it\s+in\s+0\.\.([0-9]+)\s*\}\s*\)/,
   },
   {
+    // 遥控 APK（android-remote）加入阻断门——第二个 APK 若无同类门会静默不可升级：
+    // 它的 versionCode 同样由 gradle 从版本名算出，一旦有人把槽位改成 100 宽（或 10000 宽），
+    // 新包会算出"比已装包更旧"的号码，覆盖安装与 OTA 清单校验同时失效，而 APK 本身照样构建成功、
+    // CI 全绿——正是端点线在 1.0→1.07 上踩过的坑。锚定形状与 gradle 站逐字相同（Kotlin DSL 的
+    // require(... versionParts.all { it in 0..999 }) + val releaseVersionCode = ...），所以两条
+    // 正则直接复用；换语言/换写法（Groovy 的 `versionCode 1`）会立刻以 not found 失败而非默默放过。
+    id: "gradle-remote",
+    file: "android-remote/android/app/build.gradle.kts",
+    label: "remote APK build (releaseVersionCode)",
+    formula: /val\s+releaseVersionCode\s*=\s*versionParts\[0\]\s*\*\s*([0-9_]+)\s*\+\s*versionParts\[1\]\s*\*\s*([0-9_]+)/,
+    bound: /versionParts\.all\s*\{\s*it\s+in\s+0\.\.([0-9]+)\s*\}\s*\)/,
+  },
+  {
     id: "server-api",
     file: "internal/api/android_update.go",
     label: "server manifest validation",

@@ -1,0 +1,22 @@
+# npm 依赖：版本由 package.json + package-lock.json 钉住，不入库
+node_modules/
+
+# Gradle 中间产物（android/.gitignore 已含同类条目，这里补齐工程根视角，防止换个目录跑构建时漏网）
+.gradle/
+build/
+android/build/
+android/app/build/
+android/.gradle/
+
+# 构建机本地状态：SDK 绝对路径与签名描述文件，入库等于把口令和机器布局公开
+android/local.properties
+android/keystore.properties
+
+# 签名材料本体（发布流程在 D:\zhk-release-key 下保管，仓库永远不放）
+*.jks
+*.keystore
+
+# cap sync 生成的 web 产物与插件清单（源头是 www/ 与 capacitor.config.json）
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json

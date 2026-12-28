@@ -1,0 +1,18 @@
+{
+  "appId": "hk.zephyr.streamremote",
+  "appName": "Zephyr 遥控",
+  "webDir": "www",
+  "loggingBehavior": "production",
+  "android": {
+    "allowMixedContent": true,
+    "webContentsDebuggingEnabled": false,
+    "captureInput": false
+  },
+  "plugins": {
+    "MediaSessionMirror": {
+      "pollMs": 2000,
+      "mirrorMetadata": true,
+      "forwardMediaKeys": true
+    }
+  }
+}

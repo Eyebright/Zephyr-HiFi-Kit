@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zephyr 遥控</title>
+<!--
+  占位外壳（webDir = www）
+  ------------------------------------------------------------------
+  这个页面不是产品界面，只是"Capacitor 壳能起来、原生插件能调通"的最小可视证据。
+  scripts/build-android-remote.ps1 有两种注入方式，二者都会覆盖或绕开本页：
+
+    1) -ServerUrl http://<服务器>:8080
+       写进 capacitor.config.json 的 server.url，WebView 直接加载服务器控制台页
+       （internal/web/assets 那套经典脚本 + islands），本页不参与运行。
+    2) -ConsoleDir <目录>
+       把控制台首屏产物整份拷进 www/，做成随包离线的控制台副本。
+
+  本页保留的意义：不带任何参数裸构建时仍能装、仍能验证 MediaSessionMirror 插件
+  的 controller 镜像与按键转发通路。
+-->
+<style>
+  :root { color-scheme: light dark; --line: rgba(127,127,127,.35); }
+  body { margin: 0; padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+         font: 15px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 18px; opacity: .65; font-size: 13px; }
+  fieldset { border: 1px solid var(--line); border-radius: 12px; margin: 0 0 16px; padding: 12px 14px; }
+  legend { padding: 0 6px; font-size: 13px; opacity: .7; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { flex: 1 1 90px; padding: 12px 10px; font-size: 15px; border-radius: 10px;
+           border: 1px solid var(--line); background: transparent; color: inherit; }
+  button:active { transform: scale(.98); }
+  dl { margin: 0; display: grid; grid-template-columns: 92px 1fr; gap: 4px 10px; font-size: 14px; }
+  dt { opacity: .6; } dd { margin: 0; word-break: break-all; }
+  pre#log { background: rgba(127,127,127,.12); border-radius: 10px; padding: 10px;
+            font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; max-height: 34vh; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Zephyr 遥控</h1>
+<p class="hint">占位外壳 —— 正式构建会把控制台页注入进来（见 android-remote/README.md）。</p>
+
+<fieldset>
+  <legend>传输控制（经原生插件转发到服务器）</legend>
+  <div class="row">
+    <button data-act="prev">上一曲</button>
+    <button data-act="playPause">播放 / 暂停</button>
+    <button data-act="next">下一曲</button>
+    <button data-act="stop">停止</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>MediaSession controller 镜像</legend>
+  <dl>
+    <dt>会话</dt><dd id="session">—</dd>
+    <dt>曲名</dt><dd id="title">—</dd>
+    <dt>艺术家</dt><dd id="artist">—</dd>
+    <dt>状态</dt><dd id="state">—</dd>
+  </dl>
+  <div class="row" style="margin-top:10px">
+    <button id="refresh">读取一次</button>
+    <button id="keys">发一次 NEXT（模拟耳机键）</button>
+  </div>
+</fieldset>
+
+<pre id="log"></pre>
+
+<script>
+// 纯占位页也走同一套插件契约，方便裸构建时在 logcat 里核对参数与返回形状。
+// window.Capacitor 由原生 Bridge 注入；没有它（比如在桌面浏览器里打开）就静默降级。
+var log = document.getElementById('log');
+function note(msg) {
+  log.textContent = new Date().toLocaleTimeString() + '  ' + msg + '\n' + log.textContent;
+}
+function mirror() {
+  var cap = window.Capacitor;
+  if (!cap || !cap.Plugins || !cap.Plugins.MediaSessionMirror) {
+    note('MediaSessionMirror 未就绪（非 Capacitor 环境或插件未注册）');
+    return null;
+  }
+  return cap.Plugins.MediaSessionMirror;
+}
+function render(s) {
+  document.getElementById('session').textContent = s.hasActiveSession ? s.package : '无（端点未播放）';
+  document.getElementById('title').textContent = s.title || '—';
+  document.getElementById('artist').textContent = s.artist || '—';
+  document.getElementById('state').textContent = s.playbackState || '—';
+}
+document.querySelectorAll('button[data-act]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var p = mirror();
+    if (!p) return;
+    p.transport({ action: b.dataset.act })
+      .then(function (r) { note('transport ' + b.dataset.act + ' → ' + JSON.stringify(r)); })
+      .catch(function (e) { note('transport ' + b.dataset.act + ' 失败: ' + (e && e.message || e)); });
+  });
+});
+document.getElementById('refresh').addEventListener('click', function () {
+  var p = mirror();
+  if (!p) return;
+  p.getSnapshot().then(function (s) { render(s); note('snapshot ' + JSON.stringify(s)); })
+    .catch(function (e) { note('snapshot 失败: ' + (e && e.message || e)); });
+});
+document.getElementById('keys').addEventListener('click', function () {
+  var p = mirror();
+  if (!p) return;
+  p.forwardKey({ keycode: 87 /* KEYCODE_MEDIA_NEXT */ })
+    .then(function (r) { note('forwardKey → ' + JSON.stringify(r)); })
+    .catch(function (e) { note('forwardKey 失败: ' + (e && e.message || e)); });
+});
+// 原生侧 metadataChanged / 转发结果以事件形式回推
+var p0 = mirror();
+if (p0) {
+  if (p0.addListener) {
+    p0.addListener('session', function (s) { render(s); });
+    p0.addListener('action', function (r) { note('原生转发 ' + JSON.stringify(r)); });
+  }
+  p0.getSnapshot().then(render).catch(function () { /* 首次读取失败不算错，端点可能没在放 */ });
+}
+</script>
+</body>
+</html>

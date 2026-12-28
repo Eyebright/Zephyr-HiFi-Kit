@@ -1,0 +1,19 @@
+{
+  "name": "zephyr-remote",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zephyr 遥控 —— Capacitor 6 外壳，把服务器控制台页装进安卓 APK（与 android-endpoint 播放端点并存，只做 MediaSession controller 镜像，不抢会话）",
+  "main": "index.js",
+  "scripts": {
+    "build": "cap sync android",
+    "copy": "cap copy android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
