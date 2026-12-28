@@ -13,51 +13,55 @@ import (
 // itself as the dictionary key, so a missing entry silently ships simplified
 // Chinese text to every locale. CI runs the fuller catalog test with node; these
 // checks keep the contract verifiable from go test as well.
-func loadCatalog(t *testing.T, file string, variants, atLeast int, keyIsSource bool) (map[string][]string, []string) {
+// The settings catalog is split across the boot file and the lazy admin remainder
+// (阶段 D2b-2b), so catalog checks read both files as one merged dictionary.
+func loadCatalog(t *testing.T, files []string, variants, atLeast int, keyIsSource bool) (map[string][]string, []string) {
 	t.Helper()
-	src := readAsset(t, file)
 	// Catalogs key either by authored source text or by an API error code.
 	entry := regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)): (\[.*\]),?$`)
 	entries := map[string][]string{}
 	seen := map[string]int{}
 	var duplicates []string
-	for _, line := range strings.Split(src, "\n") {
-		parts := entry.FindStringSubmatch(line)
-		if parts == nil {
-			continue
-		}
-		key := parts[1]
-		if key == "" {
-			key = parts[2]
-		}
-		var texts []string
-		if err := json.Unmarshal([]byte(parts[3]), &texts); err != nil {
-			t.Fatalf("%s: unparsable entry %s: %v", file, key, err)
-		}
-		if len(texts) != variants {
-			t.Fatalf("%s: %s must carry %d translations", file, key, variants)
-		}
-		for _, text := range texts {
-			if strings.TrimSpace(text) == "" {
-				t.Fatalf("%s: empty translation for %s", file, key)
+	for _, file := range files {
+		src := readAsset(t, file)
+		for _, line := range strings.Split(src, "\n") {
+			parts := entry.FindStringSubmatch(line)
+			if parts == nil {
+				continue
 			}
-			// Only the settings catalog uses the source sentence as its key, so only
-			// there can interpolation parameters be compared against the key.
-			if keyIsSource {
-				if got, want := placeholders(text), placeholders(key); strings.Join(got, ",") != strings.Join(want, ",") {
-					t.Fatalf("%s: placeholders %v != %v for %s", file, got, want, key)
+			key := parts[1]
+			if key == "" {
+				key = parts[2]
+			}
+			var texts []string
+			if err := json.Unmarshal([]byte(parts[3]), &texts); err != nil {
+				t.Fatalf("%s: unparsable entry %s: %v", file, key, err)
+			}
+			if len(texts) != variants {
+				t.Fatalf("%s: %s must carry %d translations", file, key, variants)
+			}
+			for _, text := range texts {
+				if strings.TrimSpace(text) == "" {
+					t.Fatalf("%s: empty translation for %s", file, key)
+				}
+				// Only the settings catalog uses the source sentence as its key, so only
+				// there can interpolation parameters be compared against the key.
+				if keyIsSource {
+					if got, want := placeholders(text), placeholders(key); strings.Join(got, ",") != strings.Join(want, ",") {
+						t.Fatalf("%s: placeholders %v != %v for %s", file, got, want, key)
+					}
 				}
 			}
+			seen[key]++
+			if seen[key] == 2 {
+				duplicates = append(duplicates, key)
+			}
+			// JavaScript keeps the last literal, so the map does too.
+			entries[key] = texts
 		}
-		seen[key]++
-		if seen[key] == 2 {
-			duplicates = append(duplicates, key)
-		}
-		// JavaScript keeps the last literal, so the map does too.
-		entries[key] = texts
 	}
 	if len(entries) < atLeast {
-		t.Fatalf("%s: only %d entries parsed, the dictionary shape changed", file, len(entries))
+		t.Fatalf("%v: only %d entries parsed, the dictionary shape changed", files, len(entries))
 	}
 	return entries, duplicates
 }
@@ -129,7 +133,7 @@ var autoscanRetired = []string{
 // and the catalog keeps no orphan entries for them.
 func TestSettingsAutoScanHasNoGlobalCard(t *testing.T) {
 	code := readAsset(t, "settings.js")
-	settings, _ := loadCatalog(t, "i18n-settings.js", 2, 100, true)
+	settings, _ := loadCatalog(t, []string{"i18n-settings.js", "i18n-settings-admin.js"}, 2, 100, true)
 	for _, retired := range autoscanRetired {
 		if strings.Contains(code, retired) {
 			t.Errorf("settings.js still references the global scan card through %q", retired)
@@ -145,8 +149,8 @@ func TestSettingsAutoScanHasNoGlobalCard(t *testing.T) {
 // TestSettingsAutoScanIsTranslatedAndWired keeps the surviving catalog contract: the codes
 // the server can still answer, and the compatibility read that has no page entry point.
 func TestSettingsAutoScanIsTranslatedAndWired(t *testing.T) {
-	settings, settingsDuplicates := loadCatalog(t, "i18n-settings.js", 2, 100, true)
-	errorEntries, _ := loadCatalog(t, "i18n-errors.js", 3, 40, false)
+	settings, settingsDuplicates := loadCatalog(t, []string{"i18n-settings.js", "i18n-settings-admin.js"}, 2, 100, true)
+	errorEntries, _ := loadCatalog(t, []string{"i18n-errors.js"}, 3, 40, false)
 	code := readAsset(t, "settings.js")
 	for _, duplicate := range settingsDuplicates {
 		for _, literal := range autoscanStrings {

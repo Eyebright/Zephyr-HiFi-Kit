@@ -4,6 +4,12 @@ const I18n = (() => {
   const locales = ["zh-CN", "zh-TW", "en"];
   const preferences = ["server", "browser", ...locales];
   const catalog = new Map();
+  // 阶段 D2a (§6 单语 i18n ≤50KB): catalogue entries arrive in two shapes. The
+  // transitional trilingual files register arrays [zh-CN, zh-TW, en]; the
+  // per-language chunks /i18n/<locale>.js register locale maps. The boot script
+  // in index.html loads exactly one chunk synchronously; switching into a locale
+  // whose chunk is not on disk yet pulls it on demand (notify re-applies onload).
+  const loadedLocales = new Set();
   const storageKey = "zephyr-ui-language";
   const validLocale = value => (locales.includes(value) ? value : "");
   let preference = "server", defaultLocale = "zh-CN";
@@ -33,10 +39,24 @@ const I18n = (() => {
       catalog.set(namespace + "." + key, messages);
     }
   }
-  function t(key, params = {}) {
+  function registerLocale(locale, namespace, entries) {
+    loadedLocales.add(locale);
+    for (const [key, text] of Object.entries(entries)) {
+      const full = namespace + "." + key;
+      const current = catalog.get(full);
+      // A trilingual array already covers every locale; never downgrade it.
+      if (Array.isArray(current)) continue;
+      catalog.set(full, { ...(current || {}), [locale]: text });
+    }
+  }
+  function templateFor(key) {
     const messages = catalog.get(key);
-    const template = messages?.[locales.indexOf(currentLocale())] || messages?.[0] || key;
-    return template.replace(/\{(\w+)\}/g, (token, name) => Object.prototype.hasOwnProperty.call(params, name) ? String(params[name] ?? "") : token);
+    if (!messages) return key;
+    if (Array.isArray(messages)) return messages[locales.indexOf(currentLocale())] || messages[0] || key;
+    return messages[currentLocale()] || Object.values(messages)[0] || key;
+  }
+  function t(key, params = {}) {
+    return templateFor(key).replace(/\{(\w+)\}/g, (token, name) => Object.prototype.hasOwnProperty.call(params, name) ? String(params[name] ?? "") : token);
   }
   function apply(root = globalThis.document) {
     const doc = globalThis.document;
@@ -47,7 +67,23 @@ const I18n = (() => {
       for (const el of root.querySelectorAll("[data-i18n-" + attr + "]")) el.setAttribute(attr, t(el.getAttribute("data-i18n-" + attr)));
     }
   }
+  function ensureLocale(locale) {
+    // The boot chunk covers the first locale; anything else streams in on the
+    // first real use. vm harnesses stub createElement with inert fakes, so probe
+    // the whole injection path before claiming the locale as loaded.
+    if (loadedLocales.has(locale)) return;
+    const doc = globalThis.document;
+    if (!doc?.createElement || !doc.head?.appendChild) return;
+    const script = doc.createElement("script");
+    if (!script || typeof script.addEventListener !== "function") return;
+    loadedLocales.add(locale); // add first: duplicate calls must not double-inject
+    script.src = "/i18n/" + locale + ".js";
+    const previous = currentLocale();
+    script.addEventListener("load", () => notify(previous));
+    doc.head.appendChild(script);
+  }
   function notify(previousLocale) {
+    ensureLocale(currentLocale());
     apply();
     if (typeof globalThis.CustomEvent === "function") globalThis.document?.dispatchEvent?.(new CustomEvent("language-changed", {
       detail: { locale: currentLocale(), previousLocale, preference, defaultLocale }
@@ -120,10 +156,15 @@ const I18n = (() => {
     operationLog: ["操作日志", "操作記錄", "Activity"],
     requestFailed: ["请求失败", "請求失敗", "Request failed"],
     diagnostic: ["原始诊断：{detail}", "原始診斷：{detail}", "Original diagnostic: {detail}"],
-    mobilePlayNav: ["手机播放导航", "手機播放導覽", "Mobile playback navigation"]
+    mobilePlayNav: ["手机播放导航", "手機播放導覽", "Mobile playback navigation"],
+    theme: ["外观主题", "外觀主題", "Appearance theme"],
+    themeAuto: ["跟随系统", "跟隨系統", "Follow system"],
+    themeLight: ["浅色主题", "淺色主題", "Light theme"],
+    themeDark: ["深色主题", "深色主題", "Dark theme"]
   });
   return {
-    register, t, apply, setPreference, setDefault, message, detail, date,
+    register, registerLocale, t, apply, setPreference, setDefault, message, detail, date,
+    localeReady: locale => loadedLocales.has(locale),
     get locale() { return currentLocale(); },
     get preference() { return preference; },
     get defaultLocale() { return defaultLocale; },

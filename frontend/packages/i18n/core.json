@@ -1,0 +1,179 @@
+{
+  "domain": "core",
+  "file": "internal/web/assets/i18n.js",
+  "note": "engine body lives in i18n.js.tmpl; the @@CORE@@ line receives this register block (line-preserving; values are [zh-CN, zh-TW, en]) (A6)",
+  "trailingComma": false,
+  "lines": [
+    {
+      "indent": "    ",
+      "key": "title",
+      "values": [
+        "Zephyr HiFi Kit · 运维控制台",
+        "Zephyr HiFi Kit · 管理控制台",
+        "Zephyr HiFi Kit · Management Console"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "description",
+      "values": [
+        "Zephyr HiFi Kit（和风HiFi音乐播放套件）运维控制台 — 主页、音乐库、终端中心、设置与操作日志",
+        "Zephyr HiFi Kit（和風HiFi音樂播放套件）管理控制台 — 首頁、音樂庫、終端中心、設定與操作記錄",
+        "Zephyr HiFi Kit management console — Home, Library, Terminals, Settings and Activity"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "brand",
+      "values": [
+        "和风HiFi音乐播放套件",
+        "和風HiFi音樂播放套件",
+        "Your music, everywhere"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "closeNavigation",
+      "values": [
+        "关闭导航",
+        "關閉導覽",
+        "Close navigation"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "navigation",
+      "values": [
+        "主导航",
+        "主導覽",
+        "Main navigation"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "openNavigation",
+      "values": [
+        "打开主导航",
+        "開啟主導覽",
+        "Open navigation"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "searchPlaceholder",
+      "values": [
+        "搜索当前视图…（按 / 聚焦）",
+        "搜尋目前畫面…（按 / 聚焦）",
+        "Search this view… (press /)"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "search",
+      "values": [
+        "全局搜索",
+        "全域搜尋",
+        "Global search"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "connection",
+      "values": [
+        "服务器连接状态",
+        "伺服器連線狀態",
+        "Server connection"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "settings",
+      "values": [
+        "设置",
+        "設置",
+        "Settings"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "alerts",
+      "values": [
+        "消息中心",
+        "訊息中心",
+        "Messages"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "operationLog",
+      "values": [
+        "操作日志",
+        "操作記錄",
+        "Activity"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "requestFailed",
+      "values": [
+        "请求失败",
+        "請求失敗",
+        "Request failed"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "diagnostic",
+      "values": [
+        "原始诊断：{detail}",
+        "原始診斷：{detail}",
+        "Original diagnostic: {detail}"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "mobilePlayNav",
+      "values": [
+        "手机播放导航",
+        "手機播放導覽",
+        "Mobile playback navigation"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "theme",
+      "values": [
+        "外观主题",
+        "外觀主題",
+        "Appearance theme"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "themeAuto",
+      "values": [
+        "跟随系统",
+        "跟隨系統",
+        "Follow system"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "themeLight",
+      "values": [
+        "浅色主题",
+        "淺色主題",
+        "Light theme"
+      ]
+    },
+    {
+      "indent": "    ",
+      "key": "themeDark",
+      "values": [
+        "深色主题",
+        "深色主題",
+        "Dark theme"
+      ]
+    }
+  ]
+}

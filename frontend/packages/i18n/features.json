@@ -1,0 +1,6103 @@
+{
+  "domain": "features",
+  "file": "internal/web/assets/i18n-features.js",
+  "note": "single source for features copy (line-preserving; values are [zh-CN, zh-TW, en]). Step regenerates the file byte-for-byte (A6 transitional gate)",
+  "prefix": "\"use strict\";\n\nI18n.register(\"features\", {",
+  "suffix": "\n});\n",
+  "trailingComma": false,
+  "lines": [
+    {
+      "indent": "  ",
+      "key": "all",
+      "values": [
+        "全部",
+        "全部",
+        "All"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknown",
+      "values": [
+        "未知",
+        "未知",
+        "Unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unnamed",
+      "values": [
+        "未命名",
+        "未命名",
+        "Untitled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "refresh",
+      "values": [
+        "刷新",
+        "重新整理",
+        "Refresh"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "retry",
+      "values": [
+        "重试",
+        "重試",
+        "Retry"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "reload",
+      "values": [
+        "重新读取",
+        "重新讀取",
+        "Reload"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "search",
+      "values": [
+        "搜索",
+        "搜尋",
+        "Search"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "loading",
+      "values": [
+        "正在加载…",
+        "載入中…",
+        "Loading…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "loadFailed",
+      "values": [
+        "加载失败：{message}",
+        "載入失敗：{message}",
+        "Could not load: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "readFailed",
+      "values": [
+        "读取失败",
+        "讀取失敗",
+        "Could not read data"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "previousPage",
+      "values": [
+        "上一页",
+        "上一頁",
+        "Previous"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "nextPage",
+      "values": [
+        "下一页",
+        "下一頁",
+        "Next"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "page",
+      "values": [
+        "第 {page} / {pages} 页",
+        "第 {page} / {pages} 頁",
+        "Page {page} / {pages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "pageItems",
+      "values": [
+        "第 {page} / {pages} 页 · {count} 项",
+        "第 {page} / {pages} 頁 · {count} 項",
+        "Page {page} / {pages} · Items: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tracks",
+      "values": [
+        "曲目",
+        "曲目",
+        "Tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "albums",
+      "values": [
+        "专辑",
+        "專輯",
+        "Albums"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artists",
+      "values": [
+        "艺术家",
+        "藝人",
+        "Artists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "genres",
+      "values": [
+        "风格",
+        "曲風",
+        "Genres"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "years",
+      "values": [
+        "年份",
+        "年份",
+        "Years"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "composers",
+      "values": [
+        "作曲家",
+        "作曲家",
+        "Composers"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownTrack",
+      "values": [
+        "未知曲目",
+        "未知曲目",
+        "Unknown track"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownArtist",
+      "values": [
+        "未知艺术家",
+        "未知藝人",
+        "Unknown artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownAlbum",
+      "values": [
+        "未知专辑",
+        "未知專輯",
+        "Unknown album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownGenre",
+      "values": [
+        "未知风格",
+        "未知曲風",
+        "Unknown genre"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownComposer",
+      "values": [
+        "未知作曲家",
+        "未知作曲家",
+        "Unknown composer"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknownYear",
+      "values": [
+        "未知年份",
+        "未知年份",
+        "Unknown year"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "trackCount",
+      "values": [
+        "{count} 首",
+        "{count} 首",
+        "Tracks: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "albumCount",
+      "values": [
+        "{count} 张专辑",
+        "{count} 張專輯",
+        "Albums: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playlists",
+      "values": [
+        "播放列表",
+        "播放清單",
+        "Playlists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favorites",
+      "values": [
+        "我喜欢的",
+        "我的最愛",
+        "Favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "close",
+      "values": [
+        "关闭",
+        "關閉",
+        "Close"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "details",
+      "values": [
+        "详情",
+        "詳細資料",
+        "Details"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node",
+      "values": [
+        "终端",
+        "終端",
+        "Terminal"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "status",
+      "values": [
+        "状态",
+        "狀態",
+        "Status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "online",
+      "values": [
+        "在线",
+        "線上",
+        "Online"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "offline",
+      "values": [
+        "离线",
+        "離線",
+        "Offline"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playing",
+      "values": [
+        "播放中",
+        "播放中",
+        "Playing"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "done",
+      "values": [
+        "已完成",
+        "已完成",
+        "Completed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "failed",
+      "values": [
+        "失败",
+        "失敗",
+        "Failed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "active",
+      "values": [
+        "进行中",
+        "進行中",
+        "In progress"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "authorized",
+      "values": [
+        "已授权",
+        "已授權",
+        "Authorized"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unauthorized",
+      "values": [
+        "未授权",
+        "未授權",
+        "Unauthorized"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "notReported",
+      "values": [
+        "未上报",
+        "未回報",
+        "Not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "versionUnknown",
+      "values": [
+        "版本未知",
+        "版本未知",
+        "Unknown version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "versionNotReported",
+      "values": [
+        "版本未上报",
+        "版本未回報",
+        "Version not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "sourceNotReported",
+      "values": [
+        "来源未上报",
+        "來源未回報",
+        "Source not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "sourceSystem",
+      "values": [
+        "系统已有",
+        "系統既有",
+        "Pre-existing system service"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "sourceServer",
+      "values": [
+        "服务端下发",
+        "伺服器下發",
+        "Server-managed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "sourceUnknown",
+      "values": [
+        "来源未知",
+        "來源未知",
+        "Unknown source"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "installedServices",
+      "values": [
+        "已装服务",
+        "已安裝服務",
+        "Installed services"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "installUpdate",
+      "values": [
+        "安装 / 更新",
+        "安裝 / 更新",
+        "Install / update"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "installUpdateServices",
+      "values": [
+        "安装 / 更新服务",
+        "安裝 / 更新服務",
+        "Install / update services"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "taskRecords",
+      "values": [
+        "任务记录",
+        "工作紀錄",
+        "Task history"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "jobType",
+      "values": [
+        "部署作业",
+        "部署作業",
+        "Deployment jobs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "rolloutRecords",
+      "values": [
+        "灰度记录",
+        "分階段發布紀錄",
+        "Rollout history"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unassigned",
+      "values": [
+        "未分配",
+        "未指派",
+        "Unassigned"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "createdAt",
+      "values": [
+        "创建时间",
+        "建立時間",
+        "Created"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFolders",
+      "values": [
+        "文件目录",
+        "檔案目錄",
+        "Folders"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFolderUnavailable",
+      "values": [
+        "无法定位该专辑所在的文件夹",
+        "無法定位該專輯所在的資料夾",
+        "Cannot locate the folder for this album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveNote",
+      "values": [
+        "实时目录：内容直接来自音乐源，与扫描进度无关；百度网盘未入库音频可按需入库播放。",
+        "即時目錄：內容直接來自音樂來源，與掃描進度無關；百度網盤未入庫音訊可按需入庫播放。",
+        "Live directory: contents come straight from the source, independent of the scan; unscanned Baidu Netdisk audio can be catalogued and played on demand."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveEmpty",
+      "values": [
+        "这个目录没有子文件夹或音频文件。",
+        "這個目錄沒有子資料夾或音訊檔案。",
+        "This folder has no subfolders or audio files."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveLoaded",
+      "values": [
+        "已浏览 {count} 项",
+        "已瀏覽 {count} 項",
+        "{count} entries browsed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveRange",
+      "values": [
+        "第 {from}–{to} 项",
+        "第 {from}–{to} 項",
+        "Entries {from}–{to}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveMore",
+      "values": [
+        "加载更多",
+        "載入更多",
+        "Load more"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveUnindexed",
+      "values": [
+        "未入库 · 扫描后可播放",
+        "未入庫 · 掃描後可播放",
+        "Not catalogued yet · playable after the scan"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveUnindexedOnDemand",
+      "values": [
+        "未入库 · 可点击或勾选按需入库播放",
+        "未入庫 · 可點擊或勾選按需入庫播放",
+        "Not catalogued yet · click or select to catalogue and play on demand"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveIndexing",
+      "values": [
+        "正在按需入库所选音频…",
+        "正在按需入庫所選音訊…",
+        "Cataloguing selected audio on demand…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveIndexPartial",
+      "values": [
+        "已按需入库 {ok} 首，{failed} 项失败",
+        "已按需入庫 {ok} 首，{failed} 項失敗",
+        "Catalogued {ok} tracks on demand; {failed} items failed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveIndexFailed",
+      "values": [
+        "按需入库失败，所选音频无法读取",
+        "按需入庫失敗，所選音訊無法讀取",
+        "On-demand cataloguing failed; the selected audio could not be read"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveIndexTruncated",
+      "values": [
+        "所选文件夹内容超过单次上限，仅处理了 {count} 首",
+        "所選資料夾內容超過單次上限，僅處理了 {count} 首",
+        "The selected folders exceeded the per-request limit; only {count} tracks were handled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libLiveNoAudio",
+      "values": [
+        "所选位置没有可入库的音频文件",
+        "所選位置沒有可入庫的音訊檔案",
+        "No audio files to catalogue in the selection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNameAlbums",
+      "values": [
+        "名字 / 相关专辑",
+        "名稱 / 相關專輯",
+        "Name / related albums"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libArtistName",
+      "values": [
+        "艺术家名字",
+        "藝人名稱",
+        "Artist name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumArtist",
+      "values": [
+        "专辑 / 艺术家",
+        "專輯 / 藝人",
+        "Album / artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumName",
+      "values": [
+        "专辑名",
+        "專輯名稱",
+        "Album name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAllMetadata",
+      "values": [
+        "全部标签",
+        "所有標籤",
+        "All tags"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTrackName",
+      "values": [
+        "曲目名",
+        "曲目名稱",
+        "Track title"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFilePath",
+      "values": [
+        "文件路径",
+        "檔案路徑",
+        "File path"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libGenreName",
+      "values": [
+        "风格名称",
+        "曲風名稱",
+        "Genre name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libDecadeYear",
+      "values": [
+        "年代 / 年份",
+        "年代 / 年份",
+        "Decade / year"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libComposerName",
+      "values": [
+        "作曲家名字",
+        "作曲家姓名",
+        "Composer name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFolderPath",
+      "values": [
+        "目录 / 文件路径",
+        "目錄 / 檔案路徑",
+        "Folder / file path"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTitle",
+      "values": [
+        "音乐库",
+        "音樂庫",
+        "Music library"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabAlbums",
+      "values": [
+        "专辑",
+        "專輯",
+        "Albums"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabArtists",
+      "values": [
+        "艺术家",
+        "藝術家",
+        "Artists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabTracks",
+      "values": [
+        "曲目",
+        "曲目",
+        "Tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabGenres",
+      "values": [
+        "风格",
+        "風格",
+        "Genres"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabYears",
+      "values": [
+        "年份",
+        "年份",
+        "Years"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabComposers",
+      "values": [
+        "作曲家",
+        "作曲家",
+        "Composers"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabFolders",
+      "values": [
+        "文件夹",
+        "資料夾",
+        "Folders"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabFavorites",
+      "values": [
+        "我喜欢的",
+        "我喜歡的",
+        "Favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTabPlaylists",
+      "values": [
+        "播放列表",
+        "播放清單",
+        "Playlists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSearchToggle",
+      "values": [
+        "展开搜索",
+        "展開搜尋",
+        "Show search"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFavoritesNote",
+      "values": [
+        "曲目和专辑分别收藏，保存在服务端；文件不可用时仍保留收藏。",
+        "曲目與專輯分別收藏，儲存於伺服器；檔案無法使用時仍保留收藏。",
+        "Tracks and albums are saved separately on the server. Favorites remain saved even when files are unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPlaylistsNote",
+      "values": [
+        "播放列表保存在服务端，可跨终端推送。",
+        "播放清單儲存於伺服器，可推送至不同終端。",
+        "Playlists are saved on the server and can be sent to any terminal."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libBrowsePath",
+      "values": [
+        "浏览路径",
+        "瀏覽路徑",
+        "Browse path"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSearchScope",
+      "values": [
+        "搜索范围",
+        "搜尋範圍",
+        "Search in"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libYearPlaceholder",
+      "values": [
+        "如 1980、1985 或 1980–1989",
+        "例如 1980、1985 或 1980–1989",
+        "e.g. 1980, 1985 or 1980–1989"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSearchPlaceholder",
+      "values": [
+        "搜索当前分类…",
+        "搜尋目前分類…",
+        "Search this category…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSearch",
+      "values": [
+        "搜索音乐库",
+        "搜尋音樂庫",
+        "Search music library"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSort",
+      "values": [
+        "排序",
+        "排序",
+        "Sort"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSortLabel",
+      "values": [
+        "曲库排序",
+        "音樂庫排序",
+        "Library sort order"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libName",
+      "values": [
+        "名称",
+        "名稱",
+        "Name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAdded",
+      "values": [
+        "添加时间",
+        "加入時間",
+        "Date added"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libDuration",
+      "values": [
+        "时长",
+        "長度",
+        "Duration"
+      ]
+    },
+    {
+      "comment": "  // One album group can span two music sources — the same release indexed from the"
+    },
+    {
+      "comment": "  // NAS and the cloud, or two releases that share a title. The card and the album"
+    },
+    {
+      "comment": "  // page both say so, so a bigger number is an explanation rather than a miscount."
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumSourcesCount",
+      "values": [
+        "{count} 个来源",
+        "{count} 個來源",
+        "{count} sources"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumSourcesLead",
+      "values": [
+        "{count} 个来源：",
+        "{count} 個來源：",
+        "Across {count} sources: "
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumSourceItem",
+      "values": [
+        "{source} {count} 首",
+        "{source} {count} 首",
+        "{source} {count} tracks"
+      ]
+    },
+    {
+      "comment": "  // Timestamped duplicates (tracks.dup_of) stay out of every track count; the album"
+    },
+    {
+      "comment": "  // page names how many it left out and lets the operator see them on request."
+    },
+    {
+      "indent": "  ",
+      "key": "libCopiesHidden",
+      "values": [
+        "另有 {count} 个时间戳副本未计入曲目数",
+        "另有 {count} 個時間戳副本未計入曲目數",
+        "Plus {count} timestamped duplicates not counted"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCopiesShown",
+      "values": [
+        "已显示 {count} 个时间戳副本",
+        "已顯示 {count} 個時間戳副本",
+        "Showing {count} timestamped duplicates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCopiesShow",
+      "values": [
+        "显示副本",
+        "顯示副本",
+        "Show duplicates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCopiesHide",
+      "values": [
+        "隐藏副本",
+        "隱藏副本",
+        "Hide duplicates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCopyBadge",
+      "values": [
+        "副本",
+        "副本",
+        "Duplicate"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCopyTitle",
+      "values": [
+        "同一目录里另一份带下载时间戳的文件，内容相同，不计入曲目数。",
+        "同一目錄裡另一份帶下載時間戳的檔案，內容相同，不計入曲目數。",
+        "The same file again in this folder under a download stamp; it is not counted as a track."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "plyDisc",
+      "values": [
+        "碟片",
+        "碟片",
+        "Disc"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "plyAudioSpec",
+      "values": [
+        "音质",
+        "音質",
+        "Audio"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dtsDisc",
+      "values": [
+        "DTS 环绕碟：文件头写的是 PCM，实际是环绕码流，播放时由服务器解码并降混为立体声。",
+        "DTS 環繞光碟：檔案頭寫的是 PCM，實際是環繞碼流，播放時由伺服器解碼並降混為立體聲。",
+        "A DTS surround disc: the file header claims PCM but the payload is a surround bitstream, so the server decodes it and downmixes to stereo."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "outputFallbackMark",
+      "values": [
+        "回落输出",
+        "回落輸出",
+        "Plug fallback"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "seekingMark",
+      "values": [
+        "正在跳转…",
+        "正在跳轉…",
+        "Seeking…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "outputFallback",
+      "values": [
+        "ALSA 直出（hw）打开失败，终端已回落到 {device} 继续出声：采样格式由 ALSA plug 层转换，不是硬件位完美直通。",
+        "ALSA 直出（hw）開啟失敗，終端已回落到 {device} 繼續發聲：取樣格式由 ALSA plug 層轉換，不是硬體位完美直通。",
+        "The strict ALSA (hw) output failed to open, so the terminal fell back to {device}: the ALSA plug layer converts the sample format, so this is not a bit-perfect hardware path."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libArtist",
+      "values": [
+        "艺术家",
+        "藝人",
+        "Artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPlays",
+      "values": [
+        "播放次数",
+        "播放次數",
+        "Play count"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPlaysCount",
+      "values": [
+        "{count} 次播放",
+        "{count} 次播放",
+        "{count} plays"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libRandom",
+      "values": [
+        "随机",
+        "隨機",
+        "Shuffle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libReshuffle",
+      "values": [
+        "重新随机",
+        "重新隨機",
+        "Reshuffle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libDirection",
+      "values": [
+        "切换排序方向",
+        "切換排序方向",
+        "Toggle sort direction"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAscending",
+      "values": [
+        "升序 ↑",
+        "遞增 ↑",
+        "Ascending ↑"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libDescending",
+      "values": [
+        "降序 ↓",
+        "遞減 ↓",
+        "Descending ↓"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libArtistMode",
+      "values": [
+        "艺术家口径",
+        "藝人分類依據",
+        "Artist grouping"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumArtistMode",
+      "values": [
+        "专辑艺术家",
+        "專輯藝人",
+        "Album artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTrackArtistMode",
+      "values": [
+        "曲目艺术家",
+        "曲目藝人",
+        "Track artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libRecursive",
+      "values": [
+        "搜索子目录",
+        "搜尋子目錄",
+        "Search subfolders"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libInitials",
+      "values": [
+        "艺术家首字母",
+        "藝人名稱首字母",
+        "Artist initials"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libArtistIndexNote",
+      "values": [
+        "按首字母瓦片检索；点击字母或艺术家图标筛选，搜索支持拼音和姓名。",
+        "依首字母磚檢索；點字母或藝術家圖示篩選，搜尋支援拼音與姓名。",
+        "Browse by initial tiles; tap a letter or artist tile to filter. Search accepts pinyin and names."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libComposerIndexNote",
+      "values": [
+        "按首字母瓦片检索；点击字母或作曲家图标筛选，搜索支持拼音和姓名。",
+        "依首字母磚檢索；點字母或作曲家圖示篩選，搜尋支援拼音與姓名。",
+        "Browse by initial tiles; tap a letter or composer tile to filter. Search accepts pinyin and names."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libComposerTotal",
+      "values": [
+        "{count} 位作曲家 · 匹配 {matched} 位",
+        "{count} 位作曲家 · 匹配 {matched} 位",
+        "{count} composers · {matched} matched"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libGenreTotal",
+      "values": [
+        "{count} 个风格 · 匹配 {matched} 个",
+        "{count} 個曲風 · 匹配 {matched} 個",
+        "{count} genres · {matched} matched"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoGenres",
+      "values": [
+        "没有匹配的风格",
+        "沒有符合的曲風",
+        "No matching genres"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libGenreIndexNote",
+      "values": [
+        "按首字母瓦片检索；点击字母或风格图标筛选，搜索支持拼音和名称。",
+        "依首字母磚檢索；點字母或曲風圖示篩選，搜尋支援拼音與名稱。",
+        "Browse by initial tiles; tap a letter or genre tile to filter. Search accepts pinyin and names."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoComposers",
+      "values": [
+        "没有匹配的作曲家",
+        "沒有符合的作曲家",
+        "No matching composers"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libArtistTotal",
+      "values": [
+        "{count} 位艺术家 · 匹配 {matched} 位",
+        "{count} 位藝術家 · 匹配 {matched} 位",
+        "{count} artists · {matched} matched"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoArtists",
+      "values": [
+        "没有匹配的艺术家",
+        "沒有符合的藝術家",
+        "No matching artists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPageRange",
+      "values": [
+        "第 {from}–{to} 条 / 共 {total} 条",
+        "第 {from}–{to} 條 / 共 {total} 條",
+        "{from}–{to} of {total}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "firstPage",
+      "values": [
+        "首页",
+        "首頁",
+        "First"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "lastPage",
+      "values": [
+        "末页",
+        "末頁",
+        "Last"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "pageNumber",
+      "values": [
+        "第",
+        "第",
+        "Page"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "pageOf",
+      "values": [
+        "/ {pages} 页",
+        "/ {pages} 頁",
+        "/ {pages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "jumpToPage",
+      "values": [
+        "跳转",
+        "跳轉",
+        "Go"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libYearsNote",
+      "values": [
+        "按十年年代分组，点击时间段查看专辑；缺失年份单列为“未知年份”。",
+        "依十年年代分組，點選時段查看專輯；缺少年份的項目另列為「未知年份」。",
+        "Grouped by decade. Select a period to view albums; missing years are grouped under “Unknown year”."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAllToPlaylist",
+      "values": [
+        "全部结果加入列表",
+        "將所有結果加入清單",
+        "Add all results to playlist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAllPush",
+      "values": [
+        "全部结果推送 / 排队",
+        "推送所有結果 / 加入佇列",
+        "Send / queue all results"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectAlbum",
+      "values": [
+        "选择专辑",
+        "選擇專輯",
+        "Select album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectedAlbums",
+      "values": [
+        "已选 {count} 张专辑",
+        "已選 {count} 張專輯",
+        "{count} albums selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectedAlbumsTracks",
+      "values": [
+        "已选 {albums} 张专辑 · {tracks} 首曲目",
+        "已選 {albums} 張專輯 · {tracks} 首曲目",
+        "{albums} albums · {tracks} tracks selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumsSelectedFiltered",
+      "values": [
+        "已按筛选选中 {count} 张专辑",
+        "已依篩選選取 {count} 張專輯",
+        "{count} filtered albums selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNewPlaylist",
+      "values": [
+        "新建播放列表",
+        "新增播放清單",
+        "New playlist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoPlaylists",
+      "values": [
+        "还没有匹配的播放列表",
+        "沒有符合的播放清單",
+        "No matching playlists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libTotal",
+      "values": [
+        "{count} 项 · {tracks} 首曲目（批量操作包含全部页，仅选择可解码曲目）",
+        "{count} 項 · {tracks} 首曲目（批次操作涵蓋所有頁面，僅選取可解碼曲目）",
+        "Items: {count} · Tracks: {tracks} (bulk actions include all pages and only decodable tracks)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoMusic",
+      "values": [
+        "没有匹配的音乐；可调整搜索，或到设置中添加音乐文件夹并扫描。",
+        "沒有符合的音樂；請調整搜尋條件，或至設定新增音樂資料夾並掃描。",
+        "No matching music. Adjust your search, or add and scan a music folder in Settings."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libFolderSettings",
+      "values": [
+        "音乐文件夹设置",
+        "音樂資料夾設定",
+        "Music folder settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAddPlaylist",
+      "values": [
+        "加入播放列表",
+        "加入播放清單",
+        "Add to playlist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAddPlaylistShort",
+      "values": [
+        "加列表",
+        "加入清單",
+        "Add to playlist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPush",
+      "values": [
+        "推送 / 排队",
+        "推送 / 加入佇列",
+        "Send / queue"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPushShort",
+      "values": [
+        "推送",
+        "推送",
+        "Send"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libNoDecodable",
+      "values": [
+        "没有可解码的匹配曲目",
+        "沒有符合條件且可解碼的曲目",
+        "No matching decodable tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAllResults",
+      "values": [
+        "全部匹配结果",
+        "所有符合的結果",
+        "All matching results"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favLikeCurrent",
+      "values": [
+        "喜欢当前曲目",
+        "將目前曲目加入最愛",
+        "Like current track"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favUnlikeCurrent",
+      "values": [
+        "取消喜欢当前曲目",
+        "將目前曲目移出最愛",
+        "Unlike current track"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favStartPlayback",
+      "values": [
+        "开始播放曲库曲目后可收藏",
+        "開始播放音樂庫曲目後即可收藏",
+        "Play a library track to add it to favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favAlbumOptions",
+      "values": [
+        "专辑收藏选项",
+        "專輯收藏選項",
+        "Album favorite options"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSaveAlbumCurrent",
+      "values": [
+        "收藏当前专辑",
+        "收藏目前專輯",
+        "Save current album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favRemoveAlbumCurrent",
+      "values": [
+        "取消收藏当前专辑",
+        "取消收藏目前專輯",
+        "Unsave current album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favView",
+      "values": [
+        "查看我喜欢的音乐",
+        "查看我的最愛音樂",
+        "View my favorite music"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSaving",
+      "values": [
+        "正在保存…",
+        "儲存中…",
+        "Saving…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favReadingState",
+      "values": [
+        "正在读取收藏状态…",
+        "正在讀取收藏狀態…",
+        "Loading favorite status…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favIncompleteState",
+      "values": [
+        "收藏状态不完整",
+        "收藏狀態不完整",
+        "Incomplete favorite status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favNotInLibrary",
+      "values": [
+        "当前曲目不在曲库中，不能收藏",
+        "目前曲目不在音樂庫中，無法收藏",
+        "This track is not in the library and cannot be saved"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favStateFailed",
+      "values": [
+        "收藏状态读取失败，稍后自动重试",
+        "無法讀取收藏狀態，稍後會自動重試",
+        "Could not load favorite status; retrying shortly"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favUnconfirmed",
+      "values": [
+        "未确认收藏已保存，请刷新后重试",
+        "無法確認收藏已儲存，請重新整理後再試",
+        "Could not confirm the favorite was saved. Refresh and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favTrackSaved",
+      "values": [
+        "已加入我喜欢的曲目",
+        "已加入最愛曲目",
+        "Added to favorite tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favAlbumSaved",
+      "values": [
+        "已加入我喜欢的专辑",
+        "已加入最愛專輯",
+        "Added to favorite albums"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favRemoved",
+      "values": [
+        "已取消收藏",
+        "已取消收藏",
+        "Removed from favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSaveFailed",
+      "values": [
+        "收藏未保存，请重试",
+        "收藏未儲存，請重試",
+        "Favorite not saved. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSaveAlbum",
+      "values": [
+        "收藏专辑",
+        "收藏專輯",
+        "Save album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favRemoveAlbum",
+      "values": [
+        "取消收藏专辑",
+        "取消收藏專輯",
+        "Unsave album"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favTrackMarked",
+      "values": [
+        "已收藏曲目",
+        "已收藏曲目",
+        "Favorite track"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "relatedAlbums",
+      "values": [
+        "相似专辑",
+        "相似專輯",
+        "Similar albums"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favLateNight",
+      "values": [
+        "夜深了",
+        "夜深了",
+        "Hello, night owl"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favMorning",
+      "values": [
+        "早上好",
+        "早安",
+        "Good morning"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favAfternoon",
+      "values": [
+        "下午好",
+        "午安",
+        "Good afternoon"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favEvening",
+      "values": [
+        "晚上好",
+        "晚安",
+        "Good evening"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favGreeting",
+      "values": [
+        "{greeting}，{name}",
+        "{greeting}，{name}",
+        "{greeting}, {name}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favHome",
+      "values": [
+        "主页",
+        "首頁",
+        "Home"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favNamedMusic",
+      "values": [
+        "{name} 喜欢的音乐",
+        "{name} 的最愛音樂",
+        "{name}’s favorite music"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favMusic",
+      "values": [
+        "我喜欢的音乐",
+        "我的最愛音樂",
+        "My favorite music"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favTypes",
+      "values": [
+        "收藏类型",
+        "收藏類型",
+        "Favorite type"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favViewAll",
+      "values": [
+        "查看全部",
+        "查看全部",
+        "View all"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favLoading",
+      "values": [
+        "正在读取喜欢的音乐…",
+        "正在讀取最愛音樂…",
+        "Loading favorite music…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favEmptyTracks",
+      "values": [
+        "播放时点亮爱心，把喜欢的曲目留在这里。",
+        "播放時點選愛心，將喜愛的曲目留在這裡。",
+        "Tap the heart during playback to save your favorite tracks here."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favEmptyAlbums",
+      "values": [
+        "在专辑页面或播放栏菜单中收藏整张专辑。",
+        "在專輯頁面或播放列選單中收藏整張專輯。",
+        "Save an entire album from its page or the playback bar menu."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favIncompleteResponse",
+      "values": [
+        "收藏响应不完整",
+        "收藏回應不完整",
+        "Incomplete favorites response"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favPreviewFailed",
+      "values": [
+        "喜欢的音乐暂时无法读取，不影响其他播放功能。",
+        "暫時無法讀取最愛音樂，不影響其他播放功能。",
+        "Favorite music is temporarily unavailable. Other playback features are unaffected."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favAlbumDetail",
+      "values": [
+        "{artist} · {count} 首",
+        "{artist} · {count} 首",
+        "{artist} · Tracks: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favTrackDetail",
+      "values": [
+        "{artist} · {album}",
+        "{artist} · {album}",
+        "{artist} · {album}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favMissing",
+      "values": [
+        "文件不可用 · 收藏仍保留",
+        "檔案無法使用 · 收藏仍保留",
+        "File unavailable · Favorite retained"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favNoDecodable",
+      "values": [
+        "当前无可解码曲目",
+        "目前沒有可解碼曲目",
+        "No decodable tracks available"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favPlayLabel",
+      "values": [
+        "播放或排队 {title}",
+        "播放或加入佇列：{title}",
+        "Play or queue {title}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favRemoveLabel",
+      "values": [
+        "取消收藏 {title}",
+        "取消收藏 {title}",
+        "Remove {title} from favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favLoadFailed",
+      "values": [
+        "收藏读取失败：{message}",
+        "讀取收藏失敗：{message}",
+        "Could not load favorites: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSearch",
+      "values": [
+        "搜索收藏",
+        "搜尋收藏",
+        "Search favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favSearchPlaceholder",
+      "values": [
+        "曲目、专辑或艺术家",
+        "曲目、專輯或藝人",
+        "Track, album or artist"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favCount",
+      "values": [
+        "{count} 项收藏",
+        "{count} 項收藏",
+        "Favorites: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favNoMatches",
+      "values": [
+        "没有匹配的收藏",
+        "沒有符合的收藏",
+        "No matching favorites"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favEmpty",
+      "values": [
+        "还没有收藏，播放时点亮爱心或收藏整张专辑。",
+        "尚無收藏，請在播放時點選愛心或收藏整張專輯。",
+        "No favorites yet. Tap the heart during playback or save an entire album."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favNoPlayable",
+      "values": [
+        "收藏仍保留，但当前没有可播放文件",
+        "收藏仍保留，但目前沒有可播放的檔案",
+        "Favorite retained, but no playable files are currently available"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favPushAll",
+      "values": [
+        "推送播放",
+        "推送播放",
+        "Push play"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favPushAllLabel",
+      "values": [
+        "我喜欢的 · {count} 首",
+        "我喜歡的 · {count} 首",
+        "Favorites · {count} tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favPushEmpty",
+      "values": [
+        "没有可推送播放的收藏曲目",
+        "沒有可推送播放的收藏曲目",
+        "No playable favorites to push"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favReadTrackFailed",
+      "values": [
+        "无法读取收藏曲目",
+        "無法讀取收藏曲目",
+        "Could not load the favorite track"
+      ]
+    },
+    {
+      "comment": "  // The host row's default alias renders as this, so the machine the server runs on is"
+    },
+    {
+      "comment": "  // named in the page language rather than in whatever Chinese text the row was created with."
+    },
+    {
+      "indent": "  ",
+      "key": "tcLocalAudioNode",
+      "values": [
+        "本机音频",
+        "本機音訊",
+        "Local audio"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLocalPlayback",
+      "values": [
+        "服务端本机播放",
+        "伺服器本機播放",
+        "Server-local playback"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLocalNote",
+      "values": [
+        "播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。本机没有终端代理：系统信息、网络诊断与软件包检查由服务端进程直接读取，系统变更不代执行。",
+        "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。本機沒有終端代理：系統資訊、網路診斷與軟體套件檢查由伺服器程序直接讀取，系統變更不會代為執行。",
+        "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent: system info, network diagnostics and the package check are read by the server process itself, and system changes are never applied on your behalf."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAdvanced",
+      "values": [
+        "高级维护",
+        "進階維護",
+        "Advanced maintenance"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcWorkspace",
+      "values": [
+        "音频设备工作区",
+        "音訊裝置工作區",
+        "Audio devices workspace"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAdd",
+      "values": [
+        "SSH 添加终端",
+        "SSH 新增終端",
+        "Add terminal via SSH"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAuthHostMissing",
+      "values": [
+        "遥控授权列表界面尚未加载，请刷新页面。",
+        "遙控授權列表介面尚未載入，請重新整理頁面。",
+        "The remote controller list has not loaded. Refresh the page."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryFound",
+      "values": [
+        "发现 {count} 台已运行、待认领的终端",
+        "發現 {count} 臺已執行、待認領的終端",
+        "Running agents awaiting claim: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryLoading",
+      "values": [
+        "正在查找待认领终端…",
+        "正在尋找待認領終端…",
+        "Looking for agents awaiting claim…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryLoadFailed",
+      "values": [
+        "待认领终端读取失败：{message}",
+        "待認領終端讀取失敗：{message}",
+        "Could not load claimable agents: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryInvalid",
+      "values": [
+        "发现列表响应不完整",
+        "探索清單回應不完整",
+        "Incomplete discovery list response"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryFingerprint",
+      "values": [
+        "指纹",
+        "指紋",
+        "Fingerprint"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryArch",
+      "values": [
+        "架构",
+        "架構",
+        "Architecture"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryAdd",
+      "values": [
+        "认领已运行终端",
+        "認領已執行終端",
+        "Claim running agent"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryIgnore",
+      "values": [
+        "忽略",
+        "忽略",
+        "Ignore"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryIgnoreHint",
+      "values": [
+        "忽略此终端 24 小时",
+        "忽略此終端 24 小時",
+        "Ignore this terminal for 24 hours"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryAdded",
+      "values": [
+        "已认领，等待首次心跳",
+        "已認領，等待首次心跳",
+        "Claimed; waiting for the first heartbeat"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryIgnored",
+      "values": [
+        "已忽略 24 小时",
+        "已忽略 24 小時",
+        "Ignored for 24 hours"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDiscoveryActionFailed",
+      "values": [
+        "操作失败，可重试：{message}",
+        "操作失敗，可重試：{message}",
+        "Action failed; you can retry: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkTitle",
+      "values": [
+        "网络播放设备（UPnP / DLNA、AirPlay）",
+        "網路播放裝置（UPnP / DLNA、AirPlay）",
+        "Network playback devices (UPnP / DLNA, AirPlay)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkFound",
+      "values": [
+        "网络播放设备 · {count} 台无法推流",
+        "網路播放裝置 · {count} 臺無法推流",
+        "Network playback devices · {count} cannot stream"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkLoading",
+      "values": [
+        "正在列出局域网内的推流设备…",
+        "正在列出區域網路內的推流裝置…",
+        "Listing stream devices on this network…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkLoadFailed",
+      "values": [
+        "网络设备读取失败：{message}",
+        "網路裝置讀取失敗：{message}",
+        "Could not read network devices: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkSearch",
+      "values": [
+        "重新搜索",
+        "重新搜尋",
+        "Search again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkSearching",
+      "values": [
+        "正在搜索…",
+        "正在搜尋…",
+        "Searching…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkIgnore",
+      "values": [
+        "忽略",
+        "忽略",
+        "Ignore"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkIgnoreHint",
+      "values": [
+        "忽略此设备 24 小时",
+        "忽略此裝置 24 小時",
+        "Ignore this device for 24 hours"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkIgnored",
+      "values": [
+        "已忽略 24 小时",
+        "已忽略 24 小時",
+        "Ignored for 24 hours"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkForget",
+      "values": [
+        "移除",
+        "移除",
+        "Remove"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkForgetHint",
+      "values": [
+        "停止其播放并删除队列与 DSP 设置",
+        "停止其播放並刪除佇列與 DSP 設定",
+        "Stops its playback and deletes its queue and DSP settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkForgetTitle",
+      "values": [
+        "移除网络设备",
+        "移除網路裝置",
+        "Remove network device"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkForgetMsg",
+      "values": [
+        "移除 {name} 后，其队列、音量和 DSP 设置一并删除，播放历史保留。",
+        "移除 {name} 後，其佇列、音量和 DSP 設定一併刪除，播放記錄保留。",
+        "Removing {name} deletes its queue, volume and DSP settings. Play history is kept."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkForgotten",
+      "values": [
+        "已移除",
+        "已移除",
+        "Removed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkActionFailed",
+      "values": [
+        "操作失败，可重试：{message}",
+        "操作失敗，可重試：{message}",
+        "Action failed; you can retry: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkKindDLNA",
+      "values": [
+        "DLNA",
+        "DLNA",
+        "DLNA"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkKindAirPlay",
+      "values": [
+        "AirPlay",
+        "AirPlay",
+        "AirPlay"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkReasonUndrivable",
+      "values": [
+        "未同时提供播放与音量控制，不能作为播放输出",
+        "未同時提供播放與音量控制，不能作為播放輸出",
+        "Offers no combined playback and volume control, so it cannot be an output"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkStream",
+      "values": [
+        "推流地址 {address}，设备需能访问该地址",
+        "推流地址 {address}，裝置需能存取該地址",
+        "Stream address {address}; devices must be able to reach it"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkMaxRate",
+      "values": [
+        "最高 {rate} Hz",
+        "最高 {rate} Hz",
+        "Up to {rate} Hz"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkGapless",
+      "values": [
+        "无缝播放",
+        "無縫播放",
+        "Gapless"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetworkReasonNoStream",
+      "values": [
+        "广播未给出可推流的端口，不能作为播放输出",
+        "廣播未給出可推流的連接埠，不能作為播放輸出",
+        "Its advertisement never resolved to a streamable port, so it cannot be an output"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayReasonPlatform",
+      "values": [
+        "AirPlay 输出仅在 Linux 服务端可用，本服务器无法驱动音箱",
+        "AirPlay 輸出僅在 Linux 伺服器可用，本伺服器無法驅動音箱",
+        "AirPlay output needs a Linux server; this server cannot drive a speaker"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayReasonMissing",
+      "values": [
+        "服务端缺少 AirPlay 推流组件，音箱可以列出但无法播放",
+        "伺服器缺少 AirPlay 推流元件，音箱可以列出但無法播放",
+        "The AirPlay streaming component is missing, so speakers are listed but cannot play"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayReasonOld",
+      "values": [
+        "AirPlay 组件版本过旧，请更新服务端后重试",
+        "AirPlay 元件版本過舊，請更新伺服器後重試",
+        "The AirPlay component is too old; update the server and try again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayReasonUnusable",
+      "values": [
+        "AirPlay 组件无法运行，音箱暂不能播放",
+        "AirPlay 元件無法執行，音箱暫時無法播放",
+        "The AirPlay component cannot run, so speakers cannot play yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayReasonDisabled",
+      "values": [
+        "服务端未启用 AirPlay 输出",
+        "伺服器未啟用 AirPlay 輸出",
+        "This server has no AirPlay output enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPaired",
+      "values": [
+        "已配对",
+        "已配對",
+        "Paired"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairedLegacy",
+      "values": [
+        "已配对（传统）",
+        "已配對（傳統）",
+        "Paired (legacy)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordSet",
+      "values": [
+        "已存密码",
+        "已存密碼",
+        "Passcode stored"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordNeeded",
+      "values": [
+        "需要密码",
+        "需要密碼",
+        "Passcode required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPair",
+      "values": [
+        "配对",
+        "配對",
+        "Pair"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayRepair",
+      "values": [
+        "重新配对",
+        "重新配對",
+        "Re-pair"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPassword",
+      "values": [
+        "输入密码",
+        "輸入密碼",
+        "Passcode"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayUnpair",
+      "values": [
+        "取消配对",
+        "取消配對",
+        "Unpair"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairTitle",
+      "values": [
+        "配对 {name}",
+        "配對 {name}",
+        "Pair {name}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairStarting",
+      "values": [
+        "正在启动配对流程…",
+        "正在啟動配對流程…",
+        "Starting the pairing session…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairWaiting",
+      "values": [
+        "请输入音箱屏幕上显示的四位配对码",
+        "請輸入音箱螢幕上顯示的四位配對碼",
+        "Enter the four-digit code shown on the speaker"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairDone",
+      "values": [
+        "配对完成，可在播放设备管理中启用",
+        "配對完成，可在播放裝置管理中啟用",
+        "Paired; switch it on under playback devices"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairFailed",
+      "values": [
+        "配对未成功，可重新发起",
+        "配對未成功，可重新發起",
+        "Pairing did not finish; start it again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairCancel",
+      "values": [
+        "停止配对",
+        "停止配對",
+        "Stop pairing"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPairCancelled",
+      "values": [
+        "已停止配对",
+        "已停止配對",
+        "Pairing stopped"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPinLabel",
+      "values": [
+        "配对码",
+        "配對碼",
+        "Pairing code"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPinHint",
+      "values": [
+        "四位数字",
+        "四位數字",
+        "Four digits"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPinSend",
+      "values": [
+        "提交配对码",
+        "提交配對碼",
+        "Send code"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPinRequired",
+      "values": [
+        "请先输入音箱显示的配对码",
+        "請先輸入音箱顯示的配對碼",
+        "Enter the code the speaker is showing"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordTitle",
+      "values": [
+        "AirPlay 密码 · {name}",
+        "AirPlay 密碼 · {name}",
+        "AirPlay passcode · {name}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordLabel",
+      "values": [
+        "密码",
+        "密碼",
+        "Passcode"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordHint",
+      "values": [
+        "留空表示清除",
+        "留空表示清除",
+        "Leave empty to clear"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordHelp",
+      "values": [
+        "密码只在推流时发给音箱，界面不会回显。音箱的「设置 - AirPlay - 密码」可查看。",
+        "密碼只在推流時送往音箱，介面不會回現。音箱的「設定 - AirPlay - 密碼」可查看。",
+        "The passcode is sent to the speaker only when streaming and never shown back. The receiver shows it under Settings - AirPlay - Passcode."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordSaved",
+      "values": [
+        "密码已保存",
+        "密碼已儲存",
+        "Passcode saved"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayPasswordCleared",
+      "values": [
+        "已清除密码",
+        "已清除密碼",
+        "Passcode cleared"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayUnpairTitle",
+      "values": [
+        "取消配对",
+        "取消配對",
+        "Unpair speaker"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayUnpairMsg",
+      "values": [
+        "取消 {name} 的配对后需重新在音箱上确认才能播放，已存密码一并清除。",
+        "取消 {name} 的配對後需重新在音箱上確認才能播放，已存密碼一併清除。",
+        "Unpairing {name} means confirming on the speaker again before it can play. A stored passcode is cleared too."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayUnpaired",
+      "values": [
+        "已取消配对",
+        "已取消配對",
+        "Unpaired"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompat",
+      "values": [
+        "兼容模式",
+        "兼容模式",
+        "Compatibility mode"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompatOn",
+      "values": [
+        "兼容模式已开",
+        "兼容模式已開",
+        "Compatibility mode on"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompatHint",
+      "values": [
+        "针对拒绝标准 RAOP 投送的第三方音箱：改用带 Apple 质询的 AirPlay 1 加密握手。自下一次播放生效，不打断正在播放的曲目。",
+        "針對拒絕標準 RAOP 推送的第三方音箱：改用帶有 Apple 質詢的 AirPlay 1 加密握手。自下一次播放生效，不打斷正在播放的曲目。",
+        "For third-party speakers that reject standard RAOP: use the encrypted AirPlay 1 handshake with an Apple challenge. Applies from the next play; the current track is not interrupted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompatNative",
+      "values": [
+        "原生 AirPlay 2 音箱无需兼容模式",
+        "原生 AirPlay 2 音箱無需兼容模式",
+        "Native AirPlay 2 speakers do not need compatibility mode"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompatEnabled",
+      "values": [
+        "已开启兼容模式",
+        "已開啟兼容模式",
+        "Compatibility mode enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAirPlayCompatDisabled",
+      "values": [
+        "已关闭兼容模式",
+        "已關閉兼容模式",
+        "Compatibility mode disabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNodesRefreshFailed",
+      "values": [
+        "终端列表刷新失败，未更新此前数据：{message}",
+        "終端清單重新整理失敗，先前資料未更新：{message}",
+        "Could not refresh terminals; previous data retained: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRecordsRefreshFailed",
+      "values": [
+        "{name}刷新失败，以下可能包含旧记录：{message}",
+        "{name}重新整理失敗，以下可能包含舊紀錄：{message}",
+        "Could not refresh {name}; records below may be outdated: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSessionUnavailable",
+      "values": [
+        "管理员会话状态暂不可用，管理操作需重新验证。",
+        "暫時無法取得管理員工作階段狀態，管理操作須重新驗證。",
+        "Administrator session status is unavailable. Management actions require verification."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAppsReadFailed",
+      "values": [
+        "应用上报读取失败",
+        "應用程式回報讀取失敗",
+        "Could not read application reports"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcCommandsRefreshFailed",
+      "values": [
+        "{name}：命令记录刷新失败，未更新此前结果",
+        "{name}：命令紀錄重新整理失敗，先前結果未更新",
+        "{name}: could not refresh command history; previous results retained"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcReadOnly",
+      "values": [
+        "只读浏览 · 安装与维护需要管理员登录",
+        "唯讀瀏覽 · 安裝與維護需要管理員登入",
+        "Read-only · Administrator sign-in required to install or maintain services"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLoginSettings",
+      "values": [
+        "前往设置登录",
+        "前往設定登入",
+        "Sign in via Settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSeats",
+      "values": [
+        "授权 {count} / {seats} 台",
+        "已授權 {count} / {seats} 台",
+        "Authorized terminals: {count} / {seats}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSeatsExpires",
+      "values": [
+        " · 到期 {date}",
+        " · 到期 {date}",
+        " · expires {date}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLicenseSettings",
+      "values": [
+        "前往设置管理",
+        "前往設定管理",
+        "Manage in Settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLicenseUnread",
+      "values": [
+        "授权状态未读取",
+        "尚未讀取授權狀態",
+        "License status not loaded"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSelected",
+      "values": [
+        "已选 {count} 台",
+        "已選取 {count} 台",
+        "Selected terminals: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSelectedHidden",
+      "values": [
+        "已选 {count} 台（{hidden} 台不在当前筛选中）",
+        "已選取 {count} 台（{hidden} 台不在目前篩選結果中）",
+        "Selected terminals: {count} ({hidden} outside the current filter)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcMore",
+      "values": [
+        "更多操作",
+        "更多操作",
+        "More actions"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcBulkAuth",
+      "values": [
+        "批量授权",
+        "批次授權",
+        "Authorize selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcBulkRevoke",
+      "values": [
+        "批量撤销授权",
+        "批次撤銷授權",
+        "Revoke selected authorizations"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcBulkDelete",
+      "values": [
+        "批量注销",
+        "批次取消註冊",
+        "Unregister selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDelete",
+      "values": [
+        "删除终端",
+        "刪除終端",
+        "Delete endpoint"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDeleteTitle",
+      "values": [
+        "删除终端",
+        "刪除終端",
+        "Delete endpoint"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDeleteMsg",
+      "values": [
+        "将注销终端「{name}」并移除其播放设备登记。播放中的终端会被拒绝；删除后可在提示中撤销。",
+        "將取消終端「{name}」註冊並移除其播放裝置登記。播放中的終端會被拒絕；刪除後可在提示中撤銷。",
+        "Unregister endpoint “{name}” and remove its playback device registrations. Playing endpoints are rejected; you can undo from the notification."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcClearSelection",
+      "values": [
+        "取消选择",
+        "取消選取",
+        "Clear selection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoServices",
+      "values": [
+        "未检测到已装服务",
+        "未偵測到已安裝服務",
+        "No installed services detected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcServiceCounts",
+      "values": [
+        "{installed} 项已安装 · {running} 项运行中",
+        "已安裝 {installed} 項 · 執行中 {running} 項",
+        "Installed: {installed} · Running: {running}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcInstallUnknown",
+      "values": [
+        "安装状态未知",
+        "安裝狀態未知",
+        "Installation status unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHistoryStatus",
+      "values": [
+        "历史上报 · {status}",
+        "歷史回報 · {status}",
+        "Historical report · {status}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNodeNotOnline",
+      "values": [
+        "终端未在线",
+        "終端不在線上",
+        "Terminal is not online"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLiveNotLoaded",
+      "values": [
+        "实时状态未获取",
+        "尚未取得即時狀態",
+        "Live status unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLiveLogin",
+      "values": [
+        "实时检测需登录",
+        "即時偵測需要登入",
+        "Sign in for live detection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLatestFailed",
+      "values": [
+        "最近任务失败",
+        "最近的工作失敗",
+        "Latest task failed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTasksNotSynced",
+      "values": [
+        "任务状态未完全同步",
+        "工作狀態尚未完全同步",
+        "Task status not fully synced"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentNotLoaded",
+      "values": [
+        "Agent 更新状态未获取",
+        "尚未取得 Agent 更新狀態",
+        "Agent update status unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoPending",
+      "values": [
+        "无待处理任务",
+        "沒有待處理工作",
+        "No pending tasks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSelectNode",
+      "values": [
+        "选择 {name}",
+        "選取 {name}",
+        "Select {name}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcIPNotReported",
+      "values": [
+        "IP 未上报",
+        "IP 未回報",
+        "IP not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcIdle",
+      "values": [
+        "空闲",
+        "閒置",
+        "Idle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPlaybackUnknown",
+      "values": [
+        "播放状态未知",
+        "播放狀態未知",
+        "Playback status unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLoadingNodes",
+      "values": [
+        "正在读取终端…",
+        "正在讀取終端…",
+        "Loading terminals…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoMatches",
+      "values": [
+        "没有匹配的终端",
+        "沒有符合的終端",
+        "No matching terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNodesUnavailable",
+      "values": [
+        "终端数据不可用，请重新读取",
+        "無法取得終端資料，請重新讀取",
+        "Terminal data unavailable. Please reload."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoNodes",
+      "values": [
+        "还没有终端，添加终端后即可安装服务",
+        "尚無終端，新增終端後即可安裝服務",
+        "No terminals yet. Add a terminal to install services."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSelectAll",
+      "values": [
+        "选择当前筛选的全部终端",
+        "選取目前篩選結果中的所有終端",
+        "Select all filtered terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcConnectionPlayback",
+      "values": [
+        "连接 / 播放",
+        "連線 / 播放",
+        "Connection / playback"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTaskLicense",
+      "values": [
+        "任务 / 授权",
+        "工作 / 授權",
+        "Tasks / authorization"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcActions",
+      "values": [
+        "操作",
+        "操作",
+        "Actions"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDeploy",
+      "values": [
+        "部署",
+        "部署",
+        "Deploy"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcJobReason",
+      "values": [
+        "服务端说明",
+        "伺服器說明",
+        "Server-reported detail"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTemplateUnrecorded",
+      "values": [
+        "模板未记录",
+        "範本未記錄",
+        "Template not recorded"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVersionUnrecorded",
+      "values": [
+        "（版本未记录）",
+        "（版本未記錄）",
+        " (version not recorded)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcJobTitle",
+      "values": [
+        "{kind} · {template}{version}",
+        "{kind} · {template}{version}",
+        "{kind} · {template}{version}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAwaitingReport",
+      "values": [
+        "待回报",
+        "等待回報",
+        "Awaiting report"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcResultUnknown",
+      "values": [
+        "结果未知",
+        "結果未知",
+        "Result unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAwaitingAdvance",
+      "values": [
+        "待推进",
+        "等待推進",
+        "Awaiting advancement"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcStateUnknown",
+      "values": [
+        "状态未知",
+        "狀態未知",
+        "Status unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRingCount",
+      "values": [
+        "{template} · {count} 个环",
+        "{template} · {count} 個環",
+        "{template} · Rings: {count}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAllNodes",
+      "values": [
+        "全部终端",
+        "所有終端",
+        "All terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcType",
+      "values": [
+        "类型",
+        "類型",
+        "Type"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAllTypes",
+      "values": [
+        "全部类型",
+        "所有類型",
+        "All types"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAPTType",
+      "values": [
+        "APT 服务 / 源",
+        "APT 服務 / 套件來源",
+        "APT services / sources"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSystemType",
+      "values": [
+        "系统维护 / 诊断",
+        "系統維護 / 診斷",
+        "System maintenance / diagnostics"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentType",
+      "values": [
+        "Agent 更新",
+        "Agent 更新",
+        "Agent updates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRolloutType",
+      "values": [
+        "灰度发布",
+        "分階段發布",
+        "Staged rollouts"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAllStates",
+      "values": [
+        "全部状态",
+        "所有狀態",
+        "All statuses"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPending",
+      "values": [
+        "待处理 / 待回报",
+        "待處理 / 等待回報",
+        "Pending / awaiting report"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcWaitingIdle",
+      "values": [
+        "等待空闲",
+        "等待閒置",
+        "Waiting for idle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAttention",
+      "values": [
+        "挂起 / 中断 / 未知",
+        "暫停 / 中斷 / 未知",
+        "Suspended / interrupted / unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTaskFilter",
+      "values": [
+        "任务{field}",
+        "工作{field}",
+        "Task {field}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPersistentNote",
+      "values": [
+        "服务器持久记录 · 待回报不代表正在执行",
+        "伺服器永久保存紀錄 · 等待回報不代表正在執行",
+        "Persistent server records · Awaiting a report does not mean execution is in progress"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLoadingTasks",
+      "values": [
+        "正在读取任务记录…",
+        "正在讀取工作紀錄…",
+        "Loading task history…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTask",
+      "values": [
+        "任务",
+        "工作",
+        "Task"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRecord",
+      "values": [
+        "记录",
+        "紀錄",
+        "Record"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDetailsLogs",
+      "values": [
+        "详情 / 日志",
+        "詳細資料 / 日誌",
+        "Details / logs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoTasksPartial",
+      "values": [
+        "当前没有可显示的记录；部分数据读取失败",
+        "目前沒有可顯示的紀錄；部分資料讀取失敗",
+        "No records to display; some data could not be loaded"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoTasks",
+      "values": [
+        "没有匹配的任务记录",
+        "沒有符合的工作紀錄",
+        "No matching task records"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTaskPages",
+      "values": [
+        "{count} 条记录 · 第 {page} / {pages} 页",
+        "{count} 筆紀錄 · 第 {page} / {pages} 頁",
+        "Records: {count} · Page {page} / {pages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTaskID",
+      "values": [
+        "任务 ID",
+        "工作 ID",
+        "Task ID"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPendingWarning",
+      "values": [
+        "服务器已保存命令，尚未收到完成回报；不能据此判断终端是否正在执行。请先核实记录，不要重复下发。",
+        "伺服器已儲存命令，尚未收到完成回報；無法據此判斷終端是否正在執行。請先核對紀錄，勿重複下發。",
+        "The server saved the command but has not received a completion report. This does not indicate whether the terminal is executing it. Verify the records before sending it again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcFinishedAt",
+      "values": [
+        "结束时间",
+        "結束時間",
+        "Finished"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcParameters",
+      "values": [
+        "参数",
+        "參數",
+        "Parameters"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcExecutionLogs",
+      "values": [
+        "执行日志",
+        "執行日誌",
+        "Execution logs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoLogs",
+      "values": [
+        "尚无日志回报",
+        "尚無日誌回報",
+        "No logs reported yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcResultData",
+      "values": [
+        "结果数据",
+        "結果資料",
+        "Result data"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRingRecords",
+      "values": [
+        "逐环记录 · {detail}",
+        "逐環紀錄 · {detail}",
+        "Ring history · {detail}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRingNodes",
+      "values": [
+        "终端：{nodes}",
+        "終端：{nodes}",
+        "Terminals: {nodes}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcJobLink",
+      "values": [
+        "作业 {id}",
+        "作業 {id}",
+        "Job {id}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoJobs",
+      "values": [
+        "尚无作业",
+        "尚無作業",
+        "No jobs yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcBackTasks",
+      "values": [
+        "返回任务记录",
+        "返回工作紀錄",
+        "Back to task history"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNodeDetailsFailed",
+      "values": [
+        "终端详情读取失败：{message}",
+        "終端詳細資料讀取失敗：{message}",
+        "Could not load terminal details: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNodeDetails",
+      "values": [
+        "终端详情",
+        "終端詳細資料",
+        "Terminal details"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOverview",
+      "values": [
+        "概况",
+        "概況",
+        "Overview"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcMaintenance",
+      "values": [
+        "设备与维护",
+        "裝置與維護",
+        "Devices & maintenance"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOfflineWarning",
+      "values": [
+        "终端未在线 · 以下为最近上报数据，不能确认当前安装与运行状态。最近心跳 {time}",
+        "終端不在線上 · 以下為最近回報資料，無法確認目前安裝與執行狀態。最近心跳：{time}",
+        "Terminal is not online · The data below is from its latest report and cannot confirm current installation or runtime status. Last heartbeat: {time}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcInstalledNote",
+      "values": [
+        "只展示已安装服务。系统已有服务不自动接管、升级或卸载；安装与运行状态分别展示。",
+        "僅顯示已安裝服務。系統既有服務不會自動接管、升級或解除安裝；安裝與執行狀態分別顯示。",
+        "Only installed services are shown. Pre-existing system services are not automatically managed, upgraded or removed. Installation and runtime status are shown separately."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcServiceVersion",
+      "values": [
+        "服务 / 版本",
+        "服務 / 版本",
+        "Service / version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSource",
+      "values": [
+        "来源",
+        "來源",
+        "Source"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRuntimeStatus",
+      "values": [
+        "运行状态",
+        "執行狀態",
+        "Runtime status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcProtocolNotReported",
+      "values": [
+        "协议未上报",
+        "協定未回報",
+        "Protocol not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRunning",
+      "values": [
+        "运行中",
+        "執行中",
+        "Running"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNotRunning",
+      "values": [
+        "未运行",
+        "未執行",
+        "Not running"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoAudioServices",
+      "values": [
+        "当前未检测到已装音频服务",
+        "目前未偵測到已安裝音訊服務",
+        "No installed audio services detected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLiveUnavailable",
+      "values": [
+        "实时检测不可用，下方仅为服务端保存的历史上报，不代表当前状态。",
+        "即時偵測無法使用，以下僅為伺服器儲存的歷史回報，不代表目前狀態。",
+        "Live detection is unavailable. Only historical reports saved on the server are shown below; they do not indicate current status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLiveUnavailableLogin",
+      "values": [
+        "实时检测不可用（需要管理员登录），下方仅为服务端保存的历史上报，不代表当前状态。",
+        "即時偵測無法使用（需要管理員登入），以下僅為伺服器儲存的歷史回報，不代表目前狀態。",
+        "Live detection is unavailable (administrator sign-in required). Only historical reports saved on the server are shown below; they do not indicate current status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcReportedApp",
+      "values": [
+        "上报应用",
+        "回報的應用程式",
+        "Reported application"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVersion",
+      "values": [
+        "版本",
+        "版本",
+        "Version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcCurrentStatus",
+      "values": [
+        "当前状态",
+        "目前狀態",
+        "Current status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHistoryFailed",
+      "values": [
+        "历史上报读取失败",
+        "歷史回報讀取失敗",
+        "Could not load historical reports"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoHistory",
+      "values": [
+        "暂无历史上报，安装状态未知",
+        "尚無歷史回報，安裝狀態未知",
+        "No historical reports; installation status unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevicesProtection",
+      "values": [
+        "设备与播放保护",
+        "裝置與播放保護",
+        "Devices & playback protection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDACHolder",
+      "values": [
+        "DAC 占用",
+        "DAC 使用者",
+        "DAC holder"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoHolder",
+      "values": [
+        "未报告占用",
+        "未回報占用情形",
+        "No holder reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcProtection",
+      "values": [
+        "播放保护",
+        "播放保護",
+        "Playback protection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcEnabled",
+      "values": [
+        "已开启",
+        "已啟用",
+        "Enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDisabled",
+      "values": [
+        "未开启",
+        "未啟用",
+        "Disabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPlayDevices",
+      "values": [
+        "播放设备",
+        "播放裝置",
+        "Playback devices"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevActivate",
+      "values": [
+        "激活为播放设备",
+        "啟用為播放裝置",
+        "Activate as playback device"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevPlayPending",
+      "values": [
+        "等待该设备的播放状态",
+        "等待該裝置的播放狀態",
+        "Waiting for this device's playback status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevRename",
+      "values": [
+        "自定义名称",
+        "自訂名稱",
+        "Custom name"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevRenamed",
+      "values": [
+        "设备名称已保存。",
+        "裝置名稱已儲存。",
+        "Device name saved."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevAbsent",
+      "values": [
+        "未上报",
+        "未回報",
+        "Not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevDisabled",
+      "values": [
+        "未启用",
+        "未啟用",
+        "Disabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevReady",
+      "values": [
+        "可播放",
+        "可播放",
+        "Playable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevEQ",
+      "values": [
+        "EQ 已启用",
+        "EQ 已啟用",
+        "EQ on"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDsdMode",
+      "values": [
+        "DSD 输出",
+        "DSD 輸出",
+        "DSD output"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDsdPcm",
+      "values": [
+        "PCM 转换",
+        "PCM 轉換",
+        "PCM convert"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDsdDop",
+      "values": [
+        "DoP 直通",
+        "DoP 直通",
+        "DoP native"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevsNotLoaded",
+      "values": [
+        "设备清单未加载。",
+        "裝置清單未載入。",
+        "Device list not loaded."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoDevs",
+      "values": [
+        "暂无登记设备。",
+        "暫無登記裝置。",
+        "No registered devices."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDevsManagedNote",
+      "values": [
+        "播放设备的激活与命名在终端列表行内管理；此处仅显示占用与播放保护。",
+        "播放裝置的啟用與命名在終端列表列內管理；此處僅顯示占用與播放保護。",
+        "Activation and naming of playback devices live in the terminal list rows; only occupancy and play protection are shown here."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcEditConfig",
+      "values": [
+        "编辑配置与保护",
+        "編輯設定與保護",
+        "Edit configuration & protection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSystemMaintenance",
+      "values": [
+        "系统维护",
+        "系統維護",
+        "System maintenance"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAutoOSUpdate",
+      "values": [
+        "自动系统更新",
+        "自動系統更新",
+        "Automatic system updates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOn",
+      "values": [
+        "开启",
+        "開啟",
+        "On"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOff",
+      "values": [
+        "关闭",
+        "關閉",
+        "Off"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOSWindow",
+      "values": [
+        "系统更新窗口",
+        "系統更新時段",
+        "System update window"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNotSet",
+      "values": [
+        "未设置",
+        "未設定",
+        "Not set"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentVersion",
+      "values": [
+        "Agent 版本",
+        "Agent 版本",
+        "Agent version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTargetVersion",
+      "values": [
+        "目标版本",
+        "目標版本",
+        "Target version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcBuildFlavor",
+      "values": [
+        "构建类型",
+        "建置類型",
+        "Build flavor"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcFlavorAudio",
+      "values": [
+        "音频版（ALSA 播放）",
+        "音訊版（ALSA 播放）",
+        "Audio build (ALSA playback)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcFlavorManagement",
+      "values": [
+        "管理版（不含 ALSA 播放）",
+        "管理版（不含 ALSA 播放）",
+        "Management build (no ALSA playback)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpToDate",
+      "values": [
+        "已是最新版本",
+        "已是最新版本",
+        "Up to date"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgrade",
+      "values": [
+        "升级 Agent",
+        "升級 Agent",
+        "Upgrade Agent"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeAll",
+      "values": [
+        "全部升级",
+        "全部升級",
+        "Upgrade all"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeSelected",
+      "values": [
+        "升级所选 Agent",
+        "升級所選 Agent",
+        "Upgrade selected Agents"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradePlaying",
+      "values": [
+        "播放中，空闲后可升级",
+        "播放中，閒置後可升級",
+        "Playing — upgrade when idle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeConfirm",
+      "values": [
+        "将 {name} 从 {current} 升级到 {target}（{flavor}）。终端会自动下载、校验并重启 Agent；正在播放的终端会等待空闲。是否继续？",
+        "將 {name} 從 {current} 升級至 {target}（{flavor}）。終端會自動下載、校驗並重新啟動 Agent；播放中的終端會等待閒置。是否繼續？",
+        "Upgrade {name} from {current} to {target} ({flavor}). The terminal downloads, verifies, and restarts the Agent automatically; playing terminals wait for idle. Continue?"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeStarted",
+      "values": [
+        "{name} 已开始升级到 {version}",
+        "{name} 已開始升級至 {version}",
+        "{name} started upgrading to {version}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeFailed",
+      "values": [
+        "升级下发失败：{message}",
+        "升級下發失敗：{message}",
+        "Could not start the upgrade: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpgradeAgentNote",
+      "values": [
+        "服务端按终端构建类型选择安装包；升级期间播放保护仍生效。",
+        "伺服器依終端建置類型選擇安裝套件；升級期間播放保護仍然有效。",
+        "The server selects the package that matches the terminal's build flavor; playback protection still applies during upgrades."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUpdatesNote",
+      "values": [
+        "系统软件包升级与终端 Agent 更新为两条独立流程；可在终端列表直接升级 Agent。",
+        "系統套件升級與終端 Agent 更新是兩個獨立流程；可於終端清單直接升級 Agent。",
+        "System package upgrades and terminal Agent updates are separate workflows; Agents can be upgraded directly from the terminal list."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcOSPackages",
+      "values": [
+        "系统软件包更新",
+        "系統套件更新",
+        "System package updates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNetwork",
+      "values": [
+        "网络诊断",
+        "網路診斷",
+        "Network diagnostics"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentLogs",
+      "values": [
+        "取日志",
+        "取日誌",
+        "Fetch logs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentLogsTitle",
+      "values": [
+        "终端日志",
+        "終端日誌",
+        "Terminal logs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsIntro",
+      "values": [
+        "获取该终端最近 500 行 Agent 日志（journalctl），输出中的密钥与令牌片段已打码。",
+        "取得該終端最近 500 行 Agent 日誌（journalctl），輸出中的金鑰與令牌片段已遮蔽。",
+        "Fetch the last 500 lines of the Agent journal (journalctl). Secret and token fragments in the output are redacted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsRunning",
+      "values": [
+        "正在获取终端日志…",
+        "正在取得終端日誌…",
+        "Fetching terminal logs…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsFetch",
+      "values": [
+        "重新获取",
+        "重新取得",
+        "Fetch again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsOk",
+      "values": [
+        "日志已获取",
+        "日誌已取得",
+        "Logs fetched"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsErr",
+      "values": [
+        "日志获取失败",
+        "日誌取得失敗",
+        "Failed to fetch logs"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsEmpty",
+      "values": [
+        "终端未返回日志内容。",
+        "終端未返回日誌內容。",
+        "The terminal returned no log output."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsUnsupported",
+      "values": [
+        "当前终端 Agent 版本不支持远程取日志，请升级 Agent 后重试。",
+        "目前終端 Agent 版本不支援遠端取日誌，請升級 Agent 後重試。",
+        "This terminal Agent version does not support remote log fetching. Upgrade the Agent and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsTimeout",
+      "values": [
+        "终端未在预期时间内返回日志，请稍后重试。",
+        "終端未在預期時間內返回日誌，請稍後重試。",
+        "The terminal did not return logs in time. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLogsRedacted",
+      "values": [
+        "密钥与令牌片段已打码。",
+        "金鑰與令牌片段已遮蔽。",
+        "Secret and token fragments are redacted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcReboot",
+      "values": [
+        "重启",
+        "重啟",
+        "Reboot"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcShutdown",
+      "values": [
+        "关机",
+        "關機",
+        "Shut down"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSuspend",
+      "values": [
+        "睡眠",
+        "睡眠",
+        "Suspend"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRebootConfirm",
+      "values": [
+        "将重启 {name}。服务端会先停止它正在播放的音频，再下发指令；重启期间它会短暂离线，随后自动回连。是否继续？",
+        "將重啟 {name}。伺服器會先停止它正在播放的音訊，再下達指令；重啟期間它會短暫離線，隨後自動重新連線。是否繼續？",
+        "Reboot {name}? The server stops its playback before sending the command; the machine goes offline briefly during the reboot and reconnects automatically. Continue?"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcShutdownConfirm",
+      "values": [
+        "将关闭 {name} 的电源。服务端会先停止它正在播放的音频；关机后需手动通电才能恢复，服务端无法远程开机。是否继续？",
+        "將關閉 {name} 的電源。伺服器會先停止它正在播放的音訊；關機後需手動通電才能恢復，伺服器無法遠端開機。是否繼續？",
+        "Power off {name}? The server stops its playback before sending the command. After shutdown the machine must be powered on manually — the server cannot turn it back on. Continue?"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSuspendConfirm",
+      "values": [
+        "将使 {name} 进入睡眠。服务端会先停止它正在播放的音频；唤醒后它会自动回连。是否继续？",
+        "將使 {name} 進入睡眠。伺服器會先停止它正在播放的音訊；喚醒後它會自動重新連線。是否繼續？",
+        "Suspend {name}? The server stops its playback before sending the command, and the machine reconnects by itself once it wakes. Continue?"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPowerSent",
+      "values": [
+        "已向 {name} 下发{action}指令",
+        "已向 {name} 下達{action}指令",
+        "Sent the {action} command to {name}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPowerFailed",
+      "values": [
+        "电源操作失败：{message}",
+        "電源操作失敗：{message}",
+        "Power action failed: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAdvancedActions",
+      "values": [
+        "高级操作",
+        "進階操作",
+        "Advanced actions"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNativeNote",
+      "values": [
+        "原生控制台提供设备侧能力；Agent 更新策略位于终端中心高级维护。",
+        "原生控制台提供裝置端功能；Agent 更新原則位於終端中心的進階維護。",
+        "The native console provides device-side functions. Agent update policy is under Advanced maintenance in the terminal center."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNativeConsole",
+      "values": [
+        "打开原生控制台",
+        "開啟原生控制台",
+        "Open native console"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcRevoke",
+      "values": [
+        "撤销授权",
+        "撤銷授權",
+        "Revoke authorization"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAuthorize",
+      "values": [
+        "授权终端",
+        "授權終端",
+        "Authorize terminal"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcConnection",
+      "values": [
+        "连接",
+        "連線",
+        "Connection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAuthorization",
+      "values": [
+        "授权",
+        "授權",
+        "Authorization"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSystemArch",
+      "values": [
+        "系统 / 架构",
+        "系統 / 架構",
+        "System / architecture"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcLastHeartbeat",
+      "values": [
+        "最近心跳",
+        "最近心跳",
+        "Last heartbeat"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcDesiredTemplate",
+      "values": [
+        "期望部署模板",
+        "預期部署範本",
+        "Desired deployment template"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUnbound",
+      "values": [
+        "未绑定",
+        "未綁定",
+        "Not bound"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcGroup",
+      "values": [
+        "分组",
+        "群組",
+        "Group"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcUngrouped",
+      "values": [
+        "未分组",
+        "未分組",
+        "Ungrouped"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNote",
+      "values": [
+        "备注",
+        "備註",
+        "Note"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPlayback",
+      "values": [
+        "播放概况",
+        "播放概況",
+        "Playback overview"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcNoPlayableDevices",
+      "values": [
+        "该终端暂无可用播放设备，请检查设备是否已启用、在线且已连接",
+        "該終端暫無可用播放裝置，請檢查裝置是否已啟用、線上且已連接",
+        "No available playback device on this terminal. Check that it is enabled, online and connected."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcResources",
+      "values": [
+        "最近上报资源",
+        "最近回報的資源用量",
+        "Latest reported resources"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrend",
+      "values": [
+        "7 天趋势",
+        "7 日趨勢",
+        "7-day trend"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrendLoading",
+      "values": [
+        "正在读取历史采样…",
+        "正在讀取歷史取樣…",
+        "Loading historical samples…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrendEmpty",
+      "values": [
+        "暂无历史采样，终端上线后每 5 分钟记一个点",
+        "暫無歷史取樣，終端上線後每 5 分鐘記一個點",
+        "No samples yet. An online terminal adds one every 5 minutes"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrendFailed",
+      "values": [
+        "历史读取失败：{message}",
+        "歷史讀取失敗：{message}",
+        "Could not load the history: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrendLogin",
+      "values": [
+        "登录管理员后可查看 7 天趋势",
+        "登入管理員後可查看 7 日趨勢",
+        "Sign in as an administrator to see the 7-day trend"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTrendNote",
+      "values": [
+        "{count} 个采样点 · {from} → {to}",
+        "{count} 個取樣點 · {from} → {to}",
+        "{count} samples · {from} → {to}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSystemLoad",
+      "values": [
+        "整机",
+        "整機",
+        "Whole system"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentLoad",
+      "values": [
+        "agent 自身",
+        "agent 自身",
+        "Agent process"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcMemory",
+      "values": [
+        "内存占用",
+        "記憶體用量",
+        "Memory usage"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTemperature",
+      "values": [
+        "温度",
+        "溫度",
+        "Temperature"
+      ]
+    },
+    {
+      "comment": "  // 系统信息 card, read from GET /nodes/{id}/system. The host answers it live and a"
+    },
+    {
+      "comment": "  // terminal answers it from its last heartbeat, which is why the source is a row of"
+    },
+    {
+      "comment": "  // its own instead of being implied by the numbers."
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostSystem",
+      "values": [
+        "系统信息",
+        "系統資訊",
+        "System information"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostProcessLoad",
+      "values": [
+        "服务端进程",
+        "伺服器程序",
+        "Server process"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostHostname",
+      "values": [
+        "主机名",
+        "主機名稱",
+        "Hostname"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostKernel",
+      "values": [
+        "内核",
+        "核心",
+        "Kernel"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostCores",
+      "values": [
+        "CPU 核心",
+        "CPU 核心數",
+        "CPU cores"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostLoad",
+      "values": [
+        "平均负载",
+        "平均負載",
+        "Average load"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostUptime",
+      "values": [
+        "运行时长",
+        "執行時間",
+        "Uptime"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostVersion",
+      "values": [
+        "服务端版本",
+        "伺服器版本",
+        "Server version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostAgentVersion",
+      "values": [
+        "终端程序版本",
+        "終端程序版本",
+        "Agent version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostSampled",
+      "values": [
+        "采集时间",
+        "擷取時間",
+        "Sampled at"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostSourceLive",
+      "values": [
+        "实时读取",
+        "即時擷取",
+        "Read live"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostSourceHeartbeat",
+      "values": [
+        "最近心跳",
+        "最近心跳",
+        "Last heartbeat"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostVolumes",
+      "values": [
+        "存储卷",
+        "儲存磁碟區",
+        "Storage volumes"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostMount",
+      "values": [
+        "挂载点",
+        "掛載點",
+        "Mount point"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostUsage",
+      "values": [
+        "已用 / 容量",
+        "已用 / 容量",
+        "Used / total"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostPercent",
+      "values": [
+        "使用率",
+        "使用率",
+        "Usage"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostNotDetected",
+      "values": [
+        "未检测到",
+        "未偵測到",
+        "Not detected"
+      ]
+    },
+    {
+      "comment": "  // Host maintenance block. The counts come from a stored check, so the empty state reads"
+    },
+    {
+      "comment": "  // as not-checked-yet rather than as a zero the machine never measured."
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostMaint",
+      "values": [
+        "维护",
+        "維護",
+        "Maintenance"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostPackages",
+      "values": [
+        "可升级软件包",
+        "可升級軟體套件",
+        "Upgradable packages"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostLastCheck",
+      "values": [
+        "上次检查",
+        "上次檢查",
+        "Last check"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostReboot",
+      "values": [
+        "需要重启",
+        "需要重新啟動",
+        "Reboot required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostRebootYes",
+      "values": [
+        "需要",
+        "需要",
+        "Required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostRebootNo",
+      "values": [
+        "不需要",
+        "不需要",
+        "Not required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostNotChecked",
+      "values": [
+        "尚未检查",
+        "尚未檢查",
+        "Not checked yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostMaintNote",
+      "values": [
+        "服务端只读取本机状态，不代执行系统变更；升级请在主机上手动进行。",
+        "服務端只讀取本機狀態，不代執行系統變更；升級請在主機上手動進行。",
+        "The server only reads this machine. It never applies system changes — upgrade by hand on the host."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcHostCopyCmd",
+      "values": [
+        "复制升级命令",
+        "複製升級命令",
+        "Copy the upgrade command"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPlaybackFailed",
+      "values": [
+        "播放状态读取失败",
+        "播放狀態讀取失敗",
+        "Could not load playback status"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPaused",
+      "values": [
+        "已暂停",
+        "已暫停",
+        "Paused"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcZATNoTrack",
+      "values": [
+        "ZAT 已连接 · 未报告曲目",
+        "ZAT 已連線 · 未回報曲目",
+        "ZAT connected · No track reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcZATDisconnected",
+      "values": [
+        "ZAT 未连接",
+        "ZAT 未連線",
+        "ZAT disconnected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcActiveProtocol",
+      "values": [
+        "终端活动协议：{protocol}",
+        "終端使用中的協定：{protocol}",
+        "Active terminal protocol: {protocol}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransport",
+      "values": [
+        "音频传输",
+        "音訊傳輸",
+        "Audio transport"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransportTLS",
+      "values": [
+        "已加密",
+        "已加密",
+        "Encrypted"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransportPlain",
+      "values": [
+        "明文",
+        "明文",
+        "Plaintext"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransportLegacy",
+      "values": [
+        "不支持加密",
+        "不支援加密",
+        "No TLS support"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransportUnknown",
+      "values": [
+        "尚未上报",
+        "尚未回報",
+        "Not reported yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcTransportNote",
+      "values": [
+        "终端最近一次握手实际使用的传输方式",
+        "終端最近一次交握實際使用的傳輸方式",
+        "The transport this terminal's last handshake actually used"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAdvancedTitle",
+      "values": [
+        "终端高级维护",
+        "終端進階維護",
+        "Advanced terminal maintenance"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcGlobalMaintenanceNote",
+      "values": [
+        "此处为全局终端维护，不使用列表勾选范围。系统软件包更新在单台终端的「设备与维护」中。",
+        "此處為全域終端維護，不使用清單中的勾選範圍。系統套件更新位於個別終端的「裝置與維護」。",
+        "This is global terminal maintenance; list selections do not apply. System package updates are under Devices & maintenance for each terminal."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAgentPolicy",
+      "values": [
+        "终端 Agent 更新策略",
+        "終端 Agent 更新原則",
+        "Terminal Agent update policy"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcManagePackages",
+      "values": [
+        "管理部署模板与签名包",
+        "管理部署範本與簽章套件",
+        "Manage deployment templates & signed packages"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcPackagesSection",
+      "values": [
+        "软件包与部署模板",
+        "軟體套件與部署範本",
+        "Packages & deployment templates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcSessionFailed",
+      "values": [
+        "无法验证管理员会话：{message}",
+        "無法驗證管理員工作階段：{message}",
+        "Could not verify administrator session: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcAdminRequired",
+      "values": [
+        "请先在右上角设置中登录管理员，再执行终端管理操作。",
+        "請先在右上角的設定中以管理員身分登入，再執行終端管理操作。",
+        "Sign in as an administrator in Settings at the top right before managing terminals."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAPTLabel",
+      "values": [
+        "{name} · 包 {package} · 依赖 {dependencies} · 来源 APT 发行版签名仓库{upstream} · 发行版候选（精确版本由终端解析）",
+        "{name} · 套件 {package} · 相依套件 {dependencies} · 來源為 APT 發行版簽章套件庫{upstream} · 發行版候選版本（確切版本由終端解析）",
+        "{name} · Package: {package} · Dependencies: {dependencies} · Source: signed APT distribution repository{upstream} · Distribution candidate (exact version resolved by the terminal)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUndeclared",
+      "values": [
+        "未声明",
+        "未宣告",
+        "Not declared"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNoDependencies",
+      "values": [
+        "无额外依赖",
+        "無額外相依套件",
+        "No additional dependencies"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUpstream",
+      "values": [
+        " / 上游 {upstream}",
+        " / 上游 {upstream}",
+        " / Upstream: {upstream}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnpinnedVersion",
+      "values": [
+        "未固定版本",
+        "未固定版本",
+        "Version not pinned"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNoApps",
+      "values": [
+        "无应用",
+        "無應用程式",
+        "No applications"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNotArray",
+      "values": [
+        "响应不是列表",
+        "回應不是清單",
+        "Response is not a list"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAppStatus",
+      "values": [
+        "{id}：{status}",
+        "{id}：{status}",
+        "{id}: {status}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnknownInstall",
+      "values": [
+        "状态未知（不能判定未安装）",
+        "狀態未知（無法判定為未安裝）",
+        "Status unknown (cannot infer that it is not installed)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiInstalledNoVersion",
+      "values": [
+        "已安装，版本未上报",
+        "已安裝，版本未回報",
+        "Installed; version not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNotInstalled",
+      "values": [
+        "未安装（本地服务状态）",
+        "未安裝（本機服務狀態）",
+        "Not installed (local service status)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNotDetected",
+      "values": [
+        "未检测到安装（非完整软件包清单）",
+        "未偵測到安裝（非完整套件清單）",
+        "Installation not detected (not a full package inventory)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiMissingArtifact",
+      "values": [
+        "缺少所选版本与终端架构的制品元数据",
+        "缺少所選版本與終端架構的成品中繼資料",
+        "Artifact metadata is missing for the selected version and terminal architecture"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiArchMismatch",
+      "values": [
+        "制品架构 {artifact} 不适配 {node}",
+        "成品架構 {artifact} 不相容於 {node}",
+        "Artifact architecture {artifact} is incompatible with {node}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiVersionRevoked",
+      "values": [
+        "版本已禁用或撤销",
+        "版本已停用或撤銷",
+        "Version disabled or revoked"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiDistroUnsupported",
+      "values": [
+        "发行版不在制品支持范围：{distros}",
+        "發行版不在成品支援範圍內：{distros}",
+        "Distribution is outside the artifact’s supported range: {distros}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiGlibcUnverified",
+      "values": [
+        "需要 glibc ≥ {version}，当前状态 API 未提供 glibc 版本，无法验证",
+        "需要 glibc ≥ {version}，目前狀態 API 未提供 glibc 版本，無法驗證",
+        "Requires glibc ≥ {version}; the status API does not report the glibc version, so compatibility cannot be verified"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiInvalidAPT",
+      "values": [
+        "APT 包元数据不完整或包名不合法",
+        "APT 套件中繼資料不完整或套件名稱無效",
+        "APT package metadata is incomplete or the package name is invalid"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAllArchUnsupported",
+      "values": [
+        "当前 BOM Agent 仅解析终端精确架构，不能交付 all 架构制品",
+        "目前 BOM Agent 僅解析終端的確切架構，無法交付 all 架構成品",
+        "The current BOM Agent resolves only the terminal’s exact architecture and cannot deliver all-architecture artifacts"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBOMContainsAPT",
+      "values": [
+        "此 BOM 含 APT 条目；现有 BOM Agent 走归档下载，请改用 APT 服务来源",
+        "此 BOM 含 APT 項目；現有 BOM Agent 使用封存檔下載，請改用 APT 服務來源",
+        "This BOM contains APT entries, but the current BOM Agent downloads archives. Use an APT service source instead."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiFormatUnsupported",
+      "values": [
+        "不支持的 Linux 交付格式：{format}",
+        "不支援的 Linux 交付格式：{format}",
+        "Unsupported Linux delivery format: {format}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSignatureIncomplete",
+      "values": [
+        "签名归档或完整性元数据不完整；不能绕过签名交付",
+        "簽章封存檔或完整性中繼資料不完整；不可略過簽章交付",
+        "Signed archive or integrity metadata is incomplete; signed delivery cannot be bypassed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNonLinuxArtifact",
+      "values": [
+        "制品路径标识为非 Linux 包",
+        "成品路徑顯示為非 Linux 套件",
+        "The artifact path identifies a non-Linux package"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiFormatMismatch",
+      "values": [
+        "制品格式声明与归档文件名不符，无法确认 Linux 安装包",
+        "成品格式宣告與封存檔名稱不符，無法確認為 Linux 安裝套件",
+        "The declared artifact format does not match the archive filename; a Linux package cannot be confirmed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiDistroUndeclared",
+      "values": [
+        "归档未声明 Linux 发行版适配，不能仅凭 CPU 架构判定兼容",
+        "封存檔未宣告適用的 Linux 發行版，不能僅依 CPU 架構判定相容性",
+        "The archive does not declare Linux distribution compatibility; CPU architecture alone is insufficient"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiOSUnknown",
+      "values": [
+        "OS 未知",
+        "OS 未知",
+        "Unknown OS"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNodesFailed",
+      "values": [
+        "终端列表读取失败：{message}",
+        "終端清單讀取失敗：{message}",
+        "Could not load terminals: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNodeMissing",
+      "values": [
+        "所选终端已不存在",
+        "所選終端已不存在",
+        "The selected terminal no longer exists"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNodeOffline",
+      "values": [
+        "终端离线或在线状态未知",
+        "終端離線或線上狀態未知",
+        "Terminal is offline or its connection status is unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnauthorized",
+      "values": [
+        "终端未授权",
+        "終端未授權",
+        "Terminal is not authorized"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiVersionsFailed",
+      "values": [
+        "已装版本读取失败：{message}",
+        "已安裝版本讀取失敗：{message}",
+        "Could not read installed versions: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiLocalStatusFailed",
+      "values": [
+        "本地 API 状态读取失败：{message}",
+        "本機 API 狀態讀取失敗：{message}",
+        "Could not read local API status: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiLocalStatusIncomplete",
+      "values": [
+        "本地 API 状态响应不完整，不能确认安装状态与能力",
+        "本機 API 狀態回應不完整，無法確認安裝狀態與功能",
+        "The local API status response is incomplete; installation status and capabilities cannot be confirmed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSystemUnavailable",
+      "values": [
+        "Linux 系统服务管理不可用或能力未上报",
+        "Linux 系統服務管理無法使用或功能未回報",
+        "Linux system service management is unavailable or its capability was not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPlatformUnconfirmed",
+      "values": [
+        "不是已确认的 Debian/Ubuntu 系 Linux 平台；不能仅凭 CPU 架构安装",
+        "未確認為 Debian/Ubuntu 系列 Linux 平台；不能僅依 CPU 架構安裝",
+        "Not a confirmed Debian/Ubuntu-based Linux platform; CPU architecture alone does not permit installation"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiArchUnsupported",
+      "values": [
+        "终端架构不受支持或未上报",
+        "終端架構不受支援或未回報",
+        "Terminal architecture is unsupported or not reported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiIdentityMismatch",
+      "values": [
+        "本地 API 终端身份与目标不一致",
+        "本機 API 的終端身分與目標不一致",
+        "Local API terminal identity does not match the target"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiArchReportsMismatch",
+      "values": [
+        "终端与本地 API 架构报告不一致",
+        "終端與本機 API 回報的架構不一致",
+        "Terminal and local API architecture reports do not match"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPlaybackUnconfirmed",
+      "values": [
+        "播放状态未确认，本轮禁止安装",
+        "播放狀態未確認，本次禁止安裝",
+        "Playback status is unconfirmed; installation is blocked for this attempt"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPlaybackProtected",
+      "values": [
+        "播放保护：终端正在播放，本轮不安装；停止播放后重新预览",
+        "播放保護：終端正在播放，本次不安裝；停止播放後請重新預覽",
+        "Playback protection: the terminal is playing, so installation is blocked. Stop playback and preview again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnknownNotAbsent",
+      "values": [
+        "状态未知，不能判定未安装",
+        "狀態未知，無法判定為未安裝",
+        "Status unknown; cannot infer that it is not installed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiChooseSource",
+      "values": [
+        "请选择要安装的组件或部署模板",
+        "請選擇要安裝的元件或部署範本",
+        "Select a component or deployment template to install"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiLatestTemplateFailed",
+      "values": [
+        "无法核对最新模板：{message}",
+        "無法核對最新範本：{message}",
+        "Could not verify the latest template: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTemplateChanged",
+      "values": [
+        "最新模板与所选已发布版本不同；后端按最新模板执行，本轮禁止提交",
+        "最新範本與所選已發布版本不同；後端依最新範本執行，本次禁止提交",
+        "The latest template differs from the selected published version. The backend uses the latest template, so submission is blocked."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTemplateEmpty",
+      "values": [
+        "模板没有应用",
+        "範本沒有應用程式",
+        "The template has no applications"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTemplateUnpinned",
+      "values": [
+        "模板未固定精确版本",
+        "範本未固定確切版本",
+        "The template does not pin an exact version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiMetadataFailed",
+      "values": [
+        "版本元数据读取失败：{message}",
+        "版本中繼資料讀取失敗：{message}",
+        "Could not read version metadata: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSystemOwned",
+      "values": [
+        "系统自带服务（source system），禁止接管更新；请使用原生终端控制台",
+        "系統內建服務（source system），禁止接管更新；請使用原生終端控制台",
+        "Pre-existing system service (source system); managed updates are prohibited. Use the native terminal console."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnknownOwner",
+      "values": [
+        "已安装但来源未知，不能安全接管",
+        "已安裝但來源未知，無法安全接管",
+        "Installed with an unknown source; cannot safely take over management"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiInventoryConflict",
+      "values": [
+        "库存与实时版本/状态不一致，请刷新终端后重试",
+        "清單與即時版本／狀態不一致，請重新整理終端後再試",
+        "Inventory and live version/status reports disagree. Refresh the terminal and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAPTCandidate",
+      "values": [
+        "发行版候选（精确版本未知）：{packages}",
+        "發行版候選版本（確切版本未知）：{packages}",
+        "Distribution candidate (exact version unknown): {packages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAPTAlreadyInstalled",
+      "values": [
+        "已安装；无法确认发行版候选是否更新，不自动重装。请用原生终端控制台检查更新",
+        "已安裝；無法確認發行版候選版本是否較新，不會自動重新安裝。請使用原生終端控制台檢查更新",
+        "Already installed; a newer distribution candidate cannot be confirmed, so it will not be reinstalled automatically. Check for updates in the native terminal console."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAPTChanges",
+      "values": [
+        "配置适用的第三方 APT 源（如有），安装 {packages}；包脚本可能启停服务及安装/更新依赖",
+        "設定適用的第三方 APT 套件來源（如有），安裝 {packages}；套件指令碼可能啟停服務及安裝／更新相依套件",
+        "Configure applicable third-party APT sources, if any, and install {packages}. Package scripts may start/stop services and install/update dependencies."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiComponentLabel",
+      "values": [
+        "{name} · {app}@{version} · {arch} / {format}",
+        "{name} · {app}@{version} · {arch} / {format}",
+        "{name} · {app}@{version} · {arch} / {format}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiComponentChanges",
+      "values": [
+        "{action} {app}，下发并校验服务端签名构件，启用并启动服务{dependencies}",
+        "{action} {app}，下發並驗證服務端簽章構件，啟用並啟動服務{dependencies}",
+        "{action} {app}, deliver and verify the server's signed artifact, enable and start services{dependencies}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnpinned",
+      "values": [
+        "未固定",
+        "未固定",
+        "Not pinned"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiFormatUnknown",
+      "values": [
+        "格式未知",
+        "格式未知",
+        "Unknown format"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiDependencies",
+      "values": [
+        " · 依赖 {packages}",
+        " · 相依套件 {packages}",
+        " · Dependencies: {packages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiInstall",
+      "values": [
+        "安装",
+        "安裝",
+        "Install"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUpdate",
+      "values": [
+        "更新",
+        "更新",
+        "Update"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBOMChanges",
+      "values": [
+        "{action} {app}，应用模板变量/配置，启用并启动服务{dependencies}",
+        "{action} {app}，套用範本變數／設定，啟用並啟動服務{dependencies}",
+        "{action} {app}, apply template variables/configuration, enable and start services{dependencies}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiDependencyChanges",
+      "values": [
+        "，安装/更新依赖 {packages}",
+        "，安裝／更新相依套件 {packages}",
+        ", install/update dependencies: {packages}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAllInstalled",
+      "values": [
+        "所有目标版本均已安装，无需安装",
+        "所有目標版本皆已安裝，無須安裝",
+        "All target versions are already installed; no installation is needed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnnecessaryReinstall",
+      "values": [
+        "模板会重装同版本应用 {apps}；本轮禁止不必要重装，请选择仅含必要变更的已发布模板",
+        "範本會重新安裝相同版本的應用程式 {apps}；本次禁止不必要的重新安裝，請選擇僅含必要變更的已發布範本",
+        "The template would reinstall the same versions of {apps}. Unnecessary reinstalls are blocked; choose a published template containing only required changes."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiFixedTargets",
+      "values": [
+        "本轮目标固定为 {count} 台，不会自动添加或跳过终端。目标不合适时请关闭窗口，回列表重新选择。",
+        "本次目標固定為 {count} 台，不會自動新增或略過終端。目標不合適時請關閉視窗，返回清單重新選取。",
+        "This attempt targets exactly {count} terminals. No terminals will be added or skipped automatically. If the targets are incorrect, close this window and select them again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiLoading",
+      "values": [
+        "正在只读加载终端、安装来源与本地服务状态…",
+        "正在以唯讀方式載入終端、安裝來源與本機服務狀態…",
+        "Loading terminals, installation sources and local service status in read-only mode…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiCatalog",
+      "values": [
+        "组件库",
+        "元件庫",
+        "Component library"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPublishedTemplates",
+      "values": [
+        "已发布模板",
+        "已發布範本",
+        "Published templates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSourceReadFailed",
+      "values": [
+        "{name}读取失败：{message}",
+        "{name}讀取失敗：{message}",
+        "Could not load {name}: {message}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiUnifiedSource",
+      "values": [
+        "统一安装来源",
+        "統一安裝來源",
+        "Shared installation source"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSourcePlaceholder",
+      "values": [
+        "请选择公开组件、自有组件或已发布部署模板",
+        "請選擇公開元件、自有元件或已發布部署範本",
+        "Select a public component, a self-supplied component or a published deployment template"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPublicComponents",
+      "values": [
+        "公开组件",
+        "公開元件",
+        "Public components"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiOwnComponents",
+      "values": [
+        "自有组件",
+        "自有元件",
+        "Self-supplied components"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBOMSource",
+      "values": [
+        "已发布部署模板（BOM）",
+        "已發布部署範本（BOM）",
+        "Published deployment templates (BOM)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiAPTNote",
+      "values": [
+        "APT 版本是发行版候选，不是目录中的占位版本 apt。状态 API 不提供 apt-get 可用性及候选包版本；平台检查依据系统服务能力与发行版元数据，最终包可用性由终端校验。",
+        "APT 版本為發行版候選版本，並非目錄中的佔位版本 apt。狀態 API 不提供 apt-get 可用性與候選套件版本；平台檢查依據系統服務功能與發行版中繼資料，最終套件可用性由終端驗證。",
+        "APT uses the distribution candidate, not the catalog’s placeholder version apt. The status API does not report apt-get availability or candidate package versions. Platform checks use system service capabilities and distribution metadata; the terminal verifies final package availability."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBOMNote",
+      "values": [
+        "仅使用现有已发布模板及签名归档，不创建或发布模板。后端任务执行时读取最新模板，不能持久锁定此版本；执行完成前请勿修改该模板。播放中的终端本轮阻塞。",
+        "僅使用現有已發布範本與簽章封存檔，不建立或發布範本。後端工作執行時會讀取最新範本，無法永久鎖定此版本；執行完成前請勿修改該範本。正在播放的終端本次會被阻擋。",
+        "Only existing published templates and signed archives are used; no templates are created or published. Backend tasks read the latest template at execution time and cannot persistently lock this version. Do not modify the template until execution finishes. Terminals currently playing are blocked."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiComponentNote",
+      "values": [
+        "安装单个组件时服务端合成仅含该组件的清单，按终端架构下发目录里登记的签名构件，不创建也不修改部署模板。封禁、撤销或删除该构件会让任务在预检阶段失败。播放中的终端本轮阻塞。",
+        "安裝單一元件時，服務端會合成只含該元件的清單，依終端架構下發目錄登記的簽章構件，不建立也不修改部署範本。封禁、撤銷或刪除該構件會使工作在前檢階段失敗。正在播放的終端本次會被阻擋。",
+        "Installing one component makes the server synthesize a manifest holding only that component and deliver the signed artifact registered in the catalog for the terminal's architecture; no template is created or changed. Banning, revoking or deleting that artifact fails the task at precheck. Terminals currently playing are blocked."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBlocked",
+      "values": [
+        "已阻塞",
+        "已阻擋",
+        "Blocked"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPreviewPassed",
+      "values": [
+        "预览通过",
+        "預覽通過",
+        "Preview passed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNodePlatform",
+      "values": [
+        "终端 / OS / 架构",
+        "終端 / OS / 架構",
+        "Terminal / OS / architecture"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiCurrentVersions",
+      "values": [
+        "当前已装版本 / 来源",
+        "目前已安裝版本 / 來源",
+        "Installed versions / sources"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTargetVersions",
+      "values": [
+        "目标版本 / 包",
+        "目標版本 / 套件",
+        "Target versions / packages"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiChanges",
+      "values": [
+        "会改变什么",
+        "將進行的變更",
+        "What will change"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNoChanges",
+      "values": [
+        "无待执行变更",
+        "沒有待執行的變更",
+        "No pending changes"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiBlockedNote",
+      "values": [
+        "本轮存在阻塞或无需安装的目标，整体禁止执行，不会静默跳过。请回列表重新选择有效目标，或更换安装来源。",
+        "本次有受阻擋或無須安裝的目標，整批禁止執行，不會無聲略過。請返回清單重新選取有效目標，或更換安裝來源。",
+        "Some targets are blocked or need no installation, so the entire attempt is blocked. Targets will not be silently skipped. Select valid targets again or choose a different source."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmissionResult",
+      "values": [
+        "提交结果（不是安装完成）",
+        "提交結果（不代表安裝完成）",
+        "Submission result (not installation completion)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNoRetryNote",
+      "values": [
+        "不会自动重试任何已提交或结果不明请求。请在任务页核对服务端记录与终端执行结果后，再决定下一步。",
+        "不會自動重試任何已提交或結果不明的請求。請在工作頁核對伺服器紀錄與終端執行結果後，再決定下一步。",
+        "Submitted requests and requests with unknown outcomes will not be retried automatically. Check server records and terminal execution results in task history before deciding what to do next."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiReadOnly",
+      "values": [
+        "只读预览可用；安装必须先到设置页解锁管理员，再返回重新预览。",
+        "可使用唯讀預覽；安裝前必須先至設定頁解鎖管理員，再返回重新預覽。",
+        "Read-only preview is available. To install, unlock administrator access in Settings, then return and preview again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiCloseStop",
+      "values": [
+        "关闭（停止后续提交）",
+        "關閉（停止後續提交）",
+        "Close (stop further submissions)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiRefreshPreview",
+      "values": [
+        "刷新预览",
+        "重新整理預覽",
+        "Refresh preview"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitting",
+      "values": [
+        "正在复核 / 提交…",
+        "正在複核 / 提交…",
+        "Rechecking / submitting…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmInstall",
+      "values": [
+        "确认安装 {count} 台…",
+        "確認安裝至 {count} 台…",
+        "Confirm installation on {count} terminals…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiViewTasks",
+      "values": [
+        "查看任务",
+        "查看工作",
+        "View tasks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSessionInvalid",
+      "values": [
+        "管理员会话未确认或已失效，请到设置解锁；未提交安装。",
+        "管理員工作階段未確認或已失效，請至設定解鎖；尚未提交安裝。",
+        "Administrator session is unconfirmed or expired. Unlock access in Settings; installation was not submitted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiRecheckChanged",
+      "values": [
+        "目标状态、版本或安装来源已变化，已取消本次提交。请核对刷新后的预览并重新确认。",
+        "目標狀態、版本或安裝來源已變更，本次提交已取消。請核對重新整理後的預覽並再次確認。",
+        "Target status, versions or the installation source changed, so submission was canceled. Review the refreshed preview and confirm again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmTitle",
+      "values": [
+        "确认向 {count} 台终端安装",
+        "確認安裝至 {count} 台終端",
+        "Confirm installation on {count} terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmMessage",
+      "values": [
+        "{source}\n{changes}\n仅提交以上 {count} 台，不跳过目标、不自动重试。{note}",
+        "{source}\n{changes}\n僅提交以上 {count} 台，不略過目標、不自動重試。{note}",
+        "{source}\n{changes}\nSubmit only to these {count} terminals. No targets will be skipped and no automatic retries will occur. {note}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmNode",
+      "values": [
+        "{name} ({id})：{changes}",
+        "{name} ({id})：{changes}",
+        "{name} ({id}): {changes}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmBOM",
+      "values": [
+        "任务按执行时最新模板运行，完成前请勿修改模板。",
+        "工作依執行時的最新範本執行，完成前請勿修改範本。",
+        "Tasks use the latest template at execution time. Do not modify it until they finish."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmAPT",
+      "values": [
+        "候选精确版本由各终端 APT 解析。",
+        "候選的確切版本由各終端 APT 解析。",
+        "Each terminal’s APT resolves the exact candidate version."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiConfirmComponent",
+      "values": [
+        "构件取目录当前登记的签名版本，执行前请勿封禁或删除。",
+        "構件取自目錄目前登記的簽章版本，執行前請勿封禁或刪除。",
+        "The artifact is the version currently registered in the catalog; do not ban or delete it before the task runs."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitCount",
+      "values": [
+        "向 {count} 台提交",
+        "提交至 {count} 台",
+        "Submit to {count} terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiNotSubmitted",
+      "values": [
+        "尚未提交",
+        "尚未提交",
+        "Not submitted"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiMissingTaskID",
+      "values": [
+        "未返回任务 ID，提交结果不明",
+        "未傳回工作 ID，提交結果不明",
+        "No task ID returned; submission outcome unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmittingSources",
+      "values": [
+        "正在提交源配置",
+        "正在提交套件來源設定",
+        "Submitting source configuration"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiClosedBeforeInstall",
+      "values": [
+        "窗口已关闭，未提交后续安装；请核对已提交的源配置",
+        "視窗已關閉，未提交後續安裝；請核對已提交的套件來源設定",
+        "Window closed; subsequent installation was not submitted. Check any source configuration already submitted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmittingCommand",
+      "values": [
+        "正在提交安装命令",
+        "正在提交安裝命令",
+        "Submitting installation command"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmittingJob",
+      "values": [
+        "正在提交部署任务",
+        "正在提交部署工作",
+        "Submitting deployment task"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitted",
+      "values": [
+        "提交成功，等待终端执行（未宣称安装完成）",
+        "提交成功，等待終端執行（不代表安裝完成）",
+        "Submitted successfully; awaiting terminal execution (installation is not yet confirmed)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitFailed",
+      "values": [
+        "提交失败",
+        "提交失敗",
+        "Submission failed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitUnknown",
+      "values": [
+        "提交结果不明",
+        "提交結果不明",
+        "Submission outcome unknown"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiPrerequisiteSubmitted",
+      "values": [
+        "；已有前置任务已提交，请勿重复执行",
+        "；已有前置工作提交，請勿重複執行",
+        "; prerequisite tasks were already submitted—do not repeat them"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSubmitError",
+      "values": [
+        "{status}：{message}{prerequisite}；不会自动重试",
+        "{status}：{message}{prerequisite}；不會自動重試",
+        "{status}: {message}{prerequisite}; no automatic retry"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiRefreshFailed",
+      "values": [
+        "列表刷新失败，请到任务页核对；安装请求不会重试。",
+        "清單重新整理失敗，請至工作頁核對；安裝請求不會重試。",
+        "Could not refresh the list. Check task history; installation requests will not be retried."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiSelectTargets",
+      "values": [
+        "请从终端列表选择至少一台终端；不会默认全选。",
+        "請從終端清單選取至少一台終端；不會預設全選。",
+        "Select at least one terminal from the list. All terminals will not be selected by default."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTitle",
+      "values": [
+        "安装终端服务",
+        "安裝終端服務",
+        "Install terminal services"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tiTasksHint",
+      "values": [
+        "请从终端中心查看任务记录。",
+        "請從終端中心查看工作紀錄。",
+        "View task history in the terminal center."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectTrack",
+      "values": [
+        "选择此曲目",
+        "選取此曲目",
+        "Select this track"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectFolder",
+      "values": [
+        "选择此文件夹",
+        "選取此資料夾",
+        "Select this folder"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectedCount",
+      "values": [
+        "已选 {count} 首",
+        "已選 {count} 首",
+        "{count} selected"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueueTarget",
+      "values": [
+        "目标播放设备：{target}",
+        "目標播放裝置：{target}",
+        "Target playback device: {target}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueuePickDevice",
+      "values": [
+        "请先在播放栏选择可用播放设备",
+        "請先在播放列選擇可用播放裝置",
+        "Select an available playback device in the player bar first"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueueTargetUnavailable",
+      "values": [
+        "所选播放设备已离线或不可用，请重新选择",
+        "所選播放裝置已離線或不可用，請重新選擇",
+        "The selected playback device is offline or unavailable; select another"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectPage",
+      "values": [
+        "全选本页",
+        "全選本頁",
+        "Select this page"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectInvert",
+      "values": [
+        "反选",
+        "反選",
+        "Invert selection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectFiltered",
+      "values": [
+        "全选筛选结果",
+        "全選篩選結果",
+        "Select all filtered"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libEnqueue",
+      "values": [
+        "加入队列",
+        "加入佇列",
+        "Add to queue"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libPlayNext",
+      "values": [
+        "下一首播放",
+        "下一首播放",
+        "Play next"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libReplaceQueue",
+      "values": [
+        "替换队列",
+        "取代佇列",
+        "Replace queue"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueued",
+      "values": [
+        "已加入队列 {count} 首",
+        "已加入佇列 {count} 首",
+        "Queued {count} tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueuedNext",
+      "values": [
+        "已插入下一首 {count} 首",
+        "已插入下一首 {count} 首",
+        "Inserted {count} tracks next"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libQueueReplaced",
+      "values": [
+        "队列已替换为 {count} 首",
+        "佇列已取代為 {count} 首",
+        "Queue replaced with {count} tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libSelectedFiltered",
+      "values": [
+        "已选择 {count} 首（筛选结果）",
+        "已選取 {count} 首（篩選結果）",
+        "Selected {count} filtered tracks"
+      ]
+    }
+  ]
+}

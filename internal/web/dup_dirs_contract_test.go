@@ -87,8 +87,8 @@ func TestDupDirsContractAgreesAcrossLayers(t *testing.T) {
 	handlers := readRepoFile(t, "../api/settings_maintenance.go")
 	code := readAsset(t, "settings.js")
 	css := readAsset(t, "settings.css")
-	settings, settingsDuplicates := loadCatalog(t, "i18n-settings.js", 2, 100, true)
-	errorEntries, _ := loadCatalog(t, "i18n-errors.js", 3, 40, false)
+	settings, settingsDuplicates := loadCatalog(t, []string{"i18n-settings.js", "i18n-settings-admin.js"}, 2, 100, true)
+	errorEntries, _ := loadCatalog(t, []string{"i18n-errors.js"}, 3, 40, false)
 
 	// The table is derived state, so it is created in the schema literal (which every open
 	// runs) rather than through the additive column migration list.

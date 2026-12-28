@@ -32,8 +32,8 @@ func TestIgnoreDirsContractAgreesAcrossLayers(t *testing.T) {
 	sources := readRepoFile(t, "../library/sources.go")
 	maintenance := readRepoFile(t, "../library/maintenance.go")
 	api := readRepoFile(t, "../api/api.go")
-	settings, settingsDuplicates := loadCatalog(t, "i18n-settings.js", 2, 100, true)
-	errorEntries, _ := loadCatalog(t, "i18n-errors.js", 3, 40, false)
+	settings, settingsDuplicates := loadCatalog(t, []string{"i18n-settings.js", "i18n-settings-admin.js"}, 2, 100, true)
+	errorEntries, _ := loadCatalog(t, []string{"i18n-errors.js"}, 3, 40, false)
 	code := readAsset(t, "settings.js")
 	css := readAsset(t, "settings.css")
 

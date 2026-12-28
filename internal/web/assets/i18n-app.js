@@ -97,6 +97,8 @@ I18n.register("app", {
   eqABFirst: ["把当前曲线存入 {slot} 档并开始对比", "把當前曲線存入 {slot} 檔並開始對比", "Save the current curve into slot {slot} and start comparing"],
   eqThumbAria: ["{name} 的响应曲线缩略图", "{name} 的響應曲線縮略圖", "Response curve thumbnail for {name}"],
   operationDetails: ["操作详情", "操作詳情", "Operation details"],
+  loadAdmin: ["正在加载终端管理组件…", "正在載入終端管理元件…", "Loading the terminal workspace…"],
+  loadSettings: ["正在加载设置界面…", "正在載入設定介面…", "Loading the settings workspace…"],
   "m001": ["刚刚","剛剛","Just now"],
   "m003": ["在线","線上","Online"],
   "m004": ["离线","離線","Offline"],

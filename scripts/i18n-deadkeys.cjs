@@ -19,7 +19,9 @@
 //   * Go sources (internal, cmd, agent, zat): verbatim-pinned Chinese
 //     assertions/defaults (e.g. settings_autoscan_test.go) and error
 //     message_code strings that address the "errors" namespace;
-//   * e2e/*.js specs asserting rendered copy.
+//   * e2e/*.js specs asserting rendered copy;
+//   * 阶段 D 起：frontend/packages + frontend/shells 的 .svelte 模板与 island
+//     源（t("…")），以及 frontend/test 的钉值断言。
 //   Excluded: release/, node_modules/, docs/, third_party/, prototype/,
 //   plugins/, dist/. Dictionary literal regions are masked out of the
 //   corpus so entries cannot be evidence for each other.
@@ -51,12 +53,20 @@ const DICTIONARIES = [
   { ns: "settings", file: "internal/web/assets/i18n-settings.js", mode: "source-key",
     anchor: /const\s+SETTINGS_I18N_ENTRIES\s*=\s*/, primary: true,
     wrappers: ["settingsT", "settingsBadge", "settingsToast"] },
+  // 阶段 D2b-2b: the console-only remainder of the same namespace, lazy in the
+  // admin bundle. Secondary so it merges into the settings totals like the other
+  // inline tables; its own file stays masked as a dictionary source either way.
+  { ns: "settings", file: "internal/web/assets/i18n-settings-admin.js", mode: "source-key",
+    anchor: /const\s+SETTINGS_I18N_ADMIN_ENTRIES\s*=\s*/, primary: false, wrappers: [] },
   { ns: "features", file: "internal/web/assets/i18n-features.js", mode: "flat",
     anchor: /I18n\.register\(\s*["']features["']\s*,\s*/, primary: true, wrappers: ["featT", "tcT", "tiT"] },
   { ns: "errors", file: "internal/web/assets/i18n-errors.js", mode: "flat",
     anchor: /I18n\.register\(\s*["']errors["']\s*,\s*/, primary: true, wrappers: [] },
-  { ns: "controller", file: "internal/web/assets/controller.js", mode: "flat",
-    anchor: /I18n\.register\(\s*["']controller["']\s*,\s*/, primary: false, wrappers: ["controllerT"] },
+  // 阶段 D3：controller.js 岛化成 zephyr-controller-nav，词条表随模板搬进岛文件的
+  // module 语句块（const CONTROLLER_I18N_ENTRIES = {…}），锚点改成常量声明；控制器
+  // 包装函数仍是 controllerT，命名空间保持 secondary（并入汇总，不单独判定主表）。
+  { ns: "controller", file: "frontend/packages/control/ControllerNav.svelte", mode: "flat",
+    anchor: /const\s+CONTROLLER_I18N_ENTRIES\s*=\s*/, primary: false, wrappers: ["controllerT"] },
   { ns: "topology", file: "internal/web/assets/topology.js", mode: "flat",
     anchor: /I18n\.register\(\s*["']topology["']\s*,\s*/, primary: false, wrappers: ["tpT"] },
   { ns: "pwa", file: "internal/web/assets/pwa.js", mode: "flat",
@@ -74,6 +84,11 @@ const CANONICAL_CONCAT = [
   'I18n.t("app." + key',
   'I18n.t("features." + key',
   'I18n.t("settings." + source',
+  // 阶段 D3：controllerT 搬进岛里后，包装函数先取 i18nEngine() 再拼键，规范拼接式
+  // 跟着改成引擎局部变量的写法（旧 I18n.t("controller." + key 随 controller.js 一起消失）。
+  // 保留 I18n 那一条是因为 internal/web 的 vm harness（experience.test.cjs）仍需以经典
+  // 脚本形状桥接 controllerT，那也是同一个地址方案，不是新引入的动态拼键。
+  'I.t("controller." + key',
   'I18n.t("controller." + key',
   'I18n.t("topology." + key',
   'i18n.t("pwa." + key',
@@ -83,9 +98,15 @@ const CANONICAL_CONCAT = [
 // ---------------------------------------------------------------------------
 // Corpus selection
 // ---------------------------------------------------------------------------
-const CORPUS_ROOTS = ["internal", "cmd", "agent", "zat", "e2e"];
-const EXCLUDED_DIRS = new Set(["release", "node_modules", ".git", "dist", "docs", "third_party", "prototype", "plugins", "test-results", "coverage"]);
-const CORPUS_EXT = new Set([".js", ".cjs", ".mjs", ".html", ".htm", ".go"]);
+// 阶段 D 前置（方案 §7）：控制面 Svelte 化后键引用会出现在 frontend/ 的
+// .svelte 模板与 island 源里——扫描面必须先扩，覆盖新语法之前不得转阻断。
+// frontend 只数 packages/shells：node_modules/dist 已在 EXCLUDED_DIRS。
+const CORPUS_ROOTS = ["internal", "cmd", "agent", "zat", "e2e", "frontend/packages", "frontend/shells", "frontend/test"];
+// "dist": Vite island bundle (generated). "i18n": the per-language boot chunks
+// under assets/i18n (阶段 D2a) are generated key *sources*, never references,
+// and their localized copy must not trip the bare-Chinese bypass scan either.
+const EXCLUDED_DIRS = new Set(["release", "node_modules", ".git", "dist", "i18n", "docs", "third_party", "prototype", "plugins", "test-results", "coverage"]);
+const CORPUS_EXT = new Set([".js", ".cjs", ".mjs", ".html", ".htm", ".go", ".svelte"]);
 // Bare-Chinese bypass detection only applies where the i18n runtime is in play.
 const BYPASS_ROOTS = ["internal/web/assets", "agent/internal/ui/assets", "agent/internal/androidcore/assets"];
 

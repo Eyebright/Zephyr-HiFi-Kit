@@ -19,7 +19,9 @@ func TestTimestampedCopyContractAgreesAcrossLayers(t *testing.T) {
 	handler := readRepoFile(t, "../api/library_browse.go")
 	track := readRepoFile(t, "../library/library.go")
 	app := readAsset(t, "app.js")
-	browser := readAsset(t, "library-browser.js")
+	// 阶段 D2c：曲库浏览屏岛化，绘制引擎从 assets/library-browser.js 迁进
+	// frontend/packages/library/browse.js（随 /dist/islands.js 出屏）。
+	browser := readRepoFile(t, "../../frontend/packages/library/browse.js")
 	features := readAsset(t, "i18n-features.js")
 
 	// The mark is one column, and it is empty for a counted track.

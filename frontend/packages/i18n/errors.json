@@ -1,0 +1,3088 @@
+{
+  "domain": "errors",
+  "file": "internal/web/assets/i18n-errors.js",
+  "note": "single source for errors copy (line-preserving; values are [zh-CN, zh-TW, en]). Step regenerates the file byte-for-byte (A6 transitional gate)",
+  "prefix": "\"use strict\";\n\n// Stable API semantic keys. Diagnostics stay in error/message/detail/log;\n// interpolation values are plain text and must be escaped by HTML consumers.\nI18n.register(\"errors\", {",
+  "suffix": "\n});\n",
+  "trailingComma": false,
+  "lines": [
+    {
+      "indent": "  ",
+      "key": "settings_language_unavailable",
+      "values": [
+        "语言设置不可用",
+        "語言設定無法使用",
+        "Language settings are unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_language_read_failed",
+      "values": [
+        "无法读取语言设置",
+        "無法讀取語言設定",
+        "Unable to read language settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_language_required",
+      "values": [
+        "需要 default_language",
+        "需要 default_language",
+        "default_language is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_language_invalid",
+      "values": [
+        "默认语言须为 zh-CN、zh-TW 或 en",
+        "預設語言須為 zh-CN、zh-TW 或 en",
+        "Default language must be zh-CN, zh-TW or en"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_language_save_failed",
+      "values": [
+        "无法保存语言设置",
+        "無法儲存語言設定",
+        "Unable to save language settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_autoscan_unavailable",
+      "values": [
+        "自动增量扫描设置不可用",
+        "自動增量掃描設定無法使用",
+        "Automatic incremental scan settings are unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_autoscan_read_failed",
+      "values": [
+        "无法读取自动增量扫描设置",
+        "無法讀取自動增量掃描設定",
+        "Unable to read automatic incremental scan settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_autoscan_invalid",
+      "values": [
+        "自动增量扫描设置无效",
+        "自動增量掃描設定無效",
+        "Invalid automatic incremental scan setting"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_profile_unavailable",
+      "values": [
+        "管理员资料不可用",
+        "管理員資料無法使用",
+        "Administrator profile is unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_profile_read_failed",
+      "values": [
+        "无法读取管理员资料",
+        "無法讀取管理員資料",
+        "Unable to read the administrator profile"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_display_name_required",
+      "values": [
+        "需要 display_name",
+        "需要 display_name",
+        "display_name is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_display_name_invalid",
+      "values": [
+        "显示名字须为1至40个Unicode字符，且不含控制字符",
+        "顯示名稱須為1至40個Unicode字元，且不含控制字元",
+        "Display name must contain 1–40 Unicode characters and no control characters"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_profile_save_failed",
+      "values": [
+        "无法保存管理员资料",
+        "無法儲存管理員資料",
+        "Unable to save the administrator profile"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_access_invalid",
+      "values": [
+        "请求体不是合法的 JSON 对象",
+        "請求體不是有效的 JSON 物件",
+        "The request body is not a valid JSON object"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_access_required",
+      "values": [
+        "需要 play_pairing、admin_http 或 redirect_https 中的一项",
+        "需要 play_pairing、admin_http 或 redirect_https 其中一項",
+        "One of play_pairing, admin_http or redirect_https is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_access_redirect_unavailable",
+      "values": [
+        "本机未监听 HTTPS，无法开启强制跳转",
+        "本機未監聽 HTTPS，無法開啟強制跳轉",
+        "This host is not listening on HTTPS, so forced redirection cannot be enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_access_save_failed",
+      "values": [
+        "无法保存访问方式设置",
+        "無法儲存存取方式設定",
+        "Unable to save the access settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "allowed_roots_invalid",
+      "values": [
+        "请求体不是合法的 JSON 对象",
+        "請求體不是有效的 JSON 物件",
+        "The request body is not a valid JSON object"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "allowed_roots_not_absolute",
+      "values": [
+        "每个路径必须是绝对路径",
+        "每個路徑必須是絕對路徑",
+        "Each path must be absolute"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "allowed_roots_save_failed",
+      "values": [
+        "无法保存白名单设置",
+        "無法儲存白名單設定",
+        "Unable to save the allowed roots settings"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_onboarding_invalid",
+      "values": [
+        "需要1至3的 step 和 complete，且只能在第3步完成引导",
+        "需要1至3的 step 和 complete，且只能在第3步完成引導",
+        "A step from 1 to 3 and complete are required; onboarding can only finish at step 3"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_display_name_needed",
+      "values": [
+        "请先设置合法的显示名字",
+        "請先設定有效的顯示名稱",
+        "Set a valid display name first"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_onboarding_save_failed",
+      "values": [
+        "无法保存引导进度",
+        "無法儲存引導進度",
+        "Unable to save onboarding progress"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_secure_context_required",
+      "values": [
+        "管理操作需要 HTTPS，或本机 localhost 连接",
+        "管理操作需要 HTTPS，或本機 localhost 連線",
+        "Administration requires HTTPS or a local localhost connection"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_same_origin_required",
+      "values": [
+        "需要同源请求",
+        "需要同源請求",
+        "A same-origin request is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_cross_site_denied",
+      "values": [
+        "不允许跨站请求",
+        "不允許跨網站請求",
+        "Cross-site requests are not allowed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_cross_origin_denied",
+      "values": [
+        "不允许跨源请求",
+        "不允許跨來源請求",
+        "Cross-origin requests are not allowed"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_json_required",
+      "values": [
+        "需要 application/json",
+        "需要 application/json",
+        "Content-Type must be application/json"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mcp_unavailable",
+      "values": [
+        "智能体接口未启用",
+        "智慧代理介面未啟用",
+        "The agent endpoint is not enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mcp_token_invalid",
+      "values": [
+        "智能体令牌无效或已吊销",
+        "智慧代理權杖無效或已吊銷",
+        "The agent token is invalid or revoked"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mcp_post_required",
+      "values": [
+        "MCP 端点只接受 POST",
+        "MCP 端點僅接受 POST",
+        "The MCP endpoint only accepts POST"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mcp_body_too_large",
+      "values": [
+        "请求体过大",
+        "請求體過大",
+        "Request body too large"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mcp_encode_failed",
+      "values": [
+        "MCP 响应编码失败",
+        "MCP 回應編碼失敗",
+        "Failed to encode the MCP response"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "agent_token_invalid",
+      "values": [
+        "智能体令牌请求不合法",
+        "智慧代理權杖請求不合法",
+        "Invalid agent token request"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "agent_token_not_found",
+      "values": [
+        "令牌不存在或已删除",
+        "權杖不存在或已刪除",
+        "Token not found or already deleted"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_password_invalid",
+      "values": [
+        "密码须为至少12个字符，最多1024字节",
+        "密碼須為至少12個字元，最多1024位元組",
+        "Password must contain at least 12 characters and at most 1,024 bytes"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_identity_required",
+      "values": [
+        "需要 password 和 display_name",
+        "需要 password 和 display_name",
+        "password and display_name are required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_data_dir_required",
+      "values": [
+        "请先配置数据目录",
+        "請先設定資料目錄",
+        "Configure the data directory first"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_unavailable",
+      "values": [
+        "管理员已初始化或不可用",
+        "管理員已初始化或無法使用",
+        "The administrator is already configured or unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_rate_limited",
+      "values": [
+        "管理员初始化尝试过多，请稍后再试",
+        "管理員初始化嘗試過多，請稍後再試",
+        "Too many administrator setup attempts. Please try again later"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_initial_state_failed",
+      "values": [
+        "无法保存初始引导状态，尚未创建管理员",
+        "無法儲存初始引導狀態，尚未建立管理員",
+        "Unable to save initial onboarding state; no administrator was created"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_failed",
+      "values": [
+        "无法初始化管理员",
+        "無法初始化管理員",
+        "Unable to initialize the administrator"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_credentials_save_failed",
+      "values": [
+        "无法保存管理员配置",
+        "無法儲存管理員設定",
+        "Unable to save administrator credentials"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_credentials_write_failed",
+      "values": [
+        "管理员配置写入失败，无法再次初始化",
+        "管理員設定寫入失敗，無法再次初始化",
+        "Administrator credentials could not be written; setup cannot be repeated"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_current_password_required",
+      "values": [
+        "需要提供当前密码；仅本机控制套接字可以跳过",
+        "需要提供目前密碼；僅本機控制套接字可跳過",
+        "The current password is required; only the on-host control socket may skip it"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_password_hash_failed",
+      "values": [
+        "无法生成新的凭据",
+        "無法產生新憑證",
+        "Unable to derive the new credential"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_password_save_failed",
+      "values": [
+        "无法保存新密码，原密码仍然有效",
+        "無法儲存新密碼，原密碼仍有效",
+        "Unable to save the new password; the previous one still works"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_tls_unavailable",
+      "values": [
+        "本机未启用 HTTPS 控制台，请使用 localhost 或 CLI",
+        "本機未啟用 HTTPS 控制台，請使用 localhost 或 CLI",
+        "The HTTPS console is not enabled on this host; use localhost or the CLI"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_zat_unavailable",
+      "values": [
+        "本机未启用 ZAT 音频源，无法读取传输状态",
+        "本機未啟用 ZAT 音訊來源，無法讀取傳輸狀態",
+        "The ZAT audio source is not enabled on this host; transport status is unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_profile_incomplete",
+      "values": [
+        "管理员已创建，请登录后补全显示名字并继续引导",
+        "管理員已建立，請登入後補全顯示名稱並繼續引導",
+        "Administrator created. Sign in, complete the display name and continue setup"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_login_required",
+      "values": [
+        "管理员已创建，请重新登录",
+        "管理員已建立，請重新登入",
+        "Administrator created. Please sign in again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_setup_required",
+      "values": [
+        "请先初始化管理员",
+        "請先初始化管理員",
+        "Set up the administrator first"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_admin_unavailable",
+      "values": [
+        "管理员未初始化或不可用",
+        "管理員尚未初始化或無法使用",
+        "The administrator is not configured or is unavailable"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_login_rate_limited",
+      "values": [
+        "登录尝试过多，请稍后再试",
+        "登入嘗試過多，請稍後再試",
+        "Too many sign-in attempts. Please try again later"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_password_incorrect",
+      "values": [
+        "密码错误",
+        "密碼錯誤",
+        "Incorrect password"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_session_failed",
+      "values": [
+        "无法创建会话",
+        "無法建立工作階段",
+        "Unable to create a session"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "settings_login_required",
+      "values": [
+        "需要管理员登录",
+        "需要管理員登入",
+        "Administrator sign-in is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_auth_required",
+      "values": [
+        "需要有效的终端密钥",
+        "需要有效的終端密鑰",
+        "A valid node secret is required"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pairing_required",
+      "values": [
+        "需要播放授权：请在手机或平板上申请配对，并由已登录的管理员批准一次",
+        "需要播放授權：請在手機或平板上申請配對，並由已登入的管理員批准一次",
+        "Playback authorization is required: request pairing from your phone or tablet and have a signed-in administrator approve it once."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pairing_unavailable",
+      "values": [
+        "播放授权不可用，请先完成服务端初始设置",
+        "播放授權無法使用，請先完成伺服器初始設定",
+        "Playback authorization is unavailable. Complete the server setup first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pair_rate_limited",
+      "values": [
+        "待批准的配对请求过多，请稍后再试",
+        "待批准的配對要求過多，請稍後再試",
+        "Too many pairing requests await approval. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pair_failed",
+      "values": [
+        "无法创建配对请求",
+        "無法建立配對要求",
+        "Unable to create the pairing request."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_grants_unavailable",
+      "values": [
+        "播放授权存储不可用",
+        "播放授權儲存無法使用",
+        "The playback authorization store is unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_code_invalid",
+      "values": [
+        "配对码须为 6 位数字",
+        "配對碼須為 6 位數字",
+        "The pairing code must be 6 digits."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pair_not_found",
+      "values": [
+        "没有等待批准的配对请求与该配对码匹配，或该请求已失效",
+        "沒有等待批准的配對要求符合此配對碼，或該要求已失效",
+        "No pending pairing request matches that code, or it has expired."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_pair_id_required",
+      "values": [
+        "需要配对请求编号",
+        "需要配對要求編號",
+        "A pairing request id is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_grant_label_invalid",
+      "values": [
+        "名称须为 1 至 120 个可见字符",
+        "名稱須為 1 至 120 個可見字元",
+        "The name must contain 1–120 visible characters."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_grant_not_found",
+      "values": [
+        "播放授权不存在",
+        "播放授權不存在",
+        "The playback authorization does not exist."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_request",
+      "values": [
+        "请求未能完成，请检查输入。",
+        "請求未能完成，請檢查輸入。",
+        "The request could not be completed. Check the input."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unauthorized",
+      "values": [
+        "需要身份验证，请重新登录。",
+        "需要身分驗證，請重新登入。",
+        "Authentication is required. Please sign in again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "forbidden",
+      "values": [
+        "不允许执行此操作。",
+        "不允許執行此操作。",
+        "This operation is not permitted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "not_found",
+      "values": [
+        "请求的资源不存在。",
+        "請求的資源不存在。",
+        "The requested resource was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "method_not_allowed",
+      "values": [
+        "不支持此请求方法。",
+        "不支援此請求方法。",
+        "This request method is not supported."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "request_timeout",
+      "values": [
+        "请求超时，请重试。",
+        "請求逾時，請重試。",
+        "The request timed out. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "conflict",
+      "values": [
+        "当前状态不允许此操作，请刷新后重试。",
+        "目前狀態不允許此操作，請重新整理後重試。",
+        "The current state prevents this operation. Refresh and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "request_too_large",
+      "values": [
+        "请求内容过大。",
+        "請求內容過大。",
+        "The request is too large."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unsupported_media_type",
+      "values": [
+        "不支持此请求内容类型。",
+        "不支援此請求內容類型。",
+        "The request content type is not supported."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unprocessable_entity",
+      "values": [
+        "请求数据无效，无法处理。",
+        "請求資料無效，無法處理。",
+        "The request data is invalid and cannot be processed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "too_many_requests",
+      "values": [
+        "请求过于频繁，请稍后重试。",
+        "請求過於頻繁，請稍後重試。",
+        "Too many requests. Please try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "internal_error",
+      "values": [
+        "服务端操作失败，请查看诊断信息。",
+        "伺服器操作失敗，請查看診斷資訊。",
+        "The server operation failed. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_gateway",
+      "values": [
+        "无法连接上游服务。",
+        "無法連線至上游服務。",
+        "Unable to connect to the upstream service."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "service_unavailable",
+      "values": [
+        "服务暂时不可用。",
+        "服務暫時無法使用。",
+        "The service is temporarily unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "gateway_timeout",
+      "values": [
+        "上游服务响应超时。",
+        "上游服務回應逾時。",
+        "The upstream service timed out."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_json",
+      "values": [
+        "请求体不是合法 JSON。",
+        "請求主體不是有效的 JSON。",
+        "The request body is not valid JSON."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_version",
+      "values": [
+        "version 必须是整数。",
+        "version 必須是整數。",
+        "version must be an integer."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_multipart",
+      "values": [
+        "无法解析上传请求。",
+        "無法解析上傳請求。",
+        "The multipart upload could not be parsed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bad_meta",
+      "values": [
+        "软件包元数据无效。",
+        "軟體套件中繼資料無效。",
+        "The package metadata is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "missing_artifact",
+      "values": [
+        "上传请求缺少 artifact 文件。",
+        "上傳請求缺少 artifact 檔案。",
+        "The upload is missing the artifact file."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_rejected",
+      "values": [
+        "软件包未通过入库校验，请检查格式、签名及诊断信息。",
+        "軟體套件未通過匯入驗證，請檢查格式、簽章及診斷資訊。",
+        "The package failed import validation. Check its format, signature and diagnostics."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_too_large",
+      "values": [
+        "上传内容超过 512 MiB 限制。",
+        "上傳內容超過 512 MiB 限制。",
+        "The upload exceeds the 512 MiB limit."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_filename_invalid",
+      "values": [
+        "安装包文件名无效。",
+        "安裝套件檔案名稱無效。",
+        "The installer filename is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_signature_too_large",
+      "values": [
+        "签名文件超过 1 MiB 限制。",
+        "簽章檔案超過 1 MiB 限制。",
+        "The signature file exceeds the 1 MiB limit."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_stage_unavailable",
+      "values": [
+        "无法保存上传暂存文件，请检查服务端磁盘空间和权限。",
+        "無法儲存上傳暫存檔案，請檢查伺服器磁碟空間與權限。",
+        "Unable to stage the upload. Check server disk space and permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_analysis_failed",
+      "values": [
+        "无法分析安装包，请确认其为有效的 deb 或 tar.bz2 文件。",
+        "無法分析安裝套件，請確認其為有效的 deb 或 tar.bz2 檔案。",
+        "Unable to analyze the installer. Confirm it is a valid deb or tar.bz2 file."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_too_many_pending",
+      "values": [
+        "待确认的上传过多，请先完成入库或等待暂存过期。",
+        "待確認的上傳過多，請先完成匯入或等待暫存過期。",
+        "Too many uploads await confirmation. Finish an import or wait for staging to expire."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_busy",
+      "values": [
+        "服务端正在分析其他安装包，请稍后重试。",
+        "伺服器正在分析其他安裝套件，請稍後再試。",
+        "The server is analyzing another installer. Try again shortly."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_version_exists",
+      "values": [
+        "相同版本与架构的软件包已存在，不能覆盖。",
+        "相同版本與架構的軟體套件已存在，不能覆寫。",
+        "A package with this version and architecture already exists and cannot be overwritten."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_metadata_invalid",
+      "values": [
+        "版本、架构、格式、systemd 单元或依赖元数据无效。",
+        "版本、架構、格式、systemd 單元或相依套件中繼資料無效。",
+        "The version, architecture, format, systemd unit or package dependency metadata is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_expired",
+      "values": [
+        "上传暂存已过期，请重新选择安装包。",
+        "上傳暫存已過期，請重新選擇安裝套件。",
+        "The staged upload has expired. Select the installer again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "import_upload_token_invalid",
+      "values": [
+        "上传暂存令牌无效或已使用。",
+        "上傳暫存權杖無效或已使用。",
+        "The staged upload token is invalid or has already been used."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "no_artifact",
+      "values": [
+        "此版本没有已存储的软件包。",
+        "此版本沒有已儲存的軟體套件。",
+        "This version has no stored package."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_missing",
+      "values": [
+        "磁盘上的软件包文件不存在。",
+        "磁碟上的軟體套件檔案不存在。",
+        "The package file is missing from disk."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "no_signature",
+      "values": [
+        "此版本未签名。",
+        "此版本未簽章。",
+        "This version is unsigned."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "register_failed",
+      "values": [
+        "终端注册失败，请检查注册信息和令牌。",
+        "終端註冊失敗，請檢查註冊資訊與權杖。",
+        "Endpoint registration failed. Check the registration details and token."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "license_required",
+      "values": [
+        "许可证未激活或已过期，请先激活许可证。",
+        "授權憑證尚未啟用或已到期，請先啟用憑證。",
+        "The license is inactive or expired. Activate a license first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_unauthorized",
+      "values": [
+        "终端未授权，请先在控制台授权该终端。",
+        "終端未獲授權，請先在控制台授權該終端。",
+        "The endpoint is not authorized. Authorize it in the console first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_playing",
+      "values": [
+        "终端正在播放，请先停止播放再注销。",
+        "終端正在播放，請先停止播放再取消註冊。",
+        "The endpoint is playing. Stop playback before unregistering it."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "upgrade_playing",
+      "values": [
+        "终端正在播放，播放保护已拒绝升级。",
+        "終端正在播放，播放保護已拒絕升級。",
+        "Playback protection blocked the upgrade while the endpoint is playing."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "install_playing",
+      "values": [
+        "终端正在播放，播放保护已拒绝安装。",
+        "終端正在播放，播放保護已拒絕安裝。",
+        "Playback protection blocked installation while the endpoint is playing."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "update_busy",
+      "values": [
+        "仍有终端在播放或存在未完成任务，暂缓服务端自升级。",
+        "仍有終端在播放或存在未完成工作，暫緩伺服器自我更新。",
+        "Server update is deferred while endpoints are playing or tasks remain unfinished."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "rollout_ring_busy",
+      "values": [
+        "当前环仍有未完成任务，请等待任务结束后再推进。",
+        "目前的環仍有未完成工作，請等待工作結束後再推進。",
+        "The current rollout ring has unfinished tasks. Wait before advancing."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "zat_not_connected",
+      "values": [
+        "终端未连接 ZAT 服务。",
+        "終端尚未連線至 ZAT 服務。",
+        "The endpoint is not connected to the ZAT service."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "audio_backend_unavailable",
+      "values": [
+        "终端安装的是管理包，未包含 ZAT 音频播放后端；请安装对应架构的音频包后再播放。",
+        "終端安裝的是管理套件，未包含 ZAT 音訊播放後端；請安裝對應架構的音訊套件後再播放。",
+        "This endpoint has the management package, which lacks the ZAT audio backend. Install the audio package for its architecture before playing."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dts_ffmpeg_missing",
+      "values": [
+        "播放 DTS 碟需要服务器上的 ffmpeg，当前未找到。请安装 ffmpeg（或把 HIFIHUB_FFMPEG 指向它）后重试。",
+        "播放 DTS 光碟需要伺服器上的 ffmpeg，目前找不到。請安裝 ffmpeg（或將 HIFIHUB_FFMPEG 指向它）後重試。",
+        "Playing a DTS disc needs ffmpeg on the server, which was not found. Install ffmpeg (or point HIFIHUB_FFMPEG at it) and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "invalid_playback_device",
+      "values": [
+        "播放设备标识无效，请重新选择播放设备。",
+        "播放裝置識別碼無效，請重新選擇播放裝置。",
+        "The playback device identifier is invalid. Select a playback device again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "unknown_audio_device",
+      "values": [
+        "终端未上报该 ALSA 输出设备。",
+        "終端未回報此 ALSA 輸出裝置。",
+        "The endpoint has not reported this ALSA output device."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_device_unavailable",
+      "values": [
+        "服务端本机没有该音频输出设备，请在终端中心重新选择。",
+        "服務端本機沒有此音訊輸出裝置，請在終端中心重新選擇。",
+        "The server has no such audio output device. Select a playback device again in the Terminals view."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "device_not_activated",
+      "values": [
+        "播放设备未激活，请先在「播放设备」页激活。",
+        "播放裝置未啟用，請先在「播放裝置」頁啟用。",
+        "Playback device is not activated; activate it on the Devices page first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "device_name_invalid",
+      "values": [
+        "设备名称最多40个字符且不含控制字符，留空恢复上报名称。",
+        "裝置名稱最多40個字元且不含控制字元，留空恢復上報名稱。",
+        "Device name must be at most 40 characters without control characters; empty restores the reported name."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "no_playback_session",
+      "values": [
+        "当前没有正在播放的会话。",
+        "目前沒有正在播放的工作階段。",
+        "There is no active playback session."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "queue_empty",
+      "values": [
+        "队列为空。",
+        "佇列為空。",
+        "The queue is empty."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "queue_end",
+      "values": [
+        "已是队列最后一首。",
+        "已是佇列最後一首。",
+        "This is the last track in the queue."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "queue_index_invalid",
+      "values": [
+        "队列位置无效。",
+        "佇列位置無效。",
+        "The queue position is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mqa_unsupported",
+      "values": [
+        "终端版本不支持 MQA 位完美输出，请先升级终端。",
+        "終端版本不支援 MQA 位完美輸出，請先升級終端。",
+        "The endpoint does not support bit-perfect MQA output. Upgrade it first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mqa_device_requires_hw",
+      "values": [
+        "MQA 位完美输出需要直连 hw: 设备，请选择 DAC 的 hw 设备。",
+        "MQA 位完美輸出需要直連 hw: 裝置，請選擇 DAC 的 hw 裝置。",
+        "Bit-perfect MQA needs a direct hw: device. Select the DAC's hw device."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "mqa_volume_locked",
+      "values": [
+        "MQA 位完美播放期间软件音量已锁定为 100%，请在 DAC 上调节音量。",
+        "MQA 位完美播放期間軟體音量已鎖定為 100%，請在 DAC 上調整音量。",
+        "Software volume is locked at 100% during bit-perfect MQA playback. Adjust volume on the DAC."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dop_unsupported",
+      "values": [
+        "终端版本不支持 DSD DoP 直通，请先升级终端。",
+        "終端版本不支援 DSD DoP 直通，請先升級終端。",
+        "The endpoint does not support DSD DoP passthrough. Upgrade it first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dop_device_requires_hw",
+      "values": [
+        "DSD DoP 需要直连 hw: 设备，请选择 DAC 的 hw 设备。",
+        "DSD DoP 需要直連 hw: 裝置，請選擇 DAC 的 hw 裝置。",
+        "DSD DoP needs a direct hw: device. Select the DAC's hw device."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dop_volume_locked",
+      "values": [
+        "DSD 位完美播放期间软件音量已锁定为 100%，请在 DAC 上调节音量。",
+        "DSD 位完美播放期間軟體音量已鎖定為 100%，請在 DAC 上調整音量。",
+        "Software volume is locked at 100% during bit-perfect DSD playback. Adjust volume on the DAC."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_not_mounted",
+      "values": [
+        "音乐源尚未挂载，请先挂载。",
+        "音樂來源尚未掛載，請先掛載。",
+        "The music source is not mounted. Mount it first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "library_busy",
+      "values": [
+        "曲库正在扫描或更新来源，请稍后再试。",
+        "曲庫正在掃描或更新來源，請稍後再試。",
+        "The library is scanning or updating sources. Please try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "backup_invalid",
+      "values": [
+        "备份格式、版本或关联数据无效。",
+        "備份格式、版本或關聯資料無效。",
+        "The backup format, version or related data is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cleanup_invalid",
+      "values": [
+        "清理类型无效，或审计截止时间必须大于0且严格早于今天。",
+        "清理類型無效，或稽核截止時間必須大於0且嚴格早於今天。",
+        "The cleanup type is invalid, or the audit cutoff must be greater than zero and strictly before today."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "maintenance_failed",
+      "values": [
+        "曲库维护失败，请查看诊断信息。",
+        "曲庫維護失敗，請查看診斷資訊。",
+        "Library maintenance failed. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "metadata_confirmation_required",
+      "values": [
+        "需要有效预览和 ORGANIZE 确认才能补齐缺失标签。",
+        "需要有效預覽和 ORGANIZE 確認才能補齊遺漏標籤。",
+        "A valid preview and ORGANIZE confirmation are required to fill missing tags."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "text_repair_confirmation_required",
+      "values": [
+        "需要 REPAIR 确认才能修复乱码标签。",
+        "需要 REPAIR 確認才能修復亂碼標籤。",
+        "A REPAIR confirmation is required to repair damaged tags."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "metadata_preview_mismatch",
+      "values": [
+        "预览后曲库或收藏已变化，未修改曲库；请重新预览。",
+        "預覽後資料庫或收藏已變化，未修改資料庫；請重新預覽。",
+        "The library or favorites changed after the preview. Nothing was changed; run the preview again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "metadata_source_unavailable",
+      "values": [
+        "部分音乐源不可用，未修改曲库；请恢复连接后重新预览。",
+        "部分音樂來源無法使用，未修改曲庫；請恢復連線後重新預覽。",
+        "Some music sources are unavailable. The library was not changed; reconnect and preview again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "apt_sources_unavailable",
+      "values": [
+        "APT 源管理未启用。",
+        "APT 來源管理未啟用。",
+        "APT repository management is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "apt_sources_empty",
+      "values": [
+        "没有适用于该终端发行版的第三方 APT 源（发行版自带软件包无需额外源）。",
+        "沒有適用於此終端發行版的第三方 APT 來源（發行版內建套件無需額外來源）。",
+        "No third-party APT repositories match this endpoint's distribution. Distribution-provided packages do not need additional repositories."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "apt_source_invalid",
+      "values": [
+        "无法添加 APT 源，请检查源配置。",
+        "無法新增 APT 來源，請檢查來源設定。",
+        "Unable to add the APT repository. Check its configuration."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_not_found",
+      "values": [
+        "终端不存在。",
+        "終端不存在。",
+        "The endpoint was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "library_unavailable",
+      "values": [
+        "媒体库未启用或不可用。",
+        "媒體庫未啟用或無法使用。",
+        "The media library is not enabled or is unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "albums_category_required",
+      "values": [
+        "专辑键查询仅支持 category=albums。",
+        "專輯鍵查詢僅支援 category=albums。",
+        "The album-keys query only supports category=albums."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "invalid_json",
+      "values": [
+        "请求体须为 JSON。",
+        "請求主體須為 JSON。",
+        "The request body must be valid JSON."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_size_invalid",
+      "values": [
+        "封面尺寸仅支持 96、256、384 或 640。",
+        "封面尺寸僅支援 96、256、384 或 640。",
+        "Cover sizes are limited to 96, 256, 384 or 640."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_hash_invalid",
+      "values": [
+        "封面标识无效，须为64位十六进制内容哈希。",
+        "封面識別碼無效，須為64位十六進位內容雜湊。",
+        "The cover identifier is invalid; it must be a 64-character hexadecimal content hash."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "update_unavailable",
+      "values": [
+        "更新服务未启用。",
+        "更新服務未啟用。",
+        "The update service is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "android_update_unavailable",
+      "values": [
+        "服务端尚未发布可用的安卓更新包。",
+        "伺服器尚未發佈可用的安卓更新套件。",
+        "No Android update package is available from the server."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "android_update_not_found",
+      "values": [
+        "安卓更新包不存在。",
+        "安卓更新套件不存在。",
+        "The Android update package was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "file_not_found",
+      "values": [
+        "文件不存在。",
+        "檔案不存在。",
+        "The file was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "metrics_unavailable",
+      "values": [
+        "指标服务不可用。",
+        "指標服務無法使用。",
+        "Metrics are unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "zat_unavailable",
+      "values": [
+        "ZAT 服务未启用。",
+        "ZAT 服務未啟用。",
+        "The ZAT service is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_invalid",
+      "values": [
+        "预设名称需为 1-40 个字符，且不含控制字符。",
+        "預設名稱需為 1-40 個字元，且不含控制字元。",
+        "A preset name must be 1-40 characters with no control characters."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_limit",
+      "values": [
+        "保存的预设已达上限，请先删除不再使用的曲线。",
+        "儲存的預設已達上限，請先刪除不再使用的曲線。",
+        "The saved preset limit is reached. Delete a curve you no longer use first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_save_failed",
+      "values": [
+        "保存 EQ 预设失败，曲线未更改。",
+        "儲存 EQ 預設失敗，曲線未變更。",
+        "Failed to save the EQ preset. No curve was changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_readonly",
+      "values": [
+        "内置参考曲线不可删除。",
+        "內建參考曲線不可刪除。",
+        "Built-in reference curves cannot be deleted."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_not_found",
+      "values": [
+        "该预设不存在，可能已被其他会话删除。",
+        "該預設不存在，可能已被其他工作階段刪除。",
+        "That preset no longer exists; another session may have deleted it."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dsp_preset_delete_failed",
+      "values": [
+        "删除 EQ 预设失败。",
+        "刪除 EQ 預設失敗。",
+        "Failed to delete the EQ preset."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playback_handoff_invalid",
+      "values": [
+        "源和目标播放设备不能为空。",
+        "來源與目標播放裝置不可為空。",
+        "Source and target playback devices are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playback_unavailable",
+      "values": [
+        "媒体库或 ZAT 服务未启用。",
+        "媒體庫或 ZAT 服務未啟用。",
+        "The media library or ZAT service is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "listening_days_invalid",
+      "values": [
+        "days 必须为 1、7 或 30。",
+        "days 必須為 1、7 或 30。",
+        "days must be 1, 7 or 30."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playback_status_unknown",
+      "values": [
+        "无法确认节点播放状态。",
+        "無法確認節點播放狀態。",
+        "Unable to confirm endpoint playback status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "same_origin_required",
+      "values": [
+        "需要同源 Origin。",
+        "需要同源 Origin。",
+        "A same-origin Origin header is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cross_origin_forbidden",
+      "values": [
+        "不允许跨源请求。",
+        "不允許跨來源請求。",
+        "Cross-origin requests are not allowed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cross_site_forbidden",
+      "values": [
+        "不允许跨站请求。",
+        "不允許跨網站請求。",
+        "Cross-site requests are not allowed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "json_content_type_required",
+      "values": [
+        "需要 application/json。",
+        "需要 application/json。",
+        "Content-Type must be application/json."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scan_busy",
+      "values": [
+        "已有扫描进行中，请等待完成。",
+        "已有掃描進行中，請等待完成。",
+        "A scan is already running; wait for it to finish."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scan_mode_invalid",
+      "values": [
+        "扫描模式必须为 update 或 full。",
+        "掃描模式必須為 update 或 full。",
+        "Scan mode must be update or full."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playlist_position_invalid",
+      "values": [
+        "播放列表位置无效。",
+        "播放清單位置無效。",
+        "The playlist position is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "maintenance_playback_active",
+      "values": [
+        "请先停止所有节点播放（包括暂停的会话）。",
+        "請先停止所有節點播放（包括暫停的工作階段）。",
+        "Stop playback on all endpoints first, including paused sessions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "request_body_unreadable",
+      "values": [
+        "读取请求体失败。",
+        "讀取請求主體失敗。",
+        "Unable to read the request body."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_resource_not_found",
+      "values": [
+        "未知的终端子资源。",
+        "未知的終端子資源。",
+        "The endpoint subresource was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "key_not_found",
+      "values": [
+        "密钥不存在：{id}",
+        "金鑰不存在：{id}",
+        "Key not found: {id}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "rollout_not_found",
+      "values": [
+        "灰度发布不存在。",
+        "分階段發布不存在。",
+        "The rollout was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "audit_limit_invalid",
+      "values": [
+        "limit 必须是非负整数。",
+        "limit 必須是非負整數。",
+        "limit must be a non-negative integer."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "audit_format_invalid",
+      "values": [
+        "format 仅支持 csv 或 json。",
+        "format 僅支援 csv 或 json。",
+        "format must be csv or json."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_version_arch_required",
+      "values": [
+        "version 与 arch 不能为空。",
+        "version 與 arch 不可為空。",
+        "version and arch are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artifact_format_invalid",
+      "values": [
+        "format 仅支持 deb 或 tar.bz2。",
+        "format 僅支援 deb 或 tar.bz2。",
+        "format must be deb or tar.bz2."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_path_absolute_required",
+      "values": [
+        "local_path 必须是服务端本机绝对路径。",
+        "local_path 必須是伺服器本機的絕對路徑。",
+        "local_path must be an absolute path on the server."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_artifact_unreadable",
+      "values": [
+        "无法读取本地安装包，请检查路径和访问权限。",
+        "無法讀取本機安裝套件，請檢查路徑與存取權限。",
+        "Unable to read the local installer. Check the path and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_path_file_required",
+      "values": [
+        "local_path 必须指向文件。",
+        "local_path 必須指向檔案。",
+        "local_path must refer to a file."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "signature_file_unreadable",
+      "values": [
+        "无法读取签名文件，请检查路径和访问权限。",
+        "無法讀取簽章檔案，請檢查路徑與存取權限。",
+        "Unable to read the signature file. Check the path and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "signature_path_absolute_required",
+      "values": [
+        "签名文件必须填写 .asc 的绝对路径，不能填写 enforce/dev 等模式名。",
+        "簽章檔案必須填寫 .asc 的絕對路徑，不能填寫 enforce/dev 等模式名稱。",
+        "The signature must be an absolute .asc file path, not a mode such as enforce or dev."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_console_unavailable",
+      "values": [
+        "终端不在线或不存在，无法连接终端控制台。",
+        "終端離線或不存在，無法連線至終端控制台。",
+        "The endpoint is offline or missing, so its console cannot be reached."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_local_no_agent",
+      "values": [
+        "服务端本机节点没有终端控制台，请使用节点管理页面。",
+        "服務端本機節點沒有終端控制台，請使用節點管理頁面。",
+        "The server's own machine has no endpoint console; use the node management page."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_node_no_agent",
+      "values": [
+        "服务端本机节点没有终端代理，无法下发终端类操作。",
+        "服務端本機節點沒有終端代理，無法派送終端類操作。",
+        "The server's own machine runs no endpoint agent, so endpoint operations cannot be queued for it."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "host_change_refused",
+      "values": [
+        "服务端不会代执行本机系统变更，请在主机上手动运行对应命令。",
+        "服務端不會代執行本機系統變更，請在主機上手動執行對應命令。",
+        "The server never applies system changes to its own machine. Run the command on the host instead."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "host_command_busy",
+      "values": [
+        "本机已有一项检查正在进行，请等待它完成后再试。",
+        "本機已有一項檢查正在進行，請等待其完成後再試。",
+        "A check is already running on this machine. Wait for it to finish, then try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "power_action_invalid",
+      "values": [
+        "未知的电源操作，仅支持 reboot、shutdown 和 suspend。",
+        "未知的電源操作，僅支援 reboot、shutdown 與 suspend。",
+        "Unknown power action. Only reboot, shutdown and suspend are supported."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "power_unsupported",
+      "values": [
+        "该节点未声明此电源操作，可能离线或终端版本过旧。",
+        "該節點未宣告此電源操作，可能離線或終端版本過舊。",
+        "This node does not advertise that power action. It may be offline, or its endpoint is too old."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "power_unavailable",
+      "values": [
+        "电源控制未启用。",
+        "電源控制未啟用。",
+        "Power control is not available on this server."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_address_invalid",
+      "values": [
+        "终端地址无效。",
+        "終端位址無效。",
+        "The endpoint address is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_console_connect_failed",
+      "values": [
+        "无法连接终端控制台服务。",
+        "無法連線至終端控制台服務。",
+        "Unable to connect to the endpoint console service."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "track_id_required",
+      "values": [
+        "track_id 不能为空。",
+        "track_id 不可為空。",
+        "track_id is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_id_required",
+      "values": [
+        "node_id 不能为空。",
+        "node_id 不可為空。",
+        "node_id is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ids_required",
+      "values": [
+        "ids 不能为空。",
+        "ids 不可為空。",
+        "ids is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "too_many_ids",
+      "values": [
+        "单次最多隐藏 200 条。",
+        "單次最多隱藏 200 條。",
+        "You can hide at most 200 rows at a time."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_id_required",
+      "values": [
+        "bom_id 不能为空。",
+        "bom_id 不可為空。",
+        "bom_id is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "command_not_found",
+      "values": [
+        "命令不存在。",
+        "命令不存在。",
+        "The command was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_not_found",
+      "values": [
+        "BOM 不存在：{id}",
+        "BOM 不存在：{id}",
+        "BOM not found: {id}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "trust_root_missing",
+      "values": [
+        "尚未设置信任根密钥。",
+        "尚未設定信任根金鑰。",
+        "No trust root key has been configured."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_unpublished",
+      "values": [
+        "BOM 未发布，不能绑定到终端。",
+        "BOM 尚未發布，無法綁定至終端。",
+        "The BOM is not published and cannot be assigned to an endpoint."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_version_not_found",
+      "values": [
+        "BOM 版本不存在。",
+        "BOM 版本不存在。",
+        "The BOM version was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_in_use",
+      "values": [
+        "该 BOM 仍被 {names} 引用，请先解除绑定或等任务结束后再删除。",
+        "該 BOM 仍被 {names} 引用，請先解除繫結或等任務結束後再刪除。",
+        "This BOM is still referenced by {names}. Unbind it, or wait for the job to finish, before deleting."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_publish_failed",
+      "values": [
+        "BOM 发布失败，请检查校验报告。",
+        "BOM 發布失敗，請檢查驗證報告。",
+        "BOM publication failed. Check the validation report."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_import_failed",
+      "values": [
+        "BOM 导入失败，请检查配置和诊断信息。",
+        "BOM 匯入失敗，請檢查設定與診斷資訊。",
+        "BOM import failed. Check the configuration and diagnostics."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "catalog_unavailable",
+      "values": [
+        "读取组件目录失败，请稍后重试。",
+        "讀取元件目錄失敗，請稍後重試。",
+        "Unable to read the component catalog. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "bom_id_reserved",
+      "values": [
+        "bom_id 不能以 component: 开头，该前缀由服务端单组件安装保留。",
+        "bom_id 不可以 component: 開頭，該前綴由服務端單一元件安裝保留。",
+        "bom_id may not start with component:; the prefix is reserved for single-component installs."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "job_target_invalid",
+      "values": [
+        "安装任务需要部署模板，或同时给出组件与版本。",
+        "安裝任務需要部署範本，或同時提供元件與版本。",
+        "An install job needs a deployment template, or both a component and a version."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "component_version_retired",
+      "values": [
+        "该组件版本已封禁或撤销，不能安装。",
+        "該元件版本已封禁或撤銷，無法安裝。",
+        "This component version is banned or revoked and cannot be installed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "component_artifact_required",
+      "values": [
+        "该组件版本没有可下发的签名构件，请改走发行版 APT 安装。",
+        "該元件版本沒有可下發的簽章構件，請改走發行版 APT 安裝。",
+        "This component version has no deliverable signed artifact. Install it through the distro APT channel instead."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "apps_version_in_use",
+      "values": [
+        "该版本仍被已发布 BOM 或终端安装记录引用，请先解除引用再删除。",
+        "該版本仍被已發布 BOM 或終端安裝記錄引用，請先解除引用後再刪除。",
+        "This version is still referenced by a published BOM or an endpoint install record. Detach it before deleting."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "maintenance_status_failed",
+      "values": [
+        "读取维护状态失败。",
+        "讀取維護狀態失敗。",
+        "Unable to read maintenance status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "seek_position_invalid",
+      "values": [
+        "position_ms 不能为负。",
+        "position_ms 不可為負數。",
+        "position_ms must not be negative."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playlist_empty",
+      "values": [
+        "播放列表为空。",
+        "播放清單為空。",
+        "The playlist is empty."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favorite_kind_invalid",
+      "values": [
+        "kind 必须为 track 或 album。",
+        "kind 必須為 track 或 album。",
+        "kind must be track or album."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "backup_failed",
+      "values": [
+        "曲库备份失败，数据可能超过备份限制或关联不完整。",
+        "曲庫備份失敗，資料可能超過備份限制或關聯不完整。",
+        "Library backup failed. The data may exceed backup limits or contain incomplete relationships."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "no_seekable_session",
+      "values": [
+        "当前没有可定位的播放会话。",
+        "目前沒有可跳轉的播放工作階段。",
+        "There is no seekable playback session."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playlist_track_missing",
+      "values": [
+        "播放列表包含已缺失的曲目，请先移除：{id}",
+        "播放清單包含已遺失的曲目，請先移除：{id}",
+        "Remove this missing track from the playlist first: {id}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "restore_seats_full",
+      "values": [
+        "授权席位已满，无法恢复已授权终端。",
+        "授權席位已滿，無法還原已授權的終端。",
+        "All license seats are in use. The authorized endpoint cannot be restored."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "volume_invalid",
+      "values": [
+        "volume 须在 0..100。",
+        "volume 須在 0..100。",
+        "volume must be between 0 and 100."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "positive_integer_required",
+      "values": [
+        "{field} 必须为正整数。",
+        "{field} 必須為正整數。",
+        "{field} must be a positive integer."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "artist_required",
+      "values": [
+        "艺术家不能为空",
+        "藝術家不能為空",
+        "Artist must not be empty"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "pairs_invalid",
+      "values": [
+        "相似专辑参数无效（需 1–40 个专辑）",
+        "相似專輯參數無效（需 1–40 個專輯）",
+        "Invalid album batch (expected 1–40 albums)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "restore_confirmation_required",
+      "values": [
+        "需要 RESTORE 确认和有效曲库备份（最大64MiB）。",
+        "需要 RESTORE 確認與有效曲庫備份（最大64MiB）。",
+        "RESTORE confirmation and a valid library backup (up to 64 MiB) are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "builtin_seats_full",
+      "values": [
+        "内置授权席位已满（{used}/{seats}），激活许可证可授权更多终端。",
+        "內建授權席位已滿（{used}/{seats}），啟用授權憑證可授權更多終端。",
+        "Built-in seats are full ({used}/{seats}). Activate a license to authorize more endpoints."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "license_seats_full",
+      "values": [
+        "许可证席位已满（{used}/{seats}），无法授权新终端。",
+        "授權憑證席位已滿（{used}/{seats}），無法授權新終端。",
+        "License seats are full ({used}/{seats}). No more endpoints can be authorized."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favorite_request_too_large",
+      "values": [
+        "收藏请求不能超过16KiB。",
+        "收藏請求不可超過16KiB。",
+        "Favorite requests must not exceed 16 KiB."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "favorite_json_invalid",
+      "values": [
+        "无效收藏 JSON。",
+        "無效的收藏 JSON。",
+        "The favorites JSON is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "restore_library_busy",
+      "values": [
+        "请先卸载所有 SMB 共享，并等待扫描或来源更新结束后再恢复。",
+        "請先卸載所有 SMB 共用，並等待掃描或來源更新結束後再還原。",
+        "Unmount all SMB shares and wait for scans or source updates to finish before restoring."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "restore_failed",
+      "values": [
+        "恢复失败，曲库未更改。",
+        "還原失敗，曲庫未變更。",
+        "Restore failed. The library was not changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "alert_update_failed",
+      "values": [
+        "消息状态更新失败，请刷新后重试。",
+        "訊息狀態更新失敗，請重新整理後重試。",
+        "Unable to update the message state. Refresh and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cleanup_confirmation_required",
+      "values": [
+        "需要 CLEAN 确认和有效清理参数。",
+        "需要 CLEAN 確認與有效清理參數。",
+        "CLEAN confirmation and valid cleanup parameters are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cleanup_failed",
+      "values": [
+        "清理失败，数据未更改。",
+        "清理失敗，資料未變更。",
+        "Cleanup failed. The data was not changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_fill_failed",
+      "values": [
+        "封面补全未能入队，曲库未被修改。",
+        "封面補全未能排隊，曲庫未被修改。",
+        "Cover filling could not be queued. The library was not changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_reset_preview_failed",
+      "values": [
+        "读取封面回滚预览失败，曲库未被修改。",
+        "讀取封面回滾預覽失敗，曲庫未被修改。",
+        "Unable to read the cover rollback preview. The library was not changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_reset_confirmation_required",
+      "values": [
+        "需要 RESET 确认才能回滚在线补来的封面。",
+        "需要 RESET 確認才能回滾線上補來的封面。",
+        "A RESET confirmation is required to roll back covers filled from the internet."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "cover_reset_failed",
+      "values": [
+        "封面回滚失败，请刷新状态核实。",
+        "封面回滾失敗，請重新整理狀態核實。",
+        "Cover rollback failed. Refresh the status to check the result."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "lyrics_scope_invalid",
+      "values": [
+        "歌词清理范围无效，只能是 online 或 all。",
+        "歌詞清理範圍無效，只能選擇 online 或 all。",
+        "The lyrics clear scope is invalid. Choose either online or all."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "lyrics_preview_failed",
+      "values": [
+        "读取歌词清理预览失败，曲库未被修改。",
+        "讀取歌詞清理預覽失敗，曲庫未被修改。",
+        "Unable to read the lyrics cleanup preview. The library was not changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "lyrics_clear_confirmation_required",
+      "values": [
+        "需要 RESET 确认才能清理歌词缓存。",
+        "需要 RESET 確認才能清理歌詞快取。",
+        "A RESET confirmation is required to clear the lyrics cache."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "lyrics_clear_failed",
+      "values": [
+        "歌词缓存清理失败，请刷新状态核实。",
+        "歌詞快取清理失敗，請重新整理狀態核實。",
+        "Lyrics cleanup failed. Refresh the status to check the result."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "key_import_failed",
+      "values": [
+        "公钥导入失败，请检查密钥格式。",
+        "公鑰匯入失敗，請檢查金鑰格式。",
+        "Public key import failed. Check the key format."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "license_activation_failed",
+      "values": [
+        "许可证激活失败，请检查许可证和诊断信息。",
+        "授權憑證啟用失敗，請檢查憑證與診斷資訊。",
+        "License activation failed. Check the license and diagnostics."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "rollout_operation_failed",
+      "values": [
+        "灰度发布操作失败，请检查配置和当前状态。",
+        "分階段發布操作失敗，請檢查設定與目前狀態。",
+        "The rollout operation failed. Check the configuration and current state."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "command_invalid",
+      "values": [
+        "无法处理终端命令，请检查命令类型、参数和状态。",
+        "無法處理終端命令，請檢查命令類型、參數與狀態。",
+        "Unable to process the endpoint command. Check its type, parameters and state."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "command_result_conflict",
+      "values": [
+        "命令已完成，无法更改其结果。",
+        "命令已完成，無法變更其結果。",
+        "The command has already completed and its result cannot be changed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "update_apply_failed",
+      "values": [
+        "无法应用服务端更新，请查看诊断信息。",
+        "無法套用伺服器更新，請查看診斷資訊。",
+        "Unable to apply the server update. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "update_apply_in_flight",
+      "values": [
+        "服务端升级正在进行中，请等待本轮完成。",
+        "伺服器升級正在進行中，請等待本輪完成。",
+        "A server upgrade is already running. Wait for it to finish."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "update_policy_invalid",
+      "values": [
+        "无法保存更新策略，请检查策略配置。",
+        "無法儲存更新原則，請檢查原則設定。",
+        "Unable to save the update policy. Check its configuration."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "registration_token_not_found",
+      "values": [
+        "注册令牌不存在。",
+        "註冊權杖不存在。",
+        "The registration token was not found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_update_failed",
+      "values": [
+        "无法更新终端，请检查设置和诊断信息。",
+        "無法更新終端，請檢查設定與診斷資訊。",
+        "Unable to update the endpoint. Check the settings and diagnostics."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_upgrade_failed",
+      "values": [
+        "无法下发终端升级，请检查终端状态与安装包。",
+        "無法下發終端升級，請檢查終端狀態與安裝套件。",
+        "Unable to start the terminal upgrade. Check the endpoint state and packages."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "query_invalid",
+      "values": [
+        "无效查询参数。",
+        "無效的查詢參數。",
+        "The query parameters are invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "query_unknown_or_duplicate",
+      "values": [
+        "未知或重复查询参数：{field}",
+        "未知或重複的查詢參數：{field}",
+        "Unknown or duplicate query parameter: {field}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "query_duplicate",
+      "values": [
+        "重复的查询参数：{field}",
+        "重複的查詢參數：{field}",
+        "Duplicate query parameter: {field}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "year_invalid",
+      "values": [
+        "year 必须为 0..9999（0 表示未知）。",
+        "year 必須為 0..9999（0 表示未知）。",
+        "year must be 0..9999 (0 means unknown)."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "year_range_invalid",
+      "values": [
+        "{field} 必须为 1..9999。",
+        "{field} 必須為 1..9999。",
+        "{field} must be between 1 and 9999."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "recursive_invalid",
+      "values": [
+        "recursive 必须为布尔值。",
+        "recursive 必須為布林值。",
+        "recursive must be a boolean."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "include_copies_invalid",
+      "values": [
+        "include_copies 必须为布尔值。",
+        "include_copies 必須為布林值。",
+        "include_copies must be a boolean."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_add_failed",
+      "values": [
+        "无法添加音乐源，请检查源配置和访问权限。",
+        "無法新增音樂來源，請檢查來源設定與存取權限。",
+        "Unable to add the music source. Check its configuration and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "local_source_invalid",
+      "values": [
+        "无法添加本地音乐源，请检查绝对目录路径、名称和访问权限。",
+        "無法新增本機音樂來源，請檢查絕對目錄路徑、名稱與存取權限。",
+        "Unable to add the local music source. Check the absolute directory path, name and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ignore_dirs_invalid",
+      "values": [
+        "忽略目录无效：请每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..。",
+        "忽略目錄無效：請每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..。",
+        "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no .."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dup_dirs_stale",
+      "values": [
+        "重复目录清单已变化，未修改任何忽略目录；请重新读取清单后再确认。",
+        "重複目錄清單已變化，未修改任何忽略目錄；請重新讀取清單後再確認。",
+        "The duplicate-folder list changed. No ignored directories were modified; read the list again before confirming."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dup_dirs_selection_invalid",
+      "values": [
+        "所选重复目录无法处理：它可能已处理过，或该组已没有可保留的副本。",
+        "所選重複目錄無法處理：它可能已處理過，或該組已沒有可保留的副本。",
+        "The selected duplicate folders cannot be processed: one was already handled, or the group would keep no copy."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dup_dirs_confirmation_required",
+      "values": [
+        "需要确认词和所选目录才能处理重复目录。",
+        "需要確認詞與所選目錄才能處理重複目錄。",
+        "A confirmation word and a folder selection are required before duplicate folders can be handled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_update_failed",
+      "values": [
+        "无法更新音乐源，请检查配置；更改位置需新建来源，修改 SMB 凭据前需先卸载。",
+        "無法更新音樂來源，請檢查設定；變更位置需新增來源，修改 SMB 認證資訊前需先卸載。",
+        "Unable to update the music source. Check its configuration; use a new source for a different location and unmount before changing SMB credentials."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_test_failed",
+      "values": [
+        "音乐源访问测试失败，请检查目录和访问权限。",
+        "音樂來源存取測試失敗，請檢查目錄與存取權限。",
+        "The music source access test failed. Check the directory and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_mount_failed",
+      "values": [
+        "无法挂载音乐源，请检查目录、网络和访问权限。",
+        "無法掛載音樂來源，請檢查目錄、網路與存取權限。",
+        "Unable to mount the music source. Check the directory, network and access permissions."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "volume_ignored",
+      "values": [
+        "该 U 盘已被忽略，请先恢复提示再挂载。",
+        "該 U 盤已被忽略，請先恢復提示再掛載。",
+        "This USB volume was ignored. Restore its prompt before mounting."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "volume_discovery_not_found",
+      "values": [
+        "没有该 U 盘的待确认记录，可能已挂载或已移除。",
+        "沒有該 U 盤的待確認記錄，可能已掛載或已移除。",
+        "No pending record for this USB volume; it may already be mounted or removed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "volume_mount_failed",
+      "values": [
+        "挂载 U 盘失败，请确认它仍在位且有读取权限。",
+        "掛載 U 盤失敗，請確認它仍插入且具有讀取權限。",
+        "Unable to mount the USB volume. Check that it is still connected and readable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_invalid_input",
+      "values": [
+        "网盘地址、目录或证书设置填写有误，请修正后重试。",
+        "網路磁碟機位址、目錄或憑證設定填寫有誤，請修正後重試。",
+        "The WebDAV address, folder or certificate setting is invalid. Correct it and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_invalid_url",
+      "values": [
+        "网盘地址必须是完整的 http:// 或 https:// 地址，且不能包含账号密码。",
+        "網路磁碟機位址必須是完整的 http:// 或 https:// 位址，且不能包含帳號密碼。",
+        "The WebDAV address must be a full http:// or https:// URL without credentials in it."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_tls_config",
+      "values": [
+        "证书策略或指纹格式不正确，指纹应为 SHA-256 的 base64 或十六进制。",
+        "憑證策略或指紋格式不正確，指紋應為 SHA-256 的 base64 或十六進位。",
+        "The certificate policy or pin is invalid; a pin is the SHA-256 in base64 or hex."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_auth_failed",
+      "values": [
+        "网盘拒绝了账号或密码，请核对后重试。",
+        "網路磁碟機拒絕了帳號或密碼，請核對後重試。",
+        "The WebDAV server rejected the username or password."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_not_found",
+      "values": [
+        "网盘上没有这个文件夹，请检查路径是否已被移动或改名。",
+        "網路磁碟機上沒有這個資料夾，請確認路址是否已移動或重新命名。",
+        "That folder does not exist on the WebDAV server. Check whether it moved or was renamed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_forbidden",
+      "values": [
+        "网盘拒绝了这个操作，请确认该账号有读取权限。",
+        "網路磁碟機拒絕了此操作，請確認此帳號具備讀取權限。",
+        "The WebDAV server refused this operation. Confirm the account may read this folder."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_path_escape",
+      "values": [
+        "网盘返回了挂载目录之外的路径，已拒绝该结果。",
+        "網路磁碟機回傳了掛載目錄之外的路徑，已拒絕該結果。",
+        "The WebDAV server returned paths outside the mounted folder; the result was rejected."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_listing_too_large",
+      "values": [
+        "该文件夹条目过多，请改为索引更具体的子目录。",
+        "此資料夾項目過多，請改為索引更明確的子目錄。",
+        "This folder lists too many entries; index a more specific subfolder instead."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_range_unsupported",
+      "values": [
+        "该网盘不支持分段读取，无法用于在线播放。",
+        "此網路磁碟機不支援分段讀取，無法用於線上播放。",
+        "This WebDAV server does not support byte ranges, so it cannot be streamed."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_malformed",
+      "values": [
+        "网盘返回的内容不是有效的 WebDAV 响应，可能被登录页或网关拦截。",
+        "網路磁碟機回傳的內容不是有效的 WebDAV 回應，可能被登入頁或閘道攔截。",
+        "The WebDAV server returned something that is not a WebDAV response; a login page or gateway may be intercepting it."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_tls_untrusted",
+      "values": [
+        "网盘证书未通过校验。可改用证书指纹，或确认服务端证书后重试。",
+        "網路磁碟機憑證未通過驗證。可改用憑證指紋，或確認伺服器憑證後重試。",
+        "The WebDAV certificate failed verification. Pin its fingerprint, or fix the server certificate."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_rate_limited",
+      "values": [
+        "网盘正在限流，请稍后重试。",
+        "網路磁碟機正在限流，請稍後重試。",
+        "The WebDAV server is rate limiting requests; try again shortly."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_insufficient_storage",
+      "values": [
+        "网盘存储空间不足，请清理后重试。",
+        "網路磁碟機儲存空間不足，請清理後重試。",
+        "The WebDAV server has insufficient storage. Free up space and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_unreachable",
+      "values": [
+        "无法连接网盘地址，请检查地址、端口、网络和防火墙。",
+        "無法連線至網路磁碟機位址，請檢查位址、連接埠、網路與防火牆。",
+        "The WebDAV server could not be reached. Check the address, port, network and firewall."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_credential_unreadable",
+      "values": [
+        "无法读取该网盘源的已存凭据，请重新填写密码并保存。",
+        "無法讀取此網路磁碟機來源的已儲存憑證，請重新填寫密碼並儲存。",
+        "The stored credential for this WebDAV source cannot be read. Re-enter the password and save."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_source_failed",
+      "values": [
+        "网盘访问失败，请查看诊断信息。",
+        "網路磁碟機存取失敗，請查看診斷資訊。",
+        "The WebDAV request failed. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_format_unsupported",
+      "values": [
+        "该网盘源暂不支持这种格式的在线播放，请改用本地或 SMB 音乐源。",
+        "此網路磁碟機來源暫不支援此格式的線上播放，請改用本機或 SMB 音樂來源。",
+        "This format cannot be streamed from a WebDAV source yet. Use a local or SMB music source instead."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_path_invalid",
+      "values": [
+        "该曲目在网盘上的路径已失效，请重新扫描该音乐源。",
+        "此曲目在網路磁碟機上的路徑已失效，請重新掃描此音樂來源。",
+        "This track's path on the WebDAV source is no longer valid. Rescan that music source."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_stream_limit",
+      "values": [
+        "网盘在线播放的并发流已用完，请稍后重试。",
+        "網路磁碟機線上播放的併發串流已用完，請稍後重試。",
+        "All concurrent WebDAV streams are in use. Try again in a moment."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "remote_ffmpeg_missing",
+      "values": [
+        "网盘在线播放需要服务器上的 ffmpeg，请安装后重试。",
+        "網路磁碟機線上播放需要伺服器上的 ffmpeg，請安裝後重試。",
+        "Streaming from a WebDAV source needs ffmpeg on the server. Install it and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "live_browse_unsupported",
+      "values": [
+        "该音乐源不支持实时目录浏览，请使用本地或 SMB 源的普通文件夹视图。",
+        "此音樂來源不支援即時目錄瀏覽，請使用本機或 SMB 來源的一般資料夾檢視。",
+        "This music source does not support live folder browsing. Use the regular folders view for local or SMB sources."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "live_index_unsupported",
+      "values": [
+        "仅百度网盘音乐源支持按需入库未扫描音频。",
+        "僅百度網盤音樂來源支援按需入庫未掃描音訊。",
+        "Only Baidu Netdisk sources can index unscanned tracks on demand."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "missing_code",
+      "values": [
+        "缺少授权码，请重新授权。",
+        "缺少授權碼，請重新授權。",
+        "The authorization code is missing. Please authorize again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "baidu_token_failed",
+      "values": [
+        "百度网盘授权失败，请重试。",
+        "百度網盤授權失敗，請重試。",
+        "Baidu Netdisk authorization failed. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "baidu_invalid_token",
+      "values": [
+        "百度网盘令牌无效，请重新授权。",
+        "百度網盤權杖無效，請重新授權。",
+        "The Baidu Netdisk token is invalid. Please authorize again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "baidu_browse_failed",
+      "values": [
+        "无法浏览百度网盘文件夹，请重试。",
+        "無法瀏覽百度網盤資料夾，請重試。",
+        "Unable to browse the Baidu Netdisk folder. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "oauth_listen_failed",
+      "values": [
+        "无法启动授权回调监听，请重试。",
+        "無法啟動授權回調監聽，請重試。",
+        "Unable to start the authorization callback listener. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "oauth_callback_timeout",
+      "values": [
+        "授权超时，请重试。",
+        "授權逾時，請重試。",
+        "Authorization timed out. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "oauth_denied",
+      "values": [
+        "授权被拒绝，请重试。",
+        "授權被拒絕，請重試。",
+        "Authorization was denied. Please try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "source_unmount_failed",
+      "values": [
+        "无法卸载音乐源，请查看诊断信息。",
+        "無法卸載音樂來源，請查看診斷資訊。",
+        "Unable to unmount the music source. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_host_invalid",
+      "values": [
+        "SSH 主机地址不合法。",
+        "SSH 主機位址不合法。",
+        "The SSH host is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_port_invalid",
+      "values": [
+        "SSH 端口须为 1 到 65535。",
+        "SSH 連接埠須為 1 到 65535。",
+        "The SSH port must be 1–65535."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_user_invalid",
+      "values": [
+        "SSH 用户名不合法。",
+        "SSH 使用者名稱不合法。",
+        "The SSH user name is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_auth_required",
+      "values": [
+        "请填写 SSH 密码或私钥。",
+        "請填寫 SSH 密碼或私鑰。",
+        "Enter an SSH password or private key."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_credential_too_long",
+      "values": [
+        "SSH 凭据过长。",
+        "SSH 憑證過長。",
+        "The SSH credential is too long."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "server_url_invalid",
+      "values": [
+        "服务端地址不合法。",
+        "伺服器位址不合法。",
+        "The server address is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "server_url_unreachable",
+      "values": [
+        "无法确定终端可访问的服务端地址，请填写服务端的局域网地址。",
+        "無法判斷終端可存取的服務端位址，請填寫伺服器的區域網路位址。",
+        "The server address reachable from the terminal cannot be determined. Enter the server's LAN address."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_probe_failed",
+      "values": [
+        "无法通过 SSH 连接终端，请检查地址、账号和密码。",
+        "無法透過 SSH 連線終端，請檢查位址、帳號與密碼。",
+        "Unable to reach the terminal over SSH. Check the address, user and credentials."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_fingerprint_required",
+      "values": [
+        "请先连接并确认终端主机指纹。",
+        "請先連線並確認終端主機指紋。",
+        "Connect and confirm the terminal host key fingerprint first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_token_invalid",
+      "values": [
+        "终端注册令牌不合法。",
+        "終端註冊權杖不合法。",
+        "The terminal registration token is invalid."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_busy",
+      "values": [
+        "已有两个 SSH 安装任务在进行，请稍后再试。",
+        "已有兩個 SSH 安裝工作在進行，請稍後再試。",
+        "Two SSH installs are already running. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "ssh_job_not_found",
+      "values": [
+        "SSH 安装任务不存在或已过期。",
+        "SSH 安裝工作不存在或已過期。",
+        "The SSH install job does not exist or has expired."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "sleep_minutes_invalid",
+      "values": [
+        "定时时长需为 1 到 1440 分钟。",
+        "定時長度需為 1 到 1440 分鐘。",
+        "The timer duration must be 1–1440 minutes."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_list_failed",
+      "values": [
+        "无法读取 UPnP 推流设备列表，请稍后重试。",
+        "無法讀取 UPnP 串流裝置清單，請稍後重試。",
+        "Unable to read the UPnP stream device list. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_approve_failed",
+      "values": [
+        "无法批准该 UPnP 推流设备，请检查设备是否仍在局域网内。",
+        "無法批准該 UPnP 串流裝置，請檢查裝置是否仍在區域網路內。",
+        "Unable to approve that UPnP stream device. Check that it is still on this network."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_ignore_failed",
+      "values": [
+        "无法忽略该 UPnP 推流设备，请稍后重试。",
+        "無法忽略該 UPnP 串流裝置，請稍後重試。",
+        "Unable to ignore that UPnP stream device. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_remove_failed",
+      "values": [
+        "无法移除该 UPnP 推流设备，请查看诊断信息。",
+        "無法移除該 UPnP 串流裝置，請查看診斷資訊。",
+        "Unable to remove that UPnP stream device. See the diagnostic information."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_list_failed",
+      "values": [
+        "无法读取 AirPlay 音箱列表，请稍后重试。",
+        "無法讀取 AirPlay 音箱清單，請稍後重試。",
+        "Unable to read the AirPlay speaker list. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_ignore_failed",
+      "values": [
+        "无法忽略该 AirPlay 音箱，请稍后重试。",
+        "無法忽略該 AirPlay 音箱，請稍後重試。",
+        "Unable to ignore that AirPlay speaker. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_sidecar_unavailable",
+      "values": [
+        "本机暂时无法驱动 AirPlay 音箱，请先安装 AirPlay 输出组件。",
+        "本機暫時無法驅動 AirPlay 音箱，請先安裝 AirPlay 輸出元件。",
+        "This server cannot drive AirPlay speakers right now. Install the AirPlay output component first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_pair_failed",
+      "values": [
+        "无法开始 AirPlay 配对，请确认音箱已开机并与服务端在同一网络。",
+        "無法開始 AirPlay 配對，請確認音箱已開機且與服務端在同一網路。",
+        "Unable to start AirPlay pairing. Check that the speaker is on and on the same network as the server."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_pin_required",
+      "values": [
+        "请输入音箱上显示的配对码。",
+        "請輸入音箱上顯示的配對碼。",
+        "Enter the pairing code shown on the speaker."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_pair_send_failed",
+      "values": [
+        "无法把配对码送达到音箱，请重新开始配对。",
+        "無法把配對碼送達音箱，請重新開始配對。",
+        "The pairing code could not be delivered. Start the pairing again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_password_invalid",
+      "values": [
+        "AirPlay 密码不符合要求，请重新输入。",
+        "AirPlay 密碼不符合要求，請重新輸入。",
+        "That AirPlay password is not acceptable. Enter it again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_speaker_unavailable",
+      "values": [
+        "该 AirPlay 音箱当前无法使用，请重新搜索设备。",
+        "該 AirPlay 音箱目前無法使用，請重新搜尋裝置。",
+        "That AirPlay speaker cannot be used right now. Search for devices again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "agent_discovery_unavailable",
+      "values": [
+        "终端发现未启用。",
+        "終端發現未啟用。",
+        "Endpoint discovery is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "agent_discovery_port_unusable",
+      "values": [
+        "服务端监听端口不可用于终端注册。",
+        "伺服器監聽埠不可用於終端註冊。",
+        "The server listen port cannot be used for endpoint registration."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_discovery_unavailable",
+      "values": [
+        "AirPlay 设备发现未启用。",
+        "AirPlay 裝置發現未啟用。",
+        "AirPlay device discovery is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "playback_device_management_unavailable",
+      "values": [
+        "播放设备管理未启用。",
+        "播放裝置管理未啟用。",
+        "Playback device management is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_output_unavailable",
+      "values": [
+        "AirPlay 输出未启用。",
+        "AirPlay 輸出未啟用。",
+        "AirPlay output is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_pair_not_running",
+      "values": [
+        "没有正在进行的配对任务，请重新开始配对。",
+        "沒有正在進行的配對工作，請重新開始配對。",
+        "No pairing task is in progress. Start pairing again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "device_id_required",
+      "values": [
+        "缺少设备标识。",
+        "缺少裝置識別碼。",
+        "A device identifier is required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "airplay_speaker_not_found",
+      "values": [
+        "该音箱不在设备列表中，请重新搜索。",
+        "該音箱不在裝置清單中，請重新搜尋。",
+        "That speaker is not in the device list. Search again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_discovery_unavailable",
+      "values": [
+        "DLNA 设备发现未启用。",
+        "DLNA 裝置發現未啟用。",
+        "DLNA device discovery is not enabled."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_device_not_found",
+      "values": [
+        "设备已不在发现列表中，请重新搜索。",
+        "裝置已不在發現清單中，請重新搜尋。",
+        "The device is no longer in the discovery list. Search again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "dlna_device_not_playable",
+      "values": [
+        "该设备未同时提供播放与音量控制服务，无法作为播放终端。",
+        "該裝置未同時提供播放與音量控制服務，無法作為播放終端。",
+        "This device does not provide both playback and volume control services, so it cannot be used as a playback endpoint."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "queue_mode_invalid",
+      "values": [
+        "队列播放模式无效：{mode}",
+        "佇列播放模式無效：{mode}",
+        "Invalid queue playback mode: {mode}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "discovery_probe_invalid",
+      "values": [
+        "node_id 与 nonce 不能为空。",
+        "node_id 與 nonce 不可為空。",
+        "node_id and nonce are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "node_address_unavailable",
+      "values": [
+        "终端尚未上报 IP 地址。",
+        "終端尚未回報 IP 位址。",
+        "The endpoint has not reported an IP address yet."
+      ]
+    }
+  ]
+}
