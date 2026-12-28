@@ -2377,9 +2377,9 @@
       "indent": "  ",
       "key": "ignore_dirs_invalid",
       "values": [
-        "忽略目录无效：请每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..。",
-        "忽略目錄無效：請每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..。",
-        "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no .."
+        "忽略目录无效：每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..；清单的条数与总长度也有上限，具体原因见诊断信息。",
+        "忽略目錄無效：每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..；清單的條數與總長度也有上限，具體原因請看診斷資訊。",
+        "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no ..; the list’s entry count and total size are capped — see the diagnostic for the exact reason."
       ]
     },
     {

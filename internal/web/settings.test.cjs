@@ -2663,6 +2663,71 @@ test("duplicate-folder review splits unreviewed and reviewed groups into tabs", 
   assert.match(after, /没有未复核的组/);
 });
 
+test("bulk folder exclusion submits a deep-folder page that would overflow the old byte cap", async () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  // 61 CJK folder paths cost ~10.4 KB merged — the exact shape of a full 母带 review page
+  // that the old 8 KB column cap refused outright. The 32 KB cap takes it in one submit.
+  const dirs = [];
+  for (let i = 0; i < 61; i++) dirs.push("归档/古典/" + "母带".repeat(26) + i);
+  const members = [{ source_id: "s1", dir: "keep/one", status: "pending", keep: true, files: 1, bytes: 1, overlap: 100 }];
+  for (const d of dirs) members.push({ source_id: "s2", dir: d, status: "pending", keep: false, files: 1, bytes: 1, overlap: 100 });
+  const review = { preview_token: "tok-1", group_total: 1, generated_at: 0, truncated: false, group_limit: 500, groups: [{ verdict: "full", drop_files: 61, drop_bytes: 1, members }] };
+  h.run(`SETTINGS.mounts = [
+    { id: "s1", kind: "smb", label: "NAS", ignore_dirs: "" },
+    { id: "s2", kind: "baidu", label: "网盘归档", ignore_dirs: "" }
+  ];`);
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)});`);
+  const posts = [];
+  h.fetchHandler = (route, opts = {}) => {
+    if ((opts.method || "GET") === "POST" && route === "/api/v1/settings/maintenance/dup-dirs/exclude") {
+      const body = JSON.parse(opts.body);
+      posts.push(body);
+      return response({ excluded: body.items.length, sources: [{ source_id: "s2", added: body.items.length, entries: body.items.length }] });
+    }
+    if ((opts.method || "GET") === "POST" && route === "/api/v1/mounts/s2/scan") return response({ ok: true });
+    throw new Error("Unexpected mock request: " + (opts.method || "GET") + " " + route);
+  };
+  h.run(`var notices = [], dialogs = []; toast = m => notices.push(m); refreshSettings = async () => {}; confirmDlg = async o => { dialogs.push(o); return true; };`);
+  await h.run(`settingsDupExclude(${JSON.stringify(dirs.map(d => ({ source_id: "s2", dir: d })))})`);
+  const notices = JSON.parse(h.run("JSON.stringify(notices)"));
+  const dialogs = JSON.parse(h.run("JSON.stringify(dialogs)"));
+  assert.equal(posts.length, 1, "the page fits the list now, so one write carries all of it");
+  assert.equal(posts[0].items.length, 61);
+  assert.doesNotMatch(dialogs[0].message, /字节上限/, "the pressure warning no longer fires under the cap");
+  assert.ok(notices.some(m => m.includes("已把 61 个目录加入忽略清单")), notices.join("|"));
+});
+
+test("a refused duplicate-folder exclusion surfaces the server's refusal reason", async () => {
+  const h = harness();
+  h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);
+  const members = [
+    { source_id: "s1", dir: "keep/one", status: "pending", keep: true, files: 1, bytes: 1, overlap: 100 },
+    { source_id: "s2", dir: "netdisk/two", status: "pending", keep: false, files: 1, bytes: 1, overlap: 100 }
+  ];
+  const review = { preview_token: "tok-1", group_total: 1, generated_at: 0, truncated: false, group_limit: 500, groups: [{ verdict: "full", drop_files: 1, drop_bytes: 1, members }] };
+  h.run(`SETTINGS.mounts = [
+    { id: "s1", kind: "smb", label: "NAS", ignore_dirs: "" },
+    { id: "s2", kind: "baidu", label: "网盘归档", ignore_dirs: "" }
+  ];`);
+  h.run(`settingsApplyDupReview(${JSON.stringify(review)});`);
+  const reason = "网盘归档：忽略目录清单不合法：清单过长（最多 32000 字符）";
+  const payload = { code: "ignore_dirs_invalid", message: reason, message_code: "errors.ignore_dirs_invalid", detail: reason };
+  h.fetchHandler = (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (method === "POST" && route === "/api/v1/settings/maintenance/dup-dirs/exclude") {
+      return Promise.resolve({ ok: false, status: 400, json: async () => payload, text: async () => JSON.stringify(payload) });
+    }
+    if (method === "GET" && route === "/api/v1/settings/maintenance/dup-dirs") return response(review);
+    throw new Error("Unexpected mock request: " + method + " " + route);
+  };
+  h.run(`var notices = []; toast = m => notices.push(m); confirmDlg = async () => true; settingsDupRead = async () => {};`);
+  await h.run(`settingsDupExclude([{ source_id: "s2", dir: "netdisk/two" }])`);
+  const shown = h.elements.get("#settings-dup-error").innerHTML;
+  assert.match(shown, /忽略目录无效/, "the catalog sentence still leads");
+  assert.match(shown, /清单过长/, "and the actual refusal reason follows instead of hiding behind it");
+});
+
 test("duplicate-folder review paginates twenty groups per zone", () => {
   const h = harness();
   h.run(`setView("settings"); SETTINGS.session = { authenticated: true };`);

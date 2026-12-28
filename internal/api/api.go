@@ -614,6 +614,24 @@ func writeServiceError(w http.ResponseWriter, status int, err error, fallback ..
 	writeErrorCode(w, status, serviceErrorCode(err, code), err.Error(), params)
 }
 
+// writeServiceErrorDetail is writeServiceError with an operator-facing diagnostic detail added
+// to the envelope; the console renders the dictionary line for the code plus this detail.
+func writeServiceErrorDetail(w http.ResponseWriter, status int, err error, detail string, fallback ...string) {
+	code := statusErrorCode(status)
+	if len(fallback) > 0 && fallback[0] != "" {
+		code = fallback[0]
+	}
+	var params map[string]any
+	var input *inputError
+	if errors.As(err, &input) {
+		params = input.params
+	}
+	body := newAPIError(serviceErrorCode(err, code), err.Error(), detail)
+	body.Error = &body.Message
+	body.MessageParams = params
+	writeJSON(w, status, body)
+}
+
 func statusErrorCode(status int) string {
 	switch status {
 	case http.StatusBadRequest:

@@ -29,11 +29,12 @@ const (
 	ignoreLineSep = "\n"
 	// MaxIgnoreEntries bounds the list rather than the walk: a matcher built from a
 	// thousand lines would be a text file pretending to be a setting.
-	MaxIgnoreEntries = 200
+	MaxIgnoreEntries = 1000
 	// MaxIgnoreEntryChars is generous for a nested folder path, and MaxIgnoreDirsChars
-	// keeps the whole column a fraction of the row it lives in.
+	// has to hold a full page of deep netdisk trees: Chinese folder names cost three
+	// UTF-8 bytes each, so a 20-group duplicate review can approach ten kilobytes on its own.
 	MaxIgnoreEntryChars = 300
-	MaxIgnoreDirsChars  = 8000
+	MaxIgnoreDirsChars  = 32000
 )
 
 // ErrIgnoreDirs marks a refused exclusion list, so the API can answer it with the one

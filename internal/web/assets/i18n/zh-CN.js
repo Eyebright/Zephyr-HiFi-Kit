@@ -2125,7 +2125,7 @@ I18n.registerLocale("zh-CN", "errors", {
     include_copies_invalid: "include_copies 必须为布尔值。",
     source_add_failed: "无法添加音乐源，请检查源配置和访问权限。",
     local_source_invalid: "无法添加本地音乐源，请检查绝对目录路径、名称和访问权限。",
-    ignore_dirs_invalid: "忽略目录无效：请每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..。",
+    ignore_dirs_invalid: "忽略目录无效：每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..；清单的条数与总长度也有上限，具体原因见诊断信息。",
     dup_dirs_stale: "重复目录清单已变化，未修改任何忽略目录；请重新读取清单后再确认。",
     dup_dirs_selection_invalid: "所选重复目录无法处理：它可能已处理过，或该组已没有可保留的副本。",
     dup_dirs_confirmation_required: "需要确认词和所选目录才能处理重复目录。",

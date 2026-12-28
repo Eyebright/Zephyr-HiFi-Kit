@@ -2125,7 +2125,7 @@ I18n.registerLocale("en", "errors", {
     include_copies_invalid: "include_copies must be a boolean.",
     source_add_failed: "Unable to add the music source. Check its configuration and access permissions.",
     local_source_invalid: "Unable to add the local music source. Check the absolute directory path, name and access permissions.",
-    ignore_dirs_invalid: "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no ..",
+    ignore_dirs_invalid: "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no ..; the list’s entry count and total size are capped — see the diagnostic for the exact reason.",
     dup_dirs_stale: "The duplicate-folder list changed. No ignored directories were modified; read the list again before confirming.",
     dup_dirs_selection_invalid: "The selected duplicate folders cannot be processed: one was already handled, or the group would keep no copy.",
     dup_dirs_confirmation_required: "A confirmation word and a folder selection are required before duplicate folders can be handled.",

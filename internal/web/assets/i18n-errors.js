@@ -266,7 +266,7 @@ I18n.register("errors", {
   include_copies_invalid: ["include_copies 必须为布尔值。", "include_copies 必須為布林值。", "include_copies must be a boolean."],
   source_add_failed: ["无法添加音乐源，请检查源配置和访问权限。", "無法新增音樂來源，請檢查來源設定與存取權限。", "Unable to add the music source. Check its configuration and access permissions."],
   local_source_invalid: ["无法添加本地音乐源，请检查绝对目录路径、名称和访问权限。", "無法新增本機音樂來源，請檢查絕對目錄路徑、名稱與存取權限。", "Unable to add the local music source. Check the absolute directory path, name and access permissions."],
-  ignore_dirs_invalid: ["忽略目录无效：请每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..。", "忽略目錄無效：請每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..。", "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no .."],
+  ignore_dirs_invalid: ["忽略目录无效：每行填写一个相对于音乐源根目录的文件夹，不能是绝对路径，也不能包含 ..；清单的条数与总长度也有上限，具体原因见诊断信息。", "忽略目錄無效：每行填寫一個相對於音樂來源根目錄的資料夾，不能是絕對路徑，也不能包含 ..；清單的條數與總長度也有上限，具體原因請看診斷資訊。", "Invalid ignored directories: list one folder per line, relative to the source root, with no absolute path and no ..; the list’s entry count and total size are capped — see the diagnostic for the exact reason."],
   dup_dirs_stale: ["重复目录清单已变化，未修改任何忽略目录；请重新读取清单后再确认。", "重複目錄清單已變化，未修改任何忽略目錄；請重新讀取清單後再確認。", "The duplicate-folder list changed. No ignored directories were modified; read the list again before confirming."],
   dup_dirs_selection_invalid: ["所选重复目录无法处理：它可能已处理过，或该组已没有可保留的副本。", "所選重複目錄無法處理：它可能已處理過，或該組已沒有可保留的副本。", "The selected duplicate folders cannot be processed: one was already handled, or the group would keep no copy."],
   dup_dirs_confirmation_required: ["需要确认词和所选目录才能处理重复目录。", "需要確認詞與所選目錄才能處理重複目錄。", "A confirmation word and a folder selection are required before duplicate folders can be handled."],

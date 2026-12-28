@@ -315,13 +315,13 @@ func (a *API) settingsDupDirsExclude(w http.ResponseWriter, r *http.Request) {
 		// An item is a source id plus a folder path out of a deep archive tree, so the body cap
 		// is far above the 4 KB the other maintenance calls use — and still bounded, because the
 		// service refuses a batch larger than the exclusion list's own entry cap.
-		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 262144), &req); err != nil || req.Confirm != "EXCLUDE" {
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 524288), &req); err != nil || req.Confirm != "EXCLUDE" {
 			writeErrorCode(w, http.StatusBadRequest, "dup_dirs_confirmation_required", "需要 EXCLUDE 确认和所选目录清单才能排除重复目录")
 			return
 		}
 		result, err := a.lib.ExcludeDupDirs(r.Context(), req.PreviewToken, req.Items)
 		if err != nil {
-			writeServiceError(w, dupDirsFailureStatus(err), err, "maintenance_failed")
+			writeDupDirsFailure(w, err, "maintenance_failed")
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
@@ -342,13 +342,13 @@ func (a *API) settingsDupDirsDismiss(w http.ResponseWriter, r *http.Request) {
 			Undo         bool                      `json:"undo"`
 			Items        []library.DupDirSelection `json:"items"`
 		}
-		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 262144), &req); err != nil || req.Confirm != "DISMISS" {
+		if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 524288), &req); err != nil || req.Confirm != "DISMISS" {
 			writeErrorCode(w, http.StatusBadRequest, "dup_dirs_confirmation_required", "需要 DISMISS 确认和所选目录清单才能标记重复目录")
 			return
 		}
 		changed, err := a.lib.DismissDupDirs(r.Context(), req.PreviewToken, req.Items, req.Undo)
 		if err != nil {
-			writeServiceError(w, dupDirsFailureStatus(err), err, "maintenance_failed")
+			writeDupDirsFailure(w, err, "maintenance_failed")
 			return
 		}
 		// The count means folders restored when the call undid a mark, and folders set aside
@@ -372,4 +372,13 @@ func dupDirsFailureStatus(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+// writeDupDirsFailure answers a refused review write. The dictionary line for the code says what
+// kind of mistake this is, but the operator needs the sentence the library produced — which
+// source, which folder, and which limit it hit — so the error text goes out as the diagnostic
+// detail as well as the message. Without it an oversized exclusion list reads back as
+// "not an absolute path, no ..", which is not what was refused.
+func writeDupDirsFailure(w http.ResponseWriter, err error, fallback string) {
+	writeServiceErrorDetail(w, dupDirsFailureStatus(err), err, err.Error(), fallback)
 }
