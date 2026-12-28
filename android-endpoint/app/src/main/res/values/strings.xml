@@ -225,6 +225,7 @@
     <string name="svc_menu_desc">菜单</string>
     <string name="cover_desc">专辑封面</string>
     <string name="queue_title">播放队列</string>
+    <string name="queue_close">收起播放队列</string>
     <string name="queue_count">%1$d 首</string>
     <string name="queue_empty">队列为空</string>
     <string name="queue_unavailable">暂时取不到队列，稍后自动重试</string>
@@ -245,4 +246,5 @@
     <string name="q_dop">DoP %1$dxDSD</string>
     <string name="q_resampled">重采样 %1$s</string>
     <string name="q_not_bitperfect">非位透传</string>
+
 </resources>

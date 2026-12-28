@@ -5,7 +5,8 @@
     android:background="#0B1020">
 
     <!-- 未配对引导页与已配对控制台叠放；MainActivity 按注册状态切换可见性。
-         service_section 在 layout-land 下有横屏分栏变体。 -->
+         service_section 在 layout-land 下有横屏分栏变体，队列面板就在它内部，
+         不再用叠在最上层的整屏浮层——那会盖掉封面与走带行。 -->
     <include layout="@layout/setup_section" />
 
     <include layout="@layout/service_section" />

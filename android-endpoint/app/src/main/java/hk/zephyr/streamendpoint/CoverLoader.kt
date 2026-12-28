@@ -32,33 +32,40 @@ object CoverLoader {
         val key = url ?: ""
         view.tag = key
         if (key.isEmpty()) {
-            main.post { if (view.tag == key) view.setImageResource(android.R.color.transparent) }
+            paint(view, key, null)
             return
         }
-        memory.get(key)?.let { hit -> main.post { if (view.tag == key) view.setImageBitmap(hit) }; return }
+        memory.get(key)?.let { hit -> paint(view, key, hit); return }
         val cached = file(context, key)
         if (cached.exists()) {
             io.execute {
                 val bmp = BitmapFactory.decodeFile(cached.absolutePath)
-                if (bmp != null) {
-                    memory.put(key, bmp)
-                    main.post { if (view.tag == key) view.setImageBitmap(bmp) }
-                }
+                if (bmp != null) memory.put(key, bmp)
+                paint(view, key, bmp)
             }
             return
         }
+        paint(view, key, null)
         io.execute {
-            val bmp = runCatching { download(key) }.getOrNull() ?: return@execute
-            if (view.tag != key) {
-                runCatching { bmp.recycle() }
-                return@execute
+            val bmp = runCatching { download(key) }.getOrNull()
+            if (bmp != null) {
+                memory.put(key, bmp)
+                runCatching {
+                    cached.parentFile?.mkdirs()
+                    java.io.FileOutputStream(cached).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
             }
-            memory.put(key, bmp)
-            runCatching {
-                cached.parentFile?.mkdirs()
-                java.io.FileOutputStream(cached).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
-            main.post { if (view.tag == key) view.setImageBitmap(bmp) }
+            paint(view, key, bmp)
+        }
+    }
+
+    /** Rows are recycled, so every write is tag-guarded: a stale fetch lands on
+     *  a row that already moved on. Missing artwork and failed fetches paint the
+     *  placeholder rather than leaving the previous cover up. */
+    private fun paint(view: ImageView, key: String, bmp: Bitmap?) {
+        main.post {
+            if (view.tag != key) return@post
+            if (bmp != null) view.setImageBitmap(bmp) else view.setImageResource(R.drawable.cover_placeholder)
         }
     }
 
