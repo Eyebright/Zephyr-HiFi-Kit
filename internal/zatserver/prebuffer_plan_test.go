@@ -15,15 +15,15 @@ func TestRemotePrebufferTierFollowsTheRatio(t *testing.T) {
 		measured                  bool
 		wantPrebuffer, wantCeiling int
 	}{
-		{"cold: never measured", 1_000_000, 0, false, 1200, 1800},
-		{"cold: unindexed size", 0, 5_000_000, true, 1200, 1800},
-		{"fast: 8x bitrate", 500_000, 4_000_000, true, 400, 0},
-		{"good: 4x bitrate", 500_000, 2_000_000, true, 800, 1200},
-		{"fair: 2x bitrate", 1_000_000, 2_000_000, true, 1300, 1800},
-		{"poor: 1.1x bitrate", 1_000_000, 1_100_000, true, 1700, 2300},
-		{"poor: slower than realtime", 1_000_000, 800_000, true, 1700, 2300},
-		{"boundary: exactly 3x is good", 1_000_000, 3_000_000, true, 800, 1200},
-		{"boundary: just under 3x is fair", 1_000_000, 2_999_000, true, 1300, 1800},
+		{"cold: never measured", 1_000_000, 0, false, 1400, 2600},
+		{"cold: unindexed size", 0, 5_000_000, true, 1400, 2600},
+		{"fast: 8x bitrate", 500_000, 4_000_000, true, 800, 1400},
+		{"good: 4x bitrate", 500_000, 2_000_000, true, 1200, 2200},
+		{"fair: 2x bitrate", 1_000_000, 2_000_000, true, 1600, 3000},
+		{"poor: 1.1x bitrate", 1_000_000, 1_100_000, true, 2200, 4000},
+		{"poor: slower than realtime", 1_000_000, 800_000, true, 2200, 4000},
+		{"boundary: exactly 3x is good", 1_000_000, 3_000_000, true, 1200, 2200},
+		{"boundary: just under 3x is fair", 1_000_000, 2_999_000, true, 1600, 3000},
 	} {
 		pb, ceil := remotePrebufferTier(tc.bitrate, tc.bytesPerSec, tc.measured)
 		if pb != tc.wantPrebuffer || ceil != tc.wantCeiling {
@@ -47,6 +47,21 @@ func TestSetupPrebufferMSFallsBackToTheDefault(t *testing.T) {
 	}
 	if got := (&playState{remotePrebufferMS: 1300}).setupPrebufferMS(); got != 1300 {
 		t.Errorf("cloud play prebuffer = %d, want 1300", got)
+	}
+}
+
+func TestSetupBufferCeilMSMatchesThePacingCap(t *testing.T) {
+	// A local play advertises the default cap; the sink keeps its shallow queue.
+	if got := (&playState{}).setupBufferCeilMS(); got != paceMaxMS {
+		t.Errorf("local play ceiling = %d, want %d", got, paceMaxMS)
+	}
+	// A tier ceiling below the default cap is meaningless as an advertise: the
+	// pump enforces the default anyway, so the queue must be sized to that.
+	if got := (&playState{remotePaceCeilMS: 300}).setupBufferCeilMS(); got != paceMaxMS {
+		t.Errorf("sub-default ceiling = %d, want %d", got, paceMaxMS)
+	}
+	if got := (&playState{remotePaceCeilMS: 4000}).setupBufferCeilMS(); got != 4000 {
+		t.Errorf("deep cloud ceiling = %d, want 4000", got)
 	}
 }
 

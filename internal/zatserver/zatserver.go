@@ -603,6 +603,18 @@ func (ps *playState) setupPrebufferMS() int {
 	return defaultPrebufferMS
 }
 
+// setupBufferCeilMS is the terminal-side buffer ceiling a SETUP should advertise: the
+// same effective cap the pacing loop will enforce (max of paceMaxMS and the per-play
+// raise), so the sink grows its PCM queue to exactly what this stream can bank. A
+// queue shallower than the ceiling caps the reservoir below the plan; deeper just
+// parks bytes the pump is not allowed to send.
+func (ps *playState) setupBufferCeilMS() int {
+	if ps.remotePaceCeilMS > paceMaxMS {
+		return ps.remotePaceCeilMS
+	}
+	return paceMaxMS
+}
+
 // revokeStream ends this session's right to read the remote source. Idempotent: the
 // decoder ladder and the play teardown can both reach it.
 func (ps *playState) revokeStream() {
@@ -1449,7 +1461,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 		setup := zat.Setup{
 			SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-			Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: device, LockDevice: ps.lockDevice,
+			Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
+			ALSADevice: device, LockDevice: ps.lockDevice,
 			TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 		}
 		// abort tears down a play that never reached the stream goroutine; it must
@@ -1551,7 +1564,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 				e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 				setup = zat.Setup{
 					SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-					Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: device, LockDevice: ps.lockDevice,
+						Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
+					ALSADevice: device, LockDevice: ps.lockDevice,
 					TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
 				}
 				ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
@@ -2065,7 +2079,8 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 	setup := zat.Setup{
 		SessionID: ps.sessionID, TrackID: track.ID, Format: ps.format, Rate: ps.rate,
-		Channels: ps.channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: ps.device, LockDevice: ps.lockDevice,
+		Channels: ps.channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
+		ALSADevice: ps.device, LockDevice: ps.lockDevice,
 		TotalSamples: ps.totalSamples, MQA: ps.mqa, DoP: ps.dop, DSDRate: ps.dsdRate,
 	}
 	if err := e.control(zat.TypeSetup, setup); err != nil {

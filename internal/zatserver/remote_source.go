@@ -62,18 +62,22 @@ func remotePCMFormat(track library.Track) zat.Format {
 }
 
 // The start-up buffering tiers for a cloud play, as (prebuffer, pace ceiling) in ms. The
-// ratio is measured download rate over track bitrate. A fast link barely waits; a marginal
-// one banks seconds of audio so a dip mid-track is absorbed; a link slower than ~1.2x the
-// bitrate cannot sustain playback, and the deep tier at least delays the stall long enough
-// for the console to matter less than the warning it logs.
+// ratio is measured download rate over track bitrate. Cloud links — Baidu Netdisk above
+// all — answer with a fast burst and then throttle to a crawl mid-track, so every tier
+// banks seconds of audio rather than surviving only LAN jitter: the ceiling decides how
+// long a throttle dip playback rides out, and the prebuffer decides what is already in
+// the terminal when the first sample goes out. The terminal grows its PCM queue to the
+// advertised ceiling (Setup.BufferCeilMS), so these numbers are reachable, not aspirational.
+// A link slower than ~1.2x the bitrate cannot sustain playback, and the deep tier at least
+// delays the stall long enough for the console to matter less than the warning it logs.
 const (
-	remoteTierFastPrebufferMS, remoteTierFastCeilMS = 400, 0
-	remoteTierGoodPrebufferMS, remoteTierGoodCeilMS = 800, 1200
-	remoteTierFairPrebufferMS, remoteTierFairCeilMS = 1300, 1800
-	remoteTierPoorPrebufferMS, remoteTierPoorCeilMS = 1700, 2300
+	remoteTierFastPrebufferMS, remoteTierFastCeilMS = 800, 1400
+	remoteTierGoodPrebufferMS, remoteTierGoodCeilMS = 1200, 2200
+	remoteTierFairPrebufferMS, remoteTierFairCeilMS = 1600, 3000
+	remoteTierPoorPrebufferMS, remoteTierPoorCeilMS = 2200, 4000
 	// remoteTierCold* is the unmeasured cloud play: the first track of a mount has no
 	// history, and a stutter is worse than a second of extra waiting, so it errs deep.
-	remoteTierColdPrebufferMS, remoteTierColdCeilMS = 1200, 1800
+	remoteTierColdPrebufferMS, remoteTierColdCeilMS = 1400, 2600
 )
 
 // remotePrebufferPlan decides how much audio a terminal should accumulate before starting a
