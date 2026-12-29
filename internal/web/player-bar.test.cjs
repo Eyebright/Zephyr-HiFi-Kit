@@ -4354,6 +4354,9 @@ test("touch dragging an EQ fader repaints live and the sheet folds back", async 
   h.run("PLY.eqOpen=true");
   await h.run("loadPlayerEQ()");
   assert.match(h.el("ply-eq").innerHTML, /data-act="ply-eq-close"/, "the mobile sheet carries its own close button");
+  const eqCss = fs.readFileSync(path.join(assets, "style.css"), "utf8");
+  assert.match(eqCss, /\.ply-eq-close\s*\{\s*display:\s*inline-flex/, "the close button shows on the desktop popover too");
+  assert.doesNotMatch(eqCss, /\.ply-eq-close\s*\{\s*display:\s*none/, "an expanded EQ panel must never hide its close button");
   h.run('onInput({ target: { value: "5.5", dataset: { change: "ply-eq-band", band: "3" } } })');
   assert.equal(h.run("PLY.eq.cfg.bands[3]"), 5.5, "input updates the curve while the finger is still down");
   assert.equal(h.el("ply-eq-band-3").textContent, "5.5", "the gain label follows without waiting for change");
