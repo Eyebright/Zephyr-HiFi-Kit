@@ -486,6 +486,9 @@ type endpoint struct {
 	// (PAUSE/SEEK/STOP) never queue behind seconds of buffered PCM.
 	bytesPerMS  int
 	paceBlocked bool
+	// paceCeilMS raises the pacing ceiling above paceMaxMS for plays that pre-buffer
+	// deeply (a slow cloud link). Zero means the default cap. Set per play by resetPacing.
+	paceCeilMS  int
 	lastStatus  time.Time
 	sentSince   int64
 	trackID     string
@@ -585,6 +588,19 @@ type playState struct {
 	remoteStream  bool
 	releaseStream func()
 	releaseOnce   sync.Once
+	// Adaptive start-up buffering for a cloud stream: the prebuffer the SETUP asks the
+	// terminal to accumulate, and the pacing ceiling that must let the pump reach it.
+	// Both 0 on every other play, which keeps the historic defaults.
+	remotePrebufferMS int
+	remotePaceCeilMS  int
+}
+
+// setupPrebufferMS is the PrebufferMS a SETUP for this play should carry.
+func (ps *playState) setupPrebufferMS() int {
+	if ps.remotePrebufferMS > 0 {
+		return ps.remotePrebufferMS
+	}
+	return defaultPrebufferMS
 }
 
 // revokeStream ends this session's right to read the remote source. Idempotent: the
@@ -736,7 +752,11 @@ func paceElapsedMS(wallMS int64, ppm int) int64 {
 	return wallMS * (1_000_000 - int64(drift)) / 1_000_000
 }
 
-func (e *endpoint) resetPacing(bytesPerMS int) {
+// resetPacing restarts the pacing window for a new (re)SETUP. paceCeilMS raises the ceiling
+// past paceMaxMS when the play pre-buffers deeply: a terminal told to accumulate more than
+// the default cap would never reach its prebuffer target if the pump stalled at paceMaxMS,
+// so the ceiling and the prebuffer amount must move together. 0 keeps the default cap.
+func (e *endpoint) resetPacing(bytesPerMS, paceCeilMS int) {
 	e.mu.Lock()
 	e.bytesPerMS = bytesPerMS
 	e.bufferMS = 0
@@ -747,6 +767,11 @@ func (e *endpoint) resetPacing(bytesPerMS int) {
 	e.queueMS, e.hwMS = 0, 0
 	e.sentSince = 0
 	e.paceBlocked = false
+	if paceCeilMS > paceMaxMS {
+		e.paceCeilMS = paceCeilMS
+	} else {
+		e.paceCeilMS = 0
+	}
 	e.lastStatus = time.Now()
 	e.mu.Unlock()
 }
@@ -772,15 +797,19 @@ func (e *endpoint) bufferedEstimateLocked() int {
 }
 
 // paceAllows reports whether the pump may put another frame on the wire, applying
-// the ceiling with hysteresis so the loop does not flap around paceMaxMS.
+// the ceiling with hysteresis so the loop does not flap around the cap.
 func (e *endpoint) paceAllows() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.bufferedEstimateLocked() > paceMaxMS {
+	ceil := paceMaxMS
+	if e.paceCeilMS > ceil {
+		ceil = e.paceCeilMS
+	}
+	if e.bufferedEstimateLocked() > ceil {
 		e.paceBlocked = true
 		return false
 	}
-	if e.paceBlocked && e.bufferedEstimateLocked() <= paceMaxMS-paceResumeMarginMS {
+	if e.paceBlocked && e.bufferedEstimateLocked() <= ceil-paceResumeMarginMS {
 		e.paceBlocked = false
 	}
 	return !e.paceBlocked
@@ -1281,10 +1310,17 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 
 	sessionID = "zat-" + uuid.NewString()
 	playCtx, cancel := context.WithCancel(context.Background())
+	// A cloud play decides its start-up buffering from the mount's measured throughput, so
+	// a slow link buffers (and waits) before sound starts instead of stuttering through.
+	remotePrebufferMS, remotePaceCeilMS := 0, 0
+	if remoteSource {
+		remotePrebufferMS, remotePaceCeilMS = s.remotePrebufferPlan(track)
+	}
 	ps := &playState{ctx: playCtx, cancel: cancel, done: make(chan struct{}), sessionID: sessionID, trackID: trackID,
 		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
 		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke, latency: tl,
-		resumeFallback: resumeFallback && startMS > 0}
+		remotePrebufferMS: remotePrebufferMS, remotePaceCeilMS: remotePaceCeilMS,
+		resumeFallback:    resumeFallback && startMS > 0}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -1408,10 +1444,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		if e.local != nil {
 			bytesPerMS = 0
 		}
-		e.resetPacing(bytesPerMS)
+		e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 		setup := zat.Setup{
 			SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-			Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
+			Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: device, LockDevice: ps.lockDevice,
 			TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
 		}
 		// abort tears down a play that never reached the stream goroutine; it must
@@ -1510,10 +1546,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 				if e.local != nil {
 					bytesPerMS = 0
 				}
-				e.resetPacing(bytesPerMS)
+				e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 				setup = zat.Setup{
 					SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-					Channels: format.Channels, PrebufferMS: defaultPrebufferMS, ALSADevice: device, LockDevice: ps.lockDevice,
+					Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: device, LockDevice: ps.lockDevice,
 					TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
 				}
 				ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
@@ -2024,10 +2060,10 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	if e.local != nil {
 		bytesPerMS = 0
 	}
-	e.resetPacing(bytesPerMS)
+	e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 	setup := zat.Setup{
 		SessionID: ps.sessionID, TrackID: track.ID, Format: ps.format, Rate: ps.rate,
-		Channels: ps.channels, PrebufferMS: defaultPrebufferMS, ALSADevice: ps.device, LockDevice: ps.lockDevice,
+		Channels: ps.channels, PrebufferMS: ps.setupPrebufferMS(), ALSADevice: ps.device, LockDevice: ps.lockDevice,
 		TotalSamples: ps.totalSamples, MQA: ps.mqa, DoP: ps.dop, DSDRate: ps.dsdRate,
 	}
 	if err := e.control(zat.TypeSetup, setup); err != nil {

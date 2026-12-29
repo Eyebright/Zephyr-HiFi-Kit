@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ServeHTTP answers one request for one session.
@@ -48,6 +49,18 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer obj.Close()
+	// Meter the upstream reads for the host's link-speed estimate: one wrapper, one report
+	// per request. The report fires before the deferred Close (LIFO), and only for reads
+	// big enough that the duration means something — a 4-byte footer read is noise.
+	if b.throughput != nil {
+		metered := &meteredObject{ReaderAtCloser: obj}
+		obj = metered
+		defer func() {
+			if metered.bytes >= readChunk/4 && metered.spent > 0 {
+				b.throughput(trackID, metered.bytes, metered.spent)
+			}
+		}()
+	}
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
@@ -111,6 +124,23 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		written = int64(n)
 	}
 	b.copyWindow(w, obj, start+written, end, buf)
+}
+
+// meteredObject accumulates the bytes and wall time a single request spends inside the
+// upstream ReadAt. One object is opened per request and served from one goroutine, so the
+// counters need no lock.
+type meteredObject struct {
+	ReaderAtCloser
+	bytes int64
+	spent time.Duration
+}
+
+func (m *meteredObject) ReadAt(p []byte, off int64) (int, error) {
+	start := time.Now()
+	n, err := m.ReaderAtCloser.ReadAt(p, off)
+	m.spent += time.Since(start)
+	m.bytes += int64(n)
+	return n, err
 }
 
 // serveUnknown streams an object whose length upstream would not state, until EOF. The

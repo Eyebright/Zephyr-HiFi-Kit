@@ -521,7 +521,8 @@ func (s *Service) remoteBroker(dial remotestream.DealerFunc) (*remotestream.Brok
 	}
 	b, err := remotestream.New(dial,
 		remotestream.WithMaxSessions(remoteStreamMaxSessions),
-		remotestream.WithIdleTimeout(remoteStreamSessionTTL))
+		remotestream.WithIdleTimeout(remoteStreamSessionTTL),
+		remotestream.WithThroughput(s.recordRemoteThroughput))
 	if err != nil {
 		return nil, err
 	}
@@ -548,10 +549,102 @@ func (s *Service) CloseRemoteSources() error {
 	b := remoteBrokers[s]
 	delete(remoteBrokers, s)
 	remoteBrokersMu.Unlock()
+	remoteRatesMu.Lock()
+	delete(remoteRates, s)
+	remoteRatesMu.Unlock()
 	if b == nil {
 		return nil
 	}
 	return b.Shutdown()
+}
+
+// The measured-throughput store. Every range request the stream proxy answers carries the
+// bytes and the wall time of the upstream reads, which is a free, continuous measurement of
+// the real link speed to a mount. The play path consults it to decide how much audio to
+// buffer before sound starts, so it lives next to the broker registry and follows the same
+// process-wide map convention (the Service struct is declared in library.go, untouched here).
+var (
+	remoteRatesMu sync.Mutex
+	remoteRates   = map[*Service]map[string]*remoteRate{}
+)
+
+type remoteRate struct {
+	bytesPerSec float64
+	seenAt      time.Time
+}
+
+const (
+	// remoteRateAlpha weights a fresh measurement in the EMA. A single range request is
+	// one read burst, not the whole track's average, so the estimate must move gradually;
+	// 0.35 still lets a slowed-down link show up within a handful of requests.
+	remoteRateAlpha = 0.35
+	// remoteRateTTL bounds how stale a reading may be before the play path treats the
+	// mount as unmeasured again. Half an hour covers an album's queue and forgets a link
+	// whose conditions (VPN, congestion, a different NAS load) have long since changed.
+	remoteRateTTL = 30 * time.Minute
+)
+
+// recordRemoteThroughput folds one proxied request's measurement into its mount's EMA.
+// Runs on a stream request goroutine; GetTrack is a pure read, so it never queues behind a
+// scan. Unknown tracks (deleted mid-stream) and non-positive windows are dropped.
+func (s *Service) recordRemoteThroughput(trackID string, bytes int64, spent time.Duration) {
+	if trackID == "" || bytes <= 0 || spent <= 0 {
+		return
+	}
+	t, err := s.GetTrack(trackID)
+	if err != nil || t.SourceID == "" {
+		return
+	}
+	sample := float64(bytes) / spent.Seconds()
+	now := time.Now()
+	remoteRatesMu.Lock()
+	defer remoteRatesMu.Unlock()
+	bySource := remoteRates[s]
+	if bySource == nil {
+		bySource = map[string]*remoteRate{}
+		remoteRates[s] = bySource
+	}
+	r := bySource[t.SourceID]
+	if r == nil || now.Sub(r.seenAt) > remoteRateTTL {
+		bySource[t.SourceID] = &remoteRate{bytesPerSec: sample, seenAt: now}
+		return
+	}
+	r.bytesPerSec += (sample - r.bytesPerSec) * remoteRateAlpha
+	r.seenAt = now
+}
+
+// RemoteThroughput reports the measured streaming rate (bytes/second) for one track's mount,
+// or ok=false when the mount is unmeasured or the reading went stale.
+func (s *Service) RemoteThroughput(trackID string) (bytesPerSec float64, ok bool) {
+	t, err := s.GetTrack(trackID)
+	if err != nil {
+		return 0, false
+	}
+	return s.remoteSourceThroughput(t.SourceID)
+}
+
+func (s *Service) remoteSourceThroughput(sourceID string) (float64, bool) {
+	if sourceID == "" {
+		return 0, false
+	}
+	remoteRatesMu.Lock()
+	defer remoteRatesMu.Unlock()
+	r := remoteRates[s][sourceID]
+	if r == nil || time.Since(r.seenAt) > remoteRateTTL {
+		return 0, false
+	}
+	return r.bytesPerSec, true
+}
+
+// IsCloudSource reports whether a mount is a public cloud drive (currently Baidu Netdisk)
+// rather than a self-hosted remote (WebDAV). The adaptive start-up buffering targets cloud
+// links, whose speed the user cannot provision; a LAN NAS stream keeps the historic pacing.
+func (s *Service) IsCloudSource(sourceID string) bool {
+	if sourceID == "" {
+		return false
+	}
+	m, err := s.GetMount(sourceID)
+	return err == nil && m.Kind == kindBaidu
 }
 
 func remoteFirstOf(values ...string) string {

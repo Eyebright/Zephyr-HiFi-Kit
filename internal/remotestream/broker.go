@@ -139,6 +139,16 @@ func WithIdleTimeout(d time.Duration) Option {
 	}
 }
 
+// WithThroughput installs a metering callback: after each range request the proxy reports
+// how many upstream bytes it read and how long those reads took, so the host can learn the
+// real link speed without a dedicated probe. The callback runs on the request goroutine and
+// must not block.
+func WithThroughput(fn func(trackID string, bytes int64, spent time.Duration)) Option {
+	return func(b *Broker) {
+		b.throughput = fn
+	}
+}
+
 // session is one authorised stream. The token is the map key and the only thing the URL
 // carries; the id is what the HMAC was taken over, and the track is what the token is
 // bound to.
@@ -156,6 +166,8 @@ type Broker struct {
 	key    []byte
 	max    int
 	idle   time.Duration
+	// throughput is the optional metering callback; see WithThroughput.
+	throughput func(trackID string, bytes int64, spent time.Duration)
 
 	mu       sync.Mutex
 	lnt      net.Listener
