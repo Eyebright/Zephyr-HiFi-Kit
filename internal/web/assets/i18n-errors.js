@@ -122,6 +122,7 @@ I18n.register("errors", {
   local_device_unavailable: ["服务端本机没有该音频输出设备，请在终端中心重新选择。", "服務端本機沒有此音訊輸出裝置，請在終端中心重新選擇。", "The server has no such audio output device. Select a playback device again in the Terminals view."],
   device_not_activated: ["播放设备未激活，请先在「播放设备」页激活。", "播放裝置未啟用，請先在「播放裝置」頁啟用。", "Playback device is not activated; activate it on the Devices page first."],
   device_name_invalid: ["设备名称最多40个字符且不含控制字符，留空恢复上报名称。", "裝置名稱最多40個字元且不含控制字元，留空恢復上報名稱。", "Device name must be at most 40 characters without control characters; empty restores the reported name."],
+  volume_mode_invalid: ["音量模式须为 auto、software 或 fixed。", "音量模式須為 auto、software 或 fixed。", "Volume mode must be auto, software or fixed."],
   no_playback_session: ["当前没有正在播放的会话。", "目前沒有正在播放的工作階段。", "There is no active playback session."],
   queue_empty: ["队列为空。", "佇列為空。", "The queue is empty."],
   queue_end: ["已是队列最后一首。", "已是佇列最後一首。", "This is the last track in the queue."],

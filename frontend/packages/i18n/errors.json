@@ -1079,6 +1079,15 @@
     },
     {
       "indent": "  ",
+      "key": "volume_mode_invalid",
+      "values": [
+        "音量模式须为 auto、software 或 fixed。",
+        "音量模式須為 auto、software 或 fixed。",
+        "Volume mode must be auto, software or fixed."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "no_playback_session",
       "values": [
         "当前没有正在播放的会话。",

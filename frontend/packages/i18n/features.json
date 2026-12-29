@@ -3881,6 +3881,51 @@
     },
     {
       "indent": "  ",
+      "key": "tcVolMode",
+      "values": [
+        "音量模式",
+        "音量模式",
+        "Volume mode"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVolAuto",
+      "values": [
+        "自动（硬件优先）",
+        "自動（硬體優先）",
+        "Auto (hardware first)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVolSoftware",
+      "values": [
+        "软件音量",
+        "軟體音量",
+        "Software volume"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVolFixed",
+      "values": [
+        "固定位完美",
+        "固定位完美",
+        "Fixed (bit-perfect)"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "tcVolModeHint",
+      "values": [
+        "自动：优先使用 DAC 硬件音量，无硬件音量时滑杆触发软件链；软件：始终走软件处理链，位完美曲目会降级；固定：位完美曲目钉在 100 直通，滑杆不改变本串流，适合由后级或前级控制音量。",
+        "自動：優先使用 DAC 硬體音量，無硬體音量時滑桿觸發軟體鏈；軟體：始終走軟體處理鏈，位完美曲目會降級；固定：位完美曲目釘在 100 直通，滑桿不改變本串流，適合由後級或前級控制音量。",
+        "Auto: uses the DAC's hardware volume when it has one, otherwise the slider moves the stream onto the software chain. Software: always plays through the processed chain, so bit-perfect tracks are degraded. Fixed: pins bit-perfect tracks at 100 and leaves the stream untouched when the slider moves — set the gain on your downstream amp."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "tcDevsNotLoaded",
       "values": [
         "设备清单未加载。",
