@@ -1498,7 +1498,7 @@ function paintVolumeMutedState(prefix, muted, prev) {
   if (!btn) return;
   btn.setAttribute("aria-pressed", muted ? "true" : "false");
   btn.classList.toggle("muted", !!muted);
-  const tip = muted ? appT("volMutedTitle") + (prev ? " · " + appT("volMutedPrev", { n: appN(prev) }) : "") : appT("m163");
+  const tip = muted ? appT("volMutedTitle") + (prev ? " · " + appT("volMutedPrev", { n: appN(prev) }) : "") : appT("m163") + " · " + appT("volMuteHint");
   if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
 }
 /* 「清空」双击判定窗是否正处于第一下：浮岛渲染据此把按钮点亮成确认色。

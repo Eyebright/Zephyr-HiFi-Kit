@@ -418,7 +418,6 @@ function sleepPopoverHtml(prefix, deviceKey) {
   const keyAttr = deviceKey ? ` data-id="${esc(deviceKey)}"` : "";
   return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" aria-expanded="false" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
     <div class="pop-menu pb-sleep-menu" role="menu">
-      <div class="pb-sleep-head" id="${prefix}-sleep-remain">${appH("m953")}</div>
       ${[15, 30, 60, 120].map(m => `<button class="pop-item" role="menuitem" data-act="sleep-set" data-min="${m}"${keyAttr}>${appH(SLEEP_LABELS[m])}</button>`).join("")}
       <button class="pop-item danger" role="menuitem" id="${prefix}-sleep-cancel" data-act="sleep-cancel"${keyAttr} hidden>${icon("trash", 13)} ${appH("m947")}</button>
     </div>
@@ -433,8 +432,6 @@ function paintSleepPopover(prefix, deviceKey, stopAt) {
   wrap.classList.toggle("active", !!stopAt);
   const lbl = document.getElementById(`${prefix}-sleep-label`);
   if (lbl) { const txt = stopAt ? sleepRemain(stopAt) : ""; if (lbl.textContent !== txt) lbl.textContent = txt; lbl.hidden = !stopAt; }
-  const rem = document.getElementById(`${prefix}-sleep-remain`);
-  if (rem) rem.textContent = stopAt ? appT("m948", { value: sleepRemain(stopAt) }) : appT("m953");
   wrap.querySelectorAll('[data-act="sleep-set"], [data-act="sleep-cancel"]').forEach(button => {
     if (deviceKey) button.dataset.id = deviceKey; else delete button.dataset.id;
   });

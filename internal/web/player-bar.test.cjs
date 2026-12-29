@@ -1499,6 +1499,21 @@ test("batch4 disclosure buttons announce their open state and stale queue remova
   assert.equal(h.calls.length, 0, "and it never fires the doomed write");
 });
 
+test("batch5 the volume button teaches the mute gesture and the sleep menu drops its status line", async t => {
+  const h = harness(t); await h.live(); h.run("boot()"); await h.run("openPlayer('a::hw:1')"); await h.tick();
+  h.run("paintPlayerBar()");
+  for (const prefix of ["pb", "ply"]) {
+    const btn = h.el(prefix + "-vol-btn");
+    assert.equal(btn.title, h.run("appT('m163') + ' · ' + appT('volMuteHint')"), prefix + " says double-click to mute before anything is muted");
+    assert.equal(btn.getAttribute("aria-label"), h.run("appT('m163') + ' · ' + appT('volMuteHint')"));
+  }
+  for (const shell of [h.run("playerBarShell()"), h.run("playerShell()")]) {
+    assert.doesNotMatch(shell, /pb-sleep-head|(pb|ply)-sleep-remain"/, "the sleep menu carries no status header row");
+    assert.doesNotMatch(shell, /未设置定时/, "and no not-set caption either");
+    assert.match(shell, /id="(pb|ply)-sleep-label" hidden/, "the summary chip still reserves the countdown slot");
+  }
+});
+
 test("only the playback console opts into the fullscreen modal shell", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);
@@ -3451,7 +3466,7 @@ test("double-clicking the volume icon mutes and restores the previous level", as
   h.plays[key] = h.play({ volume: 70 }); await h.tick();
   const muted = () => h.el("pb-vol-ic").innerHTML.includes("10.5 5.5");
   assert.equal(muted(), false, "a live 70% slider shows the plain speaker");
-  assert.equal(h.el("pb-vol-btn").title, "音量");
+  assert.equal(h.el("pb-vol-btn").title, "音量 · 双击静音", "the resting tooltip teaches the mute gesture");
   h.calls.length = 0;
   h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
   await h.tick();

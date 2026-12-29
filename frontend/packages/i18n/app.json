@@ -9825,6 +9825,17 @@
     },
     {
       "indent": "  ",
+      "key": "volMuteHint",
+      "quoted": true,
+      "values": [
+        "双击静音",
+        "雙擊靜音",
+        "Double-click to mute"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "volMutedBadge",
       "quoted": true,
       "values": [
@@ -11385,17 +11396,6 @@
         "定时已取消",
         "定時已取消",
         "Sleep timer cancelled"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m953",
-      "quoted": true,
-      "values": [
-        "未设置定时",
-        "未設定定時",
-        "No timer set"
       ],
       "sep": ","
     },
