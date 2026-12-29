@@ -66,6 +66,12 @@ type Setup struct {
 	Rate         int     `json:"rate"`
 	Channels     int     `json:"channels"`
 	PrebufferMS  int     `json:"prebuffer_ms"`
+	// BufferCeilMS is the terminal-side buffer ceiling the source's pacing loop
+	// enforces for this stream. A sink sizes its PCM queue to hold at least this
+	// much, because a deeper prebuffer target than the queue can hold is never
+	// reached and a shallower one wastes the ceiling. Zero (an older source)
+	// leaves the sink on its historical queue depth.
+	BufferCeilMS int     `json:"buffer_ceil_ms,omitempty"`
 	ALSADevice   string  `json:"alsa_device"`
 	LockDevice   bool    `json:"lock_device,omitempty"`
 	TotalSamples uint64  `json:"total_samples"`

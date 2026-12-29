@@ -180,3 +180,72 @@ func TestSetupPrebufferOverridesShortTrack(t *testing.T) {
 		t.Fatal("client hung")
 	}
 }
+
+// TestPCMQueueChunksForBoundsTheWidening pins the sizing rule: a source that
+// advertises no ceiling (older server) or a stream without byte accounting keeps
+// the historic eight slots; a deep cloud ceiling grows the queue to its byte
+// budget at the assumed chunk granularity; the cap protects small endpoints.
+func TestPCMQueueChunksForBoundsTheWidening(t *testing.T) {
+	if got := pcmQueueChunksFor(0, 264); got != pcmQueueChunks {
+		t.Errorf("no ceiling = %d, want %d", got, pcmQueueChunks)
+	}
+	if got := pcmQueueChunksFor(1400, 0); got != pcmQueueChunks {
+		t.Errorf("no byte rate = %d, want %d", got, pcmQueueChunks)
+	}
+	// 400 ms at 264 B/ms = 105600 B, seven assumed chunks: below the floor.
+	if got := pcmQueueChunksFor(400, 264); got != pcmQueueChunks {
+		t.Errorf("shallow ceiling = %d, want the floor %d", got, pcmQueueChunks)
+	}
+	// 4000 ms at 264 B/ms = 1056000 B -> 65 slots of 16 KiB.
+	if got := pcmQueueChunksFor(4000, 264); got != 65 {
+		t.Errorf("deep cloud ceiling = %d, want 65", got)
+	}
+	// 4000 ms at 3072 B/ms (32-bit 384 kHz) would want 750 slots: cap holds.
+	if got := pcmQueueChunksFor(4000, 3072); got != pcmQueueChunksMax {
+		t.Errorf("extreme ceiling = %d, want the cap %d", got, pcmQueueChunksMax)
+	}
+}
+
+// TestBufferCeilWidensPCMQueue proves the wire half: a SETUP advertising a deep
+// pacing ceiling must leave the live queue able to hold that much audio, or the
+// cloud prebuffer target is unreachable and the terminal starves on the first
+// throttle dip.
+func TestBufferCeilWidensPCMQueue(t *testing.T) {
+	tp := &testPlayer{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), tp)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	// S24LE stereo 44.1 kHz: 6 bytes/frame, bytesPerMS truncates to 264. A 4000 ms
+	// ceiling needs 1056000 B / 16 KiB = 65 slots, far past the default eight.
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1",
+		Format: zat.S24LE, Rate: 44100, Channels: 2, PrebufferMS: 2200,
+		BufferCeilMS: 4000, ALSADevice: "default"})
+	src.read() // SETUP_ACK arrives after handleSetup published the swap
+	s := c.session()
+	if s == nil {
+		t.Fatal("no live session after SETUP")
+	}
+	if got := cap(s.queueChan()); got != 65 {
+		t.Fatalf("queue capacity = %d, want 65", got)
+	}
+	// A later shallow SETUP (a LAN track on the same session) must not shrink the
+	// queue out from under buffered audio; growth is one-way per session.
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-2", TrackID: "trk-2",
+		Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
+	src.read()
+	if got := cap(c.session().queueChan()); got != 65 {
+		t.Fatalf("queue shrank on a default-ceiling SETUP: %d", got)
+	}
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-2"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
