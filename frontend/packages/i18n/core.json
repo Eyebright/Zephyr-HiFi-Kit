@@ -62,9 +62,9 @@
       "indent": "    ",
       "key": "searchPlaceholder",
       "values": [
-        "搜索当前视图…（按 / 聚焦）",
-        "搜尋目前畫面…（按 / 聚焦）",
-        "Search this view… (press /)"
+        "全局搜索…（按 / 或 Ctrl+K）",
+        "全域搜尋…（按 / 或 Ctrl+K）",
+        "Global search… (press / or Ctrl+K)"
       ]
     },
     {

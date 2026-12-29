@@ -634,10 +634,21 @@ func TestMQADeviceRequiresHW(t *testing.T) {
 	}
 	ready := make(chan struct{}, 1)
 	events := make(chan ctrlEvent, 64)
-	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0", "usb:test"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}, {HW: "usb:test", Name: "USB DAC"}}}, bitPerfect: true}, ready, events)
 	<-ready
 	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); !errors.Is(err, ErrMQADevice) {
 		t.Fatalf("StartPlay on default device = %v want ErrMQADevice", err)
+	}
+	// The endpoint's raw usbfs claim is the second untouched bit path: an
+	// MQA-whitelisted DAC must play, not fall back.
+	if err := h.nodes.SetDeviceEnabled(nodeID, "usb:test", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='usb:test' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay on usb exclusive device = %v want success", err)
 	}
 }
 

@@ -89,6 +89,7 @@ class UsbTestActivity : AppCompatActivity() {
     private lateinit var duration: Spinner
     private lateinit var asyncWarning: TextView
     private lateinit var dopConfirm: android.widget.CheckBox
+    private lateinit var mqaConfirm: android.widget.CheckBox
     private lateinit var run: Button
     private lateinit var stop: Button
     private lateinit var verdict: TextView
@@ -144,6 +145,7 @@ class UsbTestActivity : AppCompatActivity() {
         duration = findViewById(R.id.usb_duration)
         asyncWarning = findViewById(R.id.usb_async_warning)
         dopConfirm = findViewById(R.id.usb_dop_confirm)
+        mqaConfirm = findViewById(R.id.usb_mqa_confirm)
         run = findViewById(R.id.usb_run)
         stop = findViewById(R.id.usb_stop)
         verdict = findViewById(R.id.usb_verdict)
@@ -164,6 +166,12 @@ class UsbTestActivity : AppCompatActivity() {
             val target = displayTarget ?: return@setOnCheckedChangeListener
             val rate = rateValues.getOrNull(rates.selectedItemPosition) ?: return@setOnCheckedChangeListener
             UsbPlaybackHost.get(this).setDoPConfirmed(target.device, rate, checked)
+            UsbPlaybackHost.get(this).refresh()
+        }
+        mqaConfirm.setOnCheckedChangeListener { _, checked ->
+            if (updatingSpinners) return@setOnCheckedChangeListener
+            val target = displayTarget ?: return@setOnCheckedChangeListener
+            UsbPlaybackHost.get(this).setMqaConfirmed(target.device, checked)
             UsbPlaybackHost.get(this).refresh()
         }
 
@@ -415,6 +423,8 @@ class UsbTestActivity : AppCompatActivity() {
         updatingSpinners = true
         dopConfirm.isChecked = false
         dopConfirm.isEnabled = false
+        mqaConfirm.isChecked = false
+        mqaConfirm.isEnabled = false
         updatingSpinners = false
         rateValues = emptyList()
         bitValues = emptyList()
@@ -478,6 +488,7 @@ class UsbTestActivity : AppCompatActivity() {
         val async = stream?.endpoint?.optString("sync") == "async"
         asyncWarning.visibility = if (async) View.VISIBLE else View.GONE
         updateDoPConfirmation()
+        updateMQAConfirmation()
         run.isEnabled = !busy && !running && currentFormat() != null
     }
 
@@ -499,16 +510,33 @@ class UsbTestActivity : AppCompatActivity() {
         val host = UsbPlaybackHost.get(this)
         updatingSpinners = true
         dopConfirm.isChecked = target != null && host.dopConfirmed(target.device, rate)
-        dopConfirm.isEnabled = supported && !busy && !running &&
-            !target?.device?.serialNumber.isNullOrBlank()
+        dopConfirm.isEnabled = supported && !busy && !running
         when {
             target == null -> dopConfirm.setText(R.string.usb_dop_confirm)
-            target.device.serialNumber.isNullOrBlank() ->
-                dopConfirm.setText(R.string.usb_dop_confirm_serial_required)
             !stableEndpoint -> dopConfirm.setText(R.string.usb_dop_confirm_unavailable)
             supported && rate > 0 ->
                 dopConfirm.text = getString(R.string.usb_dop_confirm_rate, formatRate(rate))
             else -> dopConfirm.setText(R.string.usb_dop_confirm)
+        }
+        updatingSpinners = false
+    }
+
+    // MQA confirmation is per device (the core stream carries no extra rate
+    // contract); it only needs the raw exclusive path and a stable identity to
+    // bind the confirmation to.
+    private fun updateMQAConfirmation() {
+        val target = displayTarget
+        val endpoint = currentStream()?.endpoint
+        val stableEndpoint = endpoint != null && endpoint.optInt("interval") == 1 &&
+            (endpoint.optString("sync") != "async" || endpoint.optInt("feedbackAddress") != 0)
+        val host = UsbPlaybackHost.get(this)
+        updatingSpinners = true
+        mqaConfirm.isChecked = target != null && host.mqaConfirmed(target.device)
+        mqaConfirm.isEnabled = target != null && stableEndpoint && !busy && !running
+        when {
+            target == null -> mqaConfirm.setText(R.string.usb_mqa_confirm)
+            !stableEndpoint -> mqaConfirm.setText(R.string.usb_mqa_confirm_unavailable)
+            else -> mqaConfirm.setText(R.string.usb_mqa_confirm)
         }
         updatingSpinners = false
     }

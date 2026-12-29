@@ -188,6 +188,7 @@ I18n.register("features", {
   favTrackSaved: ["已加入我喜欢的曲目", "已加入最愛曲目", "Added to favorite tracks"],
   favAlbumSaved: ["已加入我喜欢的专辑", "已加入最愛專輯", "Added to favorite albums"],
   favRemoved: ["已取消收藏", "已取消收藏", "Removed from favorites"],
+  favUndo: ["撤销", "撤銷", "Undo"],
   favSaveFailed: ["收藏未保存，请重试", "收藏未儲存，請重試", "Favorite not saved. Please try again."],
   favSaveAlbum: ["收藏专辑", "收藏專輯", "Save album"],
   favRemoveAlbum: ["取消收藏专辑", "取消收藏專輯", "Unsave album"],

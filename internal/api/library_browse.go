@@ -76,6 +76,38 @@ func parseBrowseQuery(v url.Values) (library.BrowseQuery, error) {
 	return q, nil
 }
 
+// searchLibrary answers the top-bar global search: three ranked browse pages
+// (albums, artists, tracks) in one request, so the dropdown costs a single round
+// trip instead of racing per-category browse calls.
+func (a *API) searchLibrary(w http.ResponseWriter, r *http.Request) {
+	if a.lib == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "library_unavailable", "媒体库未启用")
+		return
+	}
+	v := r.URL.Query()
+	for key, values := range v {
+		if len(values) != 1 {
+			fail(w, invalidInput("query_duplicate", fmt.Sprintf("重复的查询参数：%s", key), map[string]any{"field": key}))
+			return
+		}
+	}
+	if library.NormalizeSearchTerm(v.Get("q")) == "" {
+		writeErrorCode(w, http.StatusBadRequest, "q_required", "q 不能为空")
+		return
+	}
+	limit := 8
+	if s := v.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n <= 0 {
+			writeErrorCode(w, http.StatusBadRequest, "positive_integer_required", "limit 必须为正整数", map[string]any{"field": "limit"})
+			return
+		}
+		limit = n
+	}
+	// Same short-lived shared cache as browse: keystroke retries land on one compute.
+	a.serveCachedLibraryJSON(w, r, func() (any, error) { return a.lib.Search(v.Get("q"), limit) })
+}
+
 func (a *API) withLibraryMaintenance(next http.HandlerFunc) http.HandlerFunc {
 	return a.requireSettingsAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if a.zat == nil {

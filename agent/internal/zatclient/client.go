@@ -174,6 +174,7 @@ func (c *Client) capabilities() zat.Caps {
 				caps.MaxChannels = d.MaxChannels
 			}
 			caps.DoP = caps.DoP || d.DoP
+			caps.MQA = caps.MQA || d.MQA
 		}
 	}
 	if c.powerActions != nil {

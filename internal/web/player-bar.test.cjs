@@ -1278,6 +1278,237 @@ test("transport pause/resume and previous/next actions use the dock's selected t
   const before = h.posts().length; await h.run("playPause(PB.deviceKey)"); assert.equal(h.posts().length, before);
 });
 
+test("batch1 transport writes echo optimistically, lock the row and roll back on failure", async t => {
+  const h = harness(t); await h.live();
+  const pause = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === deviceRoute("a", "pause")) return pause.promise; };
+  const work = h.run("playPause(PB.deviceKey)"); await flush();
+  assert.equal(h.run("transitOp(PB.deviceKey)"), "pause");
+  assert.equal(h.el("pb-pause").disabled, true); assert.equal(h.el("pb-prev").disabled, true); assert.equal(h.el("pb-next").disabled, true);
+  assert.equal(h.el("pb-pause").classList.contains("busy"), true);
+  // 服务器还没答，图标先行回显暂停态；在途的一秒轮询带着旧的 playing 也不许把它打回。
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+  h.plays[deviceKey("a")] = h.play(); await h.tick();
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+  const postsBefore = h.posts().length;
+  await h.run("ACT['queue-next']($('#pb-next').dataset)");
+  assert.equal(h.posts().length, postsBefore, "the locked row must swallow re-clicks");
+  pause.reject(new Error("pause rejected"));
+  await work;
+  assert.deepEqual(h.actions.at(-1), ["pause rejected", "err"]);
+  assert.equal(h.el("pb-pause").classList.contains("busy"), false);
+  assert.equal(h.el("pb-pause").disabled, false);
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "暂停");
+  // 下一曲：在途的键挂转环，确认后整排解锁并补拉队列。
+  const next = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === deviceRoute("a", "queue/next")) return next.promise; };
+  const move = h.run("queueMove(PB.deviceKey, 'next')"); await flush();
+  assert.equal(h.el("pb-next").classList.contains("busy"), true);
+  assert.equal(h.el("pb-pause").disabled, true);
+  next.resolve({});
+  await move;
+  assert.equal(h.el("pb-next").classList.contains("busy"), false);
+  assert.ok(h.countPath("/nodes/a/queue") >= 1);
+});
+
+test("batch1 queue mode repaints the summary at once and rolls back when the write fails", async t => {
+  const h = harness(t); await h.live();
+  const mode = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/queue/mode") return mode.promise; };
+  const work = h.run("ACT['pb-mode-set']({ mode: 'loop_all' })"); await flush();
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "loop_all");
+  assert.equal(h.el("pb-mode").classList.contains("busy"), true);
+  assert.equal(h.el("pb-mode-btn").getAttribute("aria-label"), h.run("appT('queueMode') + '：' + appT('queueModeLoopAll')"));
+  await h.run("ACT['pb-mode-set']({ mode: 'shuffle' })");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "loop_all", "a second pick is rejected while one write is in flight");
+  assert.equal(h.countPath("/nodes/a/queue/mode"), 1);
+  mode.reject(new Error("queue locked"));
+  await work;
+  assert.deepEqual(h.actions.at(-1), ["queue locked", "err"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence");
+  assert.equal(h.el("pb-mode").classList.contains("busy"), false);
+  assert.equal(h.el("pb-mode-btn").getAttribute("aria-label"), h.run("appT('queueMode') + '：' + appT('queueModeSequence')"));
+});
+
+test("batch1 keyboard and console slider writes hold their value until the server confirms", async t => {
+  const h = harness(t); await h.live();
+  const vol = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return vol.promise; };
+  const work = h.run("hotkeyVolume(10)"); await flush();
+  assert.equal(h.el("pb-volume").value, "70");
+  assert.equal(h.el("pb-volume").classList.contains("pending"), true);
+  assert.equal(h.el("pb-volume-value").textContent, h.run("appN(70)"));
+  // 写窗口内轮询带着旧音量也不许回跳。
+  h.plays[deviceKey("a")] = h.play({ volume: 60 }); await h.tick();
+  assert.equal(h.el("pb-volume").value, "70");
+  vol.resolve({}); await work;
+  assert.equal(h.el("pb-volume").classList.contains("pending"), false);
+  // 控制台侧 seek：PLY.seekPending 挂账后绘制不再用旧 pts 覆盖把手。
+  await h.run("openPlayer('a::hw:1')");
+  const seek = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/seek") return seek.promise; };
+  const slider = h.el("ply-seek"); slider.value = "120000";
+  const work2 = h.run("CHG['ply-seek']($('#ply-seek'))"); await flush();
+  assert.equal(h.run("PLY.seekPending"), 1);
+  assert.equal(slider.classList.contains("pending"), true);
+  await h.tick();
+  assert.equal(h.el("ply-seek").value, "120000");
+  seek.resolve({}); await work2; await h.run("refreshPlayerBar()");
+  assert.equal(h.run("PLY.seekPending"), 0);
+  assert.equal(slider.classList.contains("pending"), false);
+});
+
+test("batch2 mute flips at once, tints the whole button and refuses locked paths with a reason", async t => {
+  const h = harness(t); await h.live();
+  const mute = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return mute.promise; };
+  const work = h.run("volumeMuteToggle('pb')"); await flush();
+  // 在途期间滑杆、琥珀色按下态、转环全部就位，旧音量的轮询不许把它打回。
+  assert.equal(h.el("pb-volume").value, "0");
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true);
+  assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), true);
+  assert.equal(h.run("PB.mutePrev['a::hw:1']"), 60);
+  const posts = h.posts().length;
+  await h.run("volumeMuteToggle('pb')");
+  assert.equal(h.posts().length, posts, "re-entry while the write is in flight is swallowed");
+  h.plays[deviceKey("a")] = h.play({ volume: 60 }); await h.tick();
+  assert.equal(h.el("pb-volume").value, "0");
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true);
+  mute.reject(new Error("volume off"));
+  await work;
+  assert.ok(h.actions.some(a => a[0] === "volume off" && a[1] === "err"));
+  assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), false);
+  assert.equal(h.el("pb-volume").value, "60");
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), false);
+  assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "false");
+  // MQA 锁定：滑杆本就禁用，静音必须给可见的拒绝说法而不是吞掉点击。
+  h.override = null;
+  h.plays[deviceKey("a")] = h.play({ mqa: true }); await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("volumeMuteToggle('pb')");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('volLockedToast')"), "warn"]);
+  assert.equal(h.posts().length, 0);
+});
+
+test("batch2 the clear button arms visibly then collapses the queue before the reply", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 }; await h.tick();
+  const put = deferred();
+  h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return put.promise; };
+  h.run("window.__cd = 0; confirmDlg = async () => { window.__cd++; return true; }");
+  h.calls.length = 0; h.actions.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' }, $('#ply-clear'))");
+  // 第一下只挂判定窗：零流量，但按钮点亮确认色、文案改成「再点一下」。
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "the first click only arms the arbiter");
+  assert.equal(h.el("ply-clear").classList.contains("arm"), true);
+  assert.ok(String(h.el("ply-clear").innerHTML).includes(h.run("appT('plyClearConfirm')")));
+  const second = h.run("ACT['ply-clear']({ id: '" + key + "' }, $('#ply-clear'))"); await flush();
+  // 第二下：PUT 还在途，队列与播放态已经乐观塌陷，按钮挂上转环。
+  assert.equal(h.run("plyClearArmed('" + key + "')"), false);
+  assert.deepEqual(h.json("S.nodeQueue['" + key + "'].tracks"), [], "the collapse lands before the server replies");
+  assert.equal(h.el("ply-clear").classList.contains("busy"), true);
+  put.resolve({ tracks: [], position: 0 }); await second;
+  assert.equal(h.el("ply-clear").classList.contains("busy"), false);
+  assert.deepEqual(h.calls.filter(c => c.method === "PUT" || c.route.split("?")[0].endsWith("/stop")).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ]);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearDone', { count: '4' })"), "ok"], "the receipt names how many tracks went");
+  assert.equal(h.run("window.__cd"), 0, "the arbiter window is the confirmation; no dialog on top of it");
+  // 空队列：按钮禁用并给出原因，不再让人点了只收一个警告。
+  h.queues[key] = { tracks: [], position: 0 }; await h.tick();
+  assert.equal(h.el("ply-clear").disabled, true);
+  assert.equal(h.el("ply-clear").title, h.run("appT('plyClearEmptyTip')"));
+});
+
+test("batch2 optimistic queue collapses roll back whole when the write is rejected", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: ["song-a", "song-b", "song-c"].map(id => ({ track_id: id })), position: 0 }; await h.tick();
+  h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return Promise.reject(new Error("queue busy")); };
+  h.actions.length = 0;
+  await h.run("queueClearPending('" + key + "')");
+  assert.deepEqual(h.json("S.nodeQueue['" + key + "'].tracks.map(t => t.track_id)"), ["song-a", "song-b", "song-c"], "the dropped tail returns on failure");
+  assert.deepEqual(h.actions.at(-1), ["queue busy", "err"]);
+  const wasPlaying = h.json("S.play['" + key + "'].playing");
+  await h.run("queueClear('" + key + "')");
+  assert.equal(h.json("S.nodeQueue['" + key + "'].tracks.length"), 3, "the full clear restores the rows too");
+  assert.equal(h.json("S.play['" + key + "'].playing"), wasPlaying, "and the play state with them");
+  assert.ok(h.el("ply-clear") && !h.el("ply-clear").classList.contains("arm"));
+});
+
+test("batch3 the clear-all state wipes at once without a second-guessing dialog", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: ["song-a", "song-b"].map(id => ({ track_id: id })), position: 1 }; await h.tick();
+  h.run("window.__asked = 0; confirmDlg = async () => { window.__asked++; return false; }");
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['ply-clear']({ id: '" + key + "' }, null)");
+  assert.equal(h.run("window.__asked"), 0, "the one-shot clear never opens a dialog");
+  assert.deepEqual(h.calls.filter(c => c.method === "PUT" || c.route.split("?")[0].endsWith("/stop")).map(c => c.route.split("?")[0]),
+    ["/nodes/a/queue", "/nodes/a/stop"], "the click clears the table and stops playback at once");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearDone', { count: '2' })"), "ok"], "and the receipt still names the count");
+});
+
+test("batch3 the equalizer reset warns when nothing is loaded and asks before flattening", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.actions.length = 0;
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqResetNoEq')"), "warn"], "no silent return when the EQ never arrived");
+  h.run("PLY.eq = { cfg: { enabled: true, preset: 'custom', preamp: 4, bands: [2,2,2,2,2,2,2,2,2,2], mode: 'basic', peq: [] } }");
+  h.run("window.__asked = 0; window.__yes = false; confirmDlg = async () => { window.__asked++; return window.__yes === true; }");
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.equal(h.run("window.__asked"), 1);
+  assert.equal(h.run("PLY.eq.cfg.preamp"), 4, "a refused reset keeps the tuning intact");
+  h.run("window.__yes = true");
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "flat");
+  assert.equal(h.run("PLY.eq.cfg.preamp"), 0, "the confirmed reset flattens the curve");
+});
+
+test("batch4 disclosure buttons announce their open state and stale queue removals say so", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const shell = h.run("playerBarShell()");
+  for (const summary of ["pb-mode-btn", "pb-term", "pb-vol-btn", "pb-sleep"]) {
+    assert.match(shell, new RegExp('<summary id="' + summary + '"[^>]*aria-expanded="false"'), summary + " starts collapsed for assistive tech");
+  }
+  const wrap = h.el("pb-vol-wrap"), sum = h.el("pb-vol-btn");
+  wrap.open = true;
+  h.document.dispatch("toggle", { target: wrap });
+  assert.equal(sum.getAttribute("aria-expanded"), "true", "the shared toggle listener mirrors the native open state");
+  wrap.open = false;
+  h.document.dispatch("toggle", { target: wrap });
+  assert.equal(sum.getAttribute("aria-expanded"), "false");
+  h.actions.length = 0;
+  await h.run("queueRemove('missing::dev', 0)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueGoneToast')"), "warn"], "removing from a queue that never loaded says why");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("queueRemove('" + key + "', 5)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueRowGoneToast')"), "warn"], "a vanished row refuses out loud");
+  assert.equal(h.calls.length, 0, "and it never fires the doomed write");
+});
+
+test("batch5 the volume button teaches the mute gesture and the sleep menu drops its status line", async t => {
+  const h = harness(t); await h.live(); h.run("boot()"); await h.run("openPlayer('a::hw:1')"); await h.tick();
+  h.run("paintPlayerBar()");
+  for (const prefix of ["pb", "ply"]) {
+    const btn = h.el(prefix + "-vol-btn");
+    assert.equal(btn.title, h.run("appT('m163') + ' · ' + appT('volMuteHint')"), prefix + " says double-click to mute before anything is muted");
+    assert.equal(btn.getAttribute("aria-label"), h.run("appT('m163') + ' · ' + appT('volMuteHint')"));
+  }
+  for (const shell of [h.run("playerBarShell()"), h.run("playerShell()")]) {
+    assert.doesNotMatch(shell, /pb-sleep-head|(pb|ply)-sleep-remain"/, "the sleep menu carries no status header row");
+    assert.doesNotMatch(shell, /未设置定时/, "and no not-set caption either");
+    assert.match(shell, /id="(pb|ply)-sleep-label" hidden/, "the summary chip still reserves the countdown slot");
+  }
+});
+
 test("only the playback console opts into the fullscreen modal shell", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);
@@ -2245,6 +2476,7 @@ test("an idle console plays the current queue entry and an empty queue keeps tra
 
 test("clearing a queue empties it and stops the current playing or paused track", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   const idle = () => h.play({ playing: false, state: "idle", track_id: "", session_id: "", title: "", artist: "", album: "" });
   h.override = (method, route) => {
@@ -2252,7 +2484,8 @@ test("clearing a queue empties it and stops the current playing or paused track"
     if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = idle(); return {}; }
   };
   for (const state of ["playing", "paused"]) {
-    h.plays[key] = h.play({ playing: state === "playing", state }); await h.tick();
+    h.plays[key] = h.play({ playing: state === "playing", state });
+    h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
     h.calls.length = 0;
     await h.run("queueClear('a::hw:1')");
     assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
@@ -2262,7 +2495,8 @@ test("clearing a queue empties it and stops the current playing or paused track"
     assert.equal(h.el("pb-pause").disabled, true);
     assert.equal(h.el("ply-pp").disabled, true);
   }
-  h.plays[key] = idle(); await h.tick();
+  h.plays[key] = idle();
+  h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
   h.calls.length = 0;
   await h.run("queueClear('a::hw:1')");
   assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
@@ -2273,6 +2507,7 @@ test("clearing a queue empties it and stops the current playing or paused track"
 
 test("the clear button keeps the played rows and the cursor, and only its trigger changed", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   const rows = ids => ids.map(id => ({ track_id: id }));
   const shell = h.run("playerShell()");
@@ -2300,7 +2535,7 @@ test("the clear button keeps the played rows and the cursor, and only its trigge
   assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 0, "the current track keeps playing");
   assert.deepEqual(queueIds(h), ["song-a", "song-b"]);
   assert.equal(h.run("queuePosition(S.nodeQueue['" + key + "'])"), 1, "the cursor still points at the playing row");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone')"), "ok"]);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone', { count: '2' })"), "ok"], "the tail drop names how many rows it removed");
   h.calls.length = 0; h.actions.length = 0;
   await h.run("queueClearPending('a::hw:1')");
   assert.equal(h.calls.length, 0, "a cursor already on the last row never rewrites the table");
@@ -3017,6 +3252,7 @@ test("a refused queue write rebounds the rows onto the stored order", async t =>
 
 test("console queue heading shows total duration and updates on add remove and clear", async t => {
   const h = harness(t); await h.live();
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 720000 }, { track_id: "song-b", duration_ms: 30000 }], position: 0 };
   await h.run("openPlayer('a::hw:1')");
@@ -3216,6 +3452,37 @@ test("mute remembers volume separately for each device", async t => {
   ]);
 });
 
+test("double-clicking the volume icon mutes and restores the previous level", async t => {
+  const h = harness(t); await h.live(); h.run("boot()"); await h.run("refreshPlayerBar()");
+  const key = deviceKey("a");
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/a/volume") { h.plays[key] = h.play({ volume: body.volume, mqa: !!h.plays[key].mqa }); return {}; }
+  };
+  h.plays[key] = h.play({ volume: 70 }); await h.tick();
+  const muted = () => h.el("pb-vol-ic").innerHTML.includes("10.5 5.5");
+  assert.equal(muted(), false, "a live 70% slider shows the plain speaker");
+  assert.equal(h.el("pb-vol-btn").title, "音量 · 双击静音", "the resting tooltip teaches the mute gesture");
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 0 && c.body.device_key === key),
+    "the first double-click posts a mute through the volume channel");
+  assert.equal(muted(), true, "the icon carries the muted state once the level is zero");
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true, "the whole button tints amber while muted");
+  assert.equal(h.el("pb-vol-btn").title, "音量 · 双击取消静音", "the tooltip only teaches the unmute gesture, no status caption");
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 70),
+    "the second double-click restores the pre-mute level, not the fallback");
+  // 音量被 MQA 锁定（滑杆 disabled）时静音不提供，双击不产生任何写。
+  h.plays[key] = h.play({ volume: 70, mqa: true }); await h.tick();
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.equal(h.posts().filter(c => c.route === "/nodes/a/volume").length, 0, "a locked volume ignores the mute gesture");
+});
+
 test("keyboard shortcuts route seek volume mute and queue to the selected device", async t => {
   const h = harness(t); await h.live();
   await h.run("selectPlayerBar('b::hw:1')");
@@ -3232,6 +3499,7 @@ test("keyboard shortcuts route seek volume mute and queue to the selected device
 
 test("full console add reorder remove clear and playlist append keep the device key", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
   h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
@@ -3972,11 +4240,47 @@ test("the clear arbiter converges a double click into exactly one full clear", a
   assert.deepEqual(h.calls.filter(queueWriteCall).map(c => c.body.track_ids), [[]], "the second click clears the whole table exactly once, without dropping the tail first");
   assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 1, "the full clear still stops playback");
   assert.equal(h.run("PLY_CLEAR_PENDING"), null, "the window disarms once it has fired");
-  // 另一台设备的点击不受未散窗口影响：判定窗按 deviceKey 分别持有。
-  h.run("ACT['ply-clear']({ id: 'b::hw:1' })");
-  assert.equal(h.run("PLY_CLEAR_PENDING"), 'b::hw:1', "another device arms its own window");
+  // 另一台设备带未播放尾段时不受未散窗口影响：判定窗按 deviceKey 分别持有。
+  const bkey = "b::hw:1";
+  h.run("S.nodeQueue['" + bkey + "'] = { tracks: [{ track_id: 't1' }, { track_id: 't2' }], position: 0 }");
+  h.run("ACT['ply-clear']({ id: '" + bkey + "' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), bkey, "another device arms its own window");
+  // 整表清空后的 a 只剩空队列：一次点击只给空提示，不解 b 的窗；a 恢复尾段后才重新武装。
   h.run("ACT['ply-clear']({ id: '" + key + "' })");
-  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and the original key arms again on its own");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), bkey, "an empty queue does not steal another device's window");
+  h.run("S.nodeQueue['" + key + "'] = { tracks: [{ track_id: 's1' }, { track_id: 's2' }, { track_id: 's3' }], position: 1 }");
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and a device with a fresh tail arms again on its own");
+});
+
+test("a queue with no unplayed tail clears the whole table on the first click", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.run("confirmDlg = async () => true");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: rows(body.track_ids), position: body.position }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  // 光标已停在最后一行：没有未播放尾段可丢，按钮变成「清空全部」，第一下就整表清空。
+  h.queues[key] = { tracks: rows(["s1", "s2"]), position: 1 }; await h.tick();
+  assert.equal(h.el("ply-clear").innerHTML.includes("清空全部"), true, "the button labels the full clear when no tail is left");
+  assert.equal(h.el("ply-clear").classList.contains("danger"), true, "the full-clear state carries the destructive marking");
+  assert.equal(h.el("ply-clear").title.includes("含当前曲目"), true, "the tooltip says the current track goes too");
+  h.calls.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  await h.tick();
+  assert.equal(h.run("PLY_CLEAR_PENDING"), null, "no decision window is armed for the full clear");
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => c.body.track_ids), [[]], "one click writes the empty table exactly once");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 1, "the full clear stops playback");
+  // 队列空了之后按钮回到普通文案，再点击只剩空队列提示，不写表也不停播。
+  await h.tick();
+  assert.equal(h.el("ply-clear").innerHTML.includes("清空全部"), false, "an empty queue is not labelled as a full clear");
+  assert.equal(h.el("ply-clear").classList.contains("danger"), false, "the destructive marking drops with the tail state");
+  h.calls.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  await h.tick();
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "clearing an empty queue writes nothing");
 });
 
 test("two clicks on one queue row jump exactly once, and a blocked jump says why", async t => {
@@ -4039,4 +4343,165 @@ test("touch dragging an EQ fader repaints live and the sheet folds back", async 
   assert.equal(h.run("PLY.eqOpen"), false, "the close button folds the sheet back");
   assert.ok(h.el("ply-eq").classList.contains("hidden"));
   assert.equal(h.el("ply-eq").innerHTML, "");
+});
+
+test("global search v2 fetches one ranked bundle with skeletons, counts, covers and see-all exits", async t => {
+  const h = harness(t); await h.live();
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/library/search")) return undefined;
+    return {
+      query: "road", limit: 8,
+      albums: { total: 2, items: [{ name: "Abbey Road", artist: "The Beatles", album: "Abbey Road", year: 1969, track_count: 17, cover_hash: "h1" }] },
+      artists: { total: 1, items: [{ name: "The Beatles", track_count: 40 }] },
+      tracks: { total: 1, items: [{ cover_hash: "h2", track: { id: "t1", title: "Come Together", album: "Abbey Road", artist: "The Beatles" } }] },
+    };
+  };
+  h.run("S.playlists = [{ id: 'p1', name: 'Road Trip', count: 12 }]");
+  h.run("openAlbumPage = (artist, album) => { window.__album = [artist, album]; }");
+  const inflight = h.run("gsQuery('road')");
+  assert.match(h.el("gs-pop").innerHTML, /gs-skel/, "the panel paints skeleton rows while the bundle is in flight");
+  await inflight;
+  await flush();
+  assert.equal(h.run("!!gsPanel()"), true, "the panel opens once the bundle arrives");
+  assert.deepEqual(h.json("GS.items.map(i => i.act)"), ["album", "artist", "track", "playlist"], "hits group by source in order");
+  const html = h.el("gs-pop").innerHTML;
+  assert.match(html, /专辑 · 2/, "group titles carry the server-side hit total");
+  assert.match(html, /\/covers\/h1\/96/, "album rows ride their cover thumbnail through the existing cover channel");
+  assert.doesNotMatch(html, /\/covers\/[^/"']\/(?!96\/|256\/|384\/|640\/)\d+/, "every search row must ask a size the cover route serves, else the img breaks");
+  assert.match(html, /<b>/, "the matched term is highlighted in the row name");
+  assert.match(html, /data-act="gs-seeall" data-cat="albums"/, "an overflowing album group offers the see-all exit");
+  assert.doesNotMatch(html, /data-cat="artists"/, "a group that fits on the page stays without an exit");
+  assert.equal(h.paths().filter(p => p === "/library/search").length, 1, "one request answers all three library groups");
+  assert.match(html, /data-act="gs-pick" data-idx="2"/, "every row carries its flat pick index");
+  // 输入法候选态的 Enter 归 IME：不能把首行当成已选。
+  h.run("onKey({ key: 'Enter', isComposing: true, target: { id: 'global-search' }, preventDefault() {} })");
+  assert.equal(h.run("GS.active"), -1, "an Enter still held by the IME must not pick rows");
+  // 键盘：↓ 三次指到曲目行，Enter 直接在当前输出目标起播。
+  h.run("onKey({ key: 'ArrowDown', target: { id: 'global-search' }, preventDefault() {} })");
+  h.run("onKey({ key: 'ArrowDown', target: { id: 'global-search' }, preventDefault() {} })");
+  h.run("onKey({ key: 'ArrowDown', target: { id: 'global-search' }, preventDefault() {} })");
+  assert.equal(h.run("GS.active"), 2, "the highlight walks down the flat list");
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("onKey({ key: 'Enter', target: { id: 'global-search' }, preventDefault() {} })");
+  await flush();
+  const play = h.calls.find(c => c.method === "POST" && c.route === "/nodes/a/play");
+  assert.ok(play && play.body.track_id === "t1" && play.body.device_key === "a::hw:1", "Enter pushes the track to the live device");
+  assert.equal(h.actions.at(-1)?.[0], h.run("appT('gsPlaying', { title: 'Come Together' })"), "the push is announced once");
+  assert.equal(h.run("GS.active"), -1, "picking closes the panel and resets the highlight");
+  // 专辑行 Enter 走 openAlbumPage，而不是起播。
+  await h.run("gsQuery('road')");
+  await h.run("onKey({ key: 'Enter', target: { id: 'global-search' }, preventDefault() {} })");
+  await flush();
+  assert.deepEqual(h.json("window.__album || null"), ["The Beatles", "Abbey Road"], "without a highlight Enter runs the first row");
+  // Esc 收起。
+  await h.run("gsQuery('road')");
+  h.run("onKey({ key: 'Escape', target: { id: 'global-search' }, preventDefault() {} })");
+  assert.equal(h.run("!!gsPanel()"), false, "Escape folds the panel back");
+  // 输入框走 250ms 防抖：触发前不发检索，触发后只有一个 bundle 请求。
+  h.run("onInput({ target: { id: 'global-search', value: 'road again' } })");
+  const before = h.paths().filter(p => p === "/library/search").length;
+  const due = [...h.timeouts.entries()].find(([, task]) => task.ms === 250);
+  assert.ok(due, "typing schedules exactly one debounced query");
+  h.timeouts.delete(due[0]); h.now = due[1].at; due[1].fn(); await flush();
+  assert.equal(h.paths().filter(p => p === "/library/search").length, before + 1, "the debounce fires one bundle request, not three browse calls");
+  assert.equal(h.run("!!gsPanel()"), true, "and the panel reopens with fresh hits");
+  // 全空的命中集留一块空态面板，而不是把框改成没反应。
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search")
+    ? { albums: { total: 0, items: [] }, artists: { total: 0, items: [] }, tracks: { total: 0, items: [] } } : undefined);
+  h.run("S.playlists = []");
+  await h.run("gsQuery('zzz-none')");
+  assert.match(h.el("gs-pop").innerHTML, /gs-empty/, "no hits renders the empty-state line");
+  assert.equal(h.json("GS.items.length"), 0);
+});
+
+test("global search picks route to their pages, see-all keeps the term and navigation clears the box", async t => {
+  const h = harness(t); await h.live();
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search") ? (route.includes("q=road") ? {
+    query: "road", limit: 8,
+    albums: { total: 9, items: [{ name: "Road to Nowhere", artist: "Talking Heads", album: "Road to Nowhere" }] },
+    artists: { total: 0, items: [] }, tracks: { total: 0, items: [] },
+  } : { albums: { total: 0, items: [] }, artists: { total: 0, items: [] }, tracks: { total: 0, items: [] } }) : undefined);
+  h.run("S.playlists = []");
+  h.run("openPlaylistPage = id => { window.__pl = id; }");
+  h.run("openArtistAlbums = name => { window.__ar = name; }");
+  h.run("openLibraryTab = tab => { window.__tab = tab; }");
+  await h.run("gsQuery('终端')");
+  assert.deepEqual(h.json("GS.items.map(i => i.act)"), ["device", "device"], "terminals come from the live node list");
+  // 播放清单行直达清单页。
+  h.run("S.playlists = [{ id: 'p1', name: 'Terminal Mix', count: 3 }]");
+  await h.run("gsQuery('terminal')");
+  assert.ok(h.json("GS.items.some(i => i.act === 'playlist')"), "playlists match case-insensitively");
+  await h.run("gsPick(GS.items.findIndex(i => i.act === 'playlist'))");
+  await flush();
+  assert.equal(h.json("window.__pl || null"), "p1", "the playlist row opens its page");
+  // 「查看全部」进曲库分类：词跟着进框，S.search 同步。
+  await h.run("gsQuery('road')");
+  await h.run("gsSeeAll('albums')");
+  await flush();
+  assert.equal(h.json("window.__tab || null"), "albums", "see-all lands on the albums grid");
+  assert.equal(h.el("global-search").value, "road", "and the term travels with it");
+  assert.equal(h.run("S.search"), "road");
+  // 设备行把词回填进顶栏，设备视图的本地过滤照常接手。
+  await h.run("gsQuery('终端')");
+  await h.run("gsPick(GS.items.findIndex(i => i.act === 'device'))");
+  await flush();
+  assert.equal(h.run("S.view"), "devices", "the device row jumps to the terminals view");
+  assert.equal(h.el("global-search").value, "终端", "and keeps the term in the box for the view filter");
+  assert.equal(h.run("S.search"), "终端");
+  // setView 收尾：面板收起、搜索串与输入框一并清空。
+  await h.run("gsQuery('终端')");
+  assert.equal(h.run("!!gsPanel()"), true);
+  h.run("setView('overview')");
+  assert.equal(h.run("!!gsPanel()"), false, "navigating away folds the panel");
+  assert.equal(h.el("global-search").value, "", "the box resets with the view");
+  assert.equal(h.run("S.search"), "");
+});
+
+test("global search remembers recent terms, defers IME composition and answers Ctrl+K", async t => {
+  const h = harness(t); await h.live();
+  // The composition and focus listeners install on document inside boot().
+  h.run("boot()");
+  h.run("globalThis.localStorage = { m: new Map(), getItem(k) { return this.m.has(k) ? this.m.get(k) : null; }, setItem(k, v) { this.m.set(k, String(v)); }, removeItem(k) { this.m.delete(k); } }");
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search") ? {
+    query: "abbey", limit: 8,
+    albums: { total: 1, items: [{ name: "Abbey Road", artist: "The Beatles", album: "Abbey Road" }] },
+    artists: { total: 0, items: [] }, tracks: { total: 0, items: [] },
+  } : undefined);
+  h.run("S.playlists = []");
+  // 空框无历史：不铺面板。
+  await h.run("gsQuery('')");
+  assert.equal(h.run("!!gsPanel()"), false, "no history means an empty box keeps the panel folded");
+  h.run("gsHistoryPush('abbey'); gsHistoryPush('beatles'); gsHistoryPush('abbey')");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY)).length"), 2, "the newest term replaces its duplicate");
+  await h.run("gsQuery('')");
+  assert.match(h.el("gs-pop").innerHTML, /最近搜索/, "an empty box echoes recent terms");
+  assert.match(h.el("gs-pop").innerHTML, /清空历史/, "and offers to wipe them");
+  // 历史行点击：回填输入框并真实检索。
+  await h.run("gsPick(0)");
+  await flush();
+  assert.equal(h.el("global-search").value, "abbey", "the first history row is the newest term");
+  assert.ok(h.paths().some(p => p === "/library/search"), "history rows run a real search");
+  h.run("for (let i = 0; i < 10; i++) gsHistoryPush('t' + i);");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY)).length"), 8, "history caps at eight terms");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY))[0]"), "t9", "newest first");
+  // 输入法：合成期间不排查询，落词后补一次。
+  const sched = () => [...h.timeouts.entries()].filter(([, task]) => task.ms === 250).length;
+  h.document.dispatch("compositionstart", {});
+  assert.equal(h.run("GS.composing"), true, "composition start mutes the debouncer");
+  const n0 = sched();
+  h.run("gsSchedule('wei')");
+  assert.equal(sched(), n0, "no debounce timer while the IME holds the term");
+  h.document.dispatch("compositionend", { target: { id: "global-search", value: "威" } });
+  assert.equal(h.run("GS.composing"), false);
+  assert.equal(sched(), n0 + 1, "the committed word schedules the deferred query");
+  // Ctrl+K：聚焦输入框，空框带回历史面板。
+  h.run("gsClose()");
+  h.run("window.__box = document.querySelector('#global-search')");
+  h.el("global-search").value = "";
+  h.run("onKey({ key: 'k', ctrlKey: true, target: { closest: () => null }, preventDefault() {} })");
+  assert.equal(h.run("document.activeElement === window.__box"), true, "Ctrl+K focuses the search box");
+  assert.match(h.el("gs-pop").innerHTML, /最近搜索/, "and an empty box opens straight into the history");
+  h.run("gsHistoryClear()");
+  assert.equal(h.run("localStorage.getItem(GS_HISTORY_KEY) === null"), true, "clear-history drops the stored list");
+  assert.equal(h.run("!!gsPanel()"), false, "and folds the panel back");
 });

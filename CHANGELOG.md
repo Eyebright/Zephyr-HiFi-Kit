@@ -9,6 +9,26 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.22 — 2026-12-29
+
+**中文**
+
+- **USB 独占播放直接亮位完美**：位完美徽标过去只在 MQA/DoP 流上出现；现在 PCM 曲目在音量 100、未开 EQ 时经 USB 独占（usbfs）开流即报位完美，调低软件音量自动熄灭——软增益改写过比特，徽标不该再亮。
+- **安卓端点支持 MQA 硬件展开直通**：端点 USB 诊断页按 DAC 提供「此 DAC 支持 MQA 硬件展开」确认，默认勾选、可取消，按设备身份（序列号，缺失时退 VID:PID）记忆；确认后能力随心跳热更新，服务端放行 MQA 曲目投给 USB 独占输出，16-bit 核心在 32-bit 字内左对齐补零无损加宽，由 DAC 自行点亮 MQA 指示；未确认设备照旧拒播，不出噪声。
+- **顶栏搜索升级成全局搜索**：一个框同时找专辑、艺人、曲目、播放列表与终端设备，服务端三路并行、一次请求带回；命中按「前缀 > 词首 > 包含」分层排序，列表带封面缩略与关键词高亮，Ctrl/⌘K 随时唤起，空框回显最近的搜索历史。
+- **播放控制台处处有状态**：暂停/继续/上下曲/停止/切模式与音量、进度都是按下即回显的乐观态，写入失败自动弹回并说明原因；双击音量图标静音，整个按钮转琥珀色、悬停提示教操作；清空队列一钮两档——单击只丢未播放的尾段，双击直接整表清空不再弹窗追问；收藏、播放列表删曲等动作给出可见的撤销回执；浮层开合、表格排序列的方向也同步给读屏软件。
+- **网盘起播更稳**：服务端按代理实测吞吐自适应分档预缓冲并同步抬高泵速上限，百度网盘等远程曲目起播等待更短、更少中途卡顿。
+- **质量底线**：zatserver/zatclient/usbplayer/androidcore 全量测试绿，版本码五站审计门一致，1,028 项前端守卫用例全过；DMP-A6 + SMSL 端到端实测 MQA 直通位完美、零欠载；控制台改版已在局域网实例换装并以真机验收。
+
+**English**
+
+- **USB-exclusive playback now shows bit-perfect directly**: the badge used to light only for MQA/DoP streams; PCM tracks played over the exclusive usbfs path at unity volume with EQ off now report bit-perfect end to end, and the badge clears automatically when software volume is reduced — soft gain rewrites the bits.
+- **The Android endpoint passes MQA through to hardware-unfolding DACs**: the USB diagnostics page carries a per-DAC "this DAC unfolds MQA in hardware" confirmation, on by default and revocable, remembered per device identity (descriptor serial, falling back to VID:PID); once confirmed the capability hot-updates over the heartbeat and the server routes MQA tracks to the raw usbfs output, widening the 16-bit core into 32-bit words by lossless left-alignment so the DAC lights its own MQA indicator. Unconfirmed devices are still refused rather than played as noise.
+- **The top-bar search became a global search**: one box now finds albums, artists, tracks, playlists and terminals at once via a single three-way server request; hits rank prefix > word-start > substring, rows carry cover thumbnails with the matched text highlighted, Ctrl/⌘K focuses the box anywhere and an empty box echoes the recent queries.
+- **Every console control now shows its state**: transport keys, volume and seek paint optimistic feedback instantly and roll back with a visible reason when the write fails; double-clicking the volume icon mutes and tints the whole button amber, with the tooltip teaching the gesture; clearing the queue is one button with two gears — a click drops the unplayed tail, a double click wipes the table outright with no confirmation dialog; favorites and playlist removals return a visible undo receipt; disclosure and column-sort states are mirrored for screen readers.
+- **Netdisk playback starts more reliably**: the server proxy measures real throughput and tiers the start-up pre-buffer and pump-rate ceiling accordingly, so tracks from Baidu Netdisk and other remote sources get going sooner and stall less mid-stream.
+- **Quality floor**: the zatserver/zatclient/usbplayer/androidcore suites are green, the five-site version-code audit gate agrees, and all 1,028 front-end guard cases pass; a DMP-A6 + SMSL end-to-end run played an MQA track bit-perfect with zero underruns, and the console revamp was swapped onto the LAN instance and signed off on real hardware.
+
 ## 1.21 — 2026-12-29
 
 **中文**

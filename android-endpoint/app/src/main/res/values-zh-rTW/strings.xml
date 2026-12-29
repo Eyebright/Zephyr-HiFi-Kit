@@ -81,8 +81,9 @@
     <string name="usb_async_warning">非同步端點：泵已依回饋端點跟隨音效卡時鐘，本次為獨占輸出的時鐘驗證。</string>
     <string name="usb_dop_confirm">確認此 DAC 支援 DoP（僅在硬體確認後勾選；否則 DSD 將轉換為 PCM）</string>
     <string name="usb_dop_confirm_rate">確認此 DAC 支援 %1$s DoP（僅綁定目前載波速率；否則 DSD 將轉換為 PCM）</string>
-    <string name="usb_dop_confirm_serial_required">此 DAC 未提供序號，無法安全儲存 DoP 確認</string>
     <string name="usb_dop_confirm_unavailable">目前 USB 端點不支援正式 DoP 播放</string>
+    <string name="usb_mqa_confirm">確認此 DAC 支援 MQA 硬體展開（勾選後 MQA 曲目位透傳給 DAC；無硬體解碼時只會以 16bit 核心播放）</string>
+    <string name="usb_mqa_confirm_unavailable">目前 USB 端點不支援 MQA 位透傳</string>
     <string name="usb_safety_notice">測試音為雙聲道 440 Hz、幅度 25％。請先調低 DAC 音量；測試期間 ZAT 播放會暫停，結束後自動恢復。</string>
     <string name="usb_footer">停止或失敗後會釋放 USB 介面，由系統重新綁定核心驅動並恢復 AAudio。測試通過僅代表目前硬體與韌體下的短時傳輸結果。</string>
     <string name="usb_verdict_idle">等待 USB 獨占自我測試</string>

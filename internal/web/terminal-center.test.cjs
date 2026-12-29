@@ -1077,10 +1077,12 @@ test("the local server node stays first regardless of rename or sort direction",
   assert.equal(order(), "local,c,a,b", "descending order moves only the remote terminals");
   const html = h.elements.get("#nd-table").innerHTML;
   assert.ok(html.indexOf('data-act="node-open" data-id="local"') < html.indexOf('data-act="node-open" data-id="c"'), "the table paints the local node first");
+  assert.match(html, /<th aria-sort="descending"><button class="tc-sort" data-act="nd-sort" data-key="alias"/, "the sorted column header carries the direction for screen readers");
   h.run("S.nodes.find(n => n.local).alias = 'a 服务端本机音频'");
   assert.equal(order(), "local,c,a,b", "renaming the local node keeps it pinned on top");
   h.run("ACT['nd-sort']({ key: 'alias' })");
   assert.equal(order(), "local,b,a,c", "ascending order leaves the local node on top");
+  assert.match(h.elements.get("#nd-table").innerHTML, /<th aria-sort="ascending"><button class="tc-sort" data-act="nd-sort" data-key="alias"/);
   h.run("S.nodeSort = { key: 'node_id', dir: -1 }");
   assert.equal(order(), "local,c,b,a", "every sort key and direction treats the local node as fixed");
 });

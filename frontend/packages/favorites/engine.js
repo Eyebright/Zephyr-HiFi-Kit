@@ -105,7 +105,9 @@ async function changeFavorite(identity, saved) {
       if (!FV.albumSet) await loadFavoriteAlbums();
       syncAlbumFavorite(identity.artist || "", identity.album || "", saved);
     }
-    toast(fvT(saved ? (identity.kind === "track" ? "favTrackSaved" : "favAlbumSaved") : "favRemoved"), "ok");
+    // 移除是可逆的：回执挂撤销按钮，点一下原样收藏回来。
+    toast(fvT(saved ? (identity.kind === "track" ? "favTrackSaved" : "favAlbumSaved") : "favRemoved"), "ok",
+      saved ? undefined : { undo: () => changeFavorite(identity, true), undoText: fvT("favUndo") });
     if (S.view === "overview") refreshFavoritePreview();
     if (S.view === "library" && S.libTab === "favorites") refreshLibraryBrowser();
   } catch (e) { toast(e.message || fvT("favSaveFailed"), "err"); }

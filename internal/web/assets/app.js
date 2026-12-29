@@ -111,6 +111,8 @@ const ICONS = {
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
+  speakerMute: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M10.5 5.5l3 3M13.5 5.5l-3 3"/>',
+  person: '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0113 0"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
@@ -872,6 +874,7 @@ function setView(v) {
   closeModal(); closeDrawer();
   S.view = v; S.search = ""; S.sel.clear();
   const gs = $("#global-search"); if (gs) gs.value = "";
+  gsClose();
   if (typeof renderSidebarNav === "function") renderSidebarNav();
   paintViewShell(v, viewToken);
 }
@@ -1417,7 +1420,7 @@ function paintOvPlaylists() {
 // Keep focused controls mounted while live playback fields update.
 const PB_MODES = [["sequence", "modeSequence", "queueModeSequence"], ["loop_all", "modeLoopAll", "queueModeLoopAll"], ["loop_one", "modeLoopOne", "queueModeLoopOne"], ["shuffle", "modeShuffle", "queueModeShuffle"]];
 function pbModeShell(prefix = "pb") {
-  return `<details class="pop pb-mode" id="${prefix}-mode" data-disabled="1"><summary id="${prefix}-mode-btn" aria-label="${appH("queueMode")}" title="${appH("queueMode")}">${icon("modeSequence", 18)}</summary><div class="pop-menu" role="menu">${PB_MODES.map(([m, ic, k]) => `<button class="pop-item" role="menuitemradio" aria-checked="false" data-act="pb-mode-set" data-mode="${m}">${icon(ic, 16)}<span>${appT(k)}</span><span class="pop-check">${icon("check", 13)}</span></button>`).join("")}</div></details>`;
+  return `<details class="pop pb-mode" id="${prefix}-mode" data-disabled="1"><summary id="${prefix}-mode-btn" aria-label="${appH("queueMode")}" aria-expanded="false" title="${appH("queueMode")}">${icon("modeSequence", 18)}</summary><div class="pop-menu" role="menu">${PB_MODES.map(([m, ic, k]) => `<button class="pop-item" role="menuitemradio" aria-checked="false" data-act="pb-mode-set" data-mode="${m}">${icon(ic, 16)}<span>${appT(k)}</span><span class="pop-check">${icon("check", 13)}</span></button>`).join("")}</div></details>`;
 }
 function paintModePopover(prefix, mode, enabled) {
   const modeDef = PB_MODES.find(x => x[0] === mode) || PB_MODES[0];
@@ -1441,12 +1444,66 @@ const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
-  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null,
+  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, muteBusy: "", pendingTransport: null,
+  // 批次1乐观态：transit 记每台设备在途的传输写（pause/resume/start/prev/next/stop），
+  // modeBusy 是队列模式写的单飞闸；写入确认或失败前，按钮锁定、轮询不回填真实态。
+  transit: {}, modeBusy: null,
   // Last play_error toasted per device: the console toasts a new failure once,
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
 };
 const DEVICE_EVENTS = { last: "", timer: 0, busy: false, pending: false, bound: false };
+/* ---- 批次1：传输乐观态 ----
+   传输键按下即先行回显并锁住整排（在途重点击与秒级轮询都不会把按钮打回），
+   写失败解锁后下一次绘制自然落回服务器真态；超时兜底防断链请求把键锁死。 */
+const TRANSIT_MS = 5000;
+function transitSet(key, op) { if (key) PB.transit[key] = { op, at: Date.now() }; }
+function transitClear(key, op) {
+  const t = PB.transit[key];
+  if (t && (!op || t.op === op)) delete PB.transit[key];
+}
+function transitOp(key) {
+  const t = key ? PB.transit[key] : null;
+  if (!t) return "";
+  if (Date.now() - t.at > TRANSIT_MS) { delete PB.transit[key]; return ""; }
+  return t.op;
+}
+// 在途操作临时覆写状态快照的播放态字段，播放条与控制台两端绘制口径一致。
+function transitPlay(key, p) {
+  const op = transitOp(key);
+  if (op === "pause") return { ...p, playing: false, state: "paused" };
+  if (op === "resume") return { ...p, playing: true, state: "playing" };
+  if (op === "stop") return { ...p, playing: false, state: "idle" };
+  return p;
+}
+function paintTransit(key) {
+  paintPlayerBar();
+  if (key && PLY.deviceKey === key && $("#ply-body")) paintPlayerLive();
+}
+/* 批次2在途态原语：ACT 处理器拿得到触发元素（onClick 传 el），busyAct 给它挂
+   .busy（CSS 负责转环+屏蔽点击），异步收尾复原；拿不到元素的老调用面直接放行，
+   不改既有行为。行内按钮随后被整表重绘也没关系——finally 只会摸到游离节点。 */
+async function busyAct(el, fn) {
+  if (!el || !el.classList || el.classList.contains("busy")) return fn ? fn() : undefined;
+  const wasDisabled = el.disabled;
+  el.classList.add("busy"); el.disabled = true;
+  try { return await fn(); } finally { el.classList.remove("busy"); el.disabled = wasDisabled; }
+}
+/* 静音回显：音量归零即整钮转琥珀（按下态同步给辅助技术），提示只教操作不播报状态。
+   图标切换仍由各 paint 顺手做，这里统一 summary 侧呈现（播放条 pb 与播放控制台 ply 共用）。 */
+function paintVolumeMutedState(prefix, muted) {
+  const btn = $("#" + prefix + "-vol-btn");
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", muted ? "true" : "false");
+  btn.classList.toggle("muted", !!muted);
+  const tip = appT("m163") + " · " + appT(muted ? "volUnmuteHint" : "volMuteHint");
+  if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+}
+/* 「清空」双击判定窗是否正处于第一下：浮岛渲染据此把按钮点亮成确认色。
+   （PLY_CLEAR_PENDING 是脚本作用域的 let，岛里够不着，只走这个访问器。） */
+function plyClearArmed(deviceKey) {
+  return !!deviceKey && PLY_CLEAR_PENDING === deviceKey && !queueClearAllMode(deviceKey);
+}
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
   // Track windows are library snapshots: mounts, scans and node churn all
@@ -1560,10 +1617,10 @@ function takePlaybackIntent(deviceKey, changed) {
   return pending.act;
 }
 function devicePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
+  return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" aria-expanded="false" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
 }
 function volumePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" title="${appH("m163")}">${icon("speaker", 16)}<span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
+  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" aria-expanded="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
 function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
@@ -1650,7 +1707,7 @@ function selectPlayerBar(deviceKey) {
   PB.chosen = true;
   const changed = deviceKey !== PB.deviceKey;
   if (changed) {
-    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false;
+    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false; PB.transit = {};
     PB.trackID = ""; PB.track = null;
     PB.dragging = PB.volDrag = false; PB.seekContext = null;
     PB.seekPending = PB.volPending = 0;
@@ -1742,7 +1799,7 @@ function playerBarConnected() {
 }
 function paintPlayerBar() {
   const root = $("#player-bar"); if (!root) return;
-  const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
+  const key = PB.deviceKey, device = availablePlaybackDevice(key), p = transitPlay(key, S.play[key] || {});
   root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
   const t = active && p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
@@ -1772,9 +1829,14 @@ function paintPlayerBar() {
   const button = (sel, disabled) => { const b = $(sel); if (b) { b.disabled = disabled; b.dataset.id = key; } return b; };
   const mode = (q && q.mode) || "sequence";
   const wraps = mode === "loop_all" || mode === "shuffle";
-  button("#pb-prev", !connected || !tracks.length);
-  button("#pb-next", !connected || !tracks.length || (!wraps && pos >= tracks.length - 1));
-  const pp = button("#pb-pause", !connected || (!active && !tracks.length));
+  // 在途写锁住整排传输键（含控制台侧），并把转环挂到触发它的那颗键上。
+  const op = transitOp(key);
+  const lock = !!op;
+  button("#pb-prev", !connected || !tracks.length || lock);
+  button("#pb-next", !connected || !tracks.length || (!wraps && pos >= tracks.length - 1) || lock);
+  const pp = button("#pb-pause", !connected || (!active && !tracks.length) || lock);
+  const busySel = { prev: "#pb-prev", next: "#pb-next", start: "#pb-pause", pause: "#pb-pause", resume: "#pb-pause" }[op] || "";
+  for (const sel of ["#pb-prev", "#pb-next", "#pb-pause"]) { const b = $(sel); if (b) b.classList.toggle("busy", sel === busySel); }
   const ppLabel = active && p.playing ? appT("m183") : active && p.state === "paused" ? appT("m159") : appT("m868");
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
@@ -1798,15 +1860,26 @@ function paintPlayerBar() {
   const seek = $("#pb-seek"), vol = $("#pb-volume");
   if (seek) {
     seek.disabled = !active || !rate || !total;
+    seek.classList.toggle("pending", PB.seekPending > 0);
     if (!PB.dragging && !PB.seekPending && document.activeElement !== seek) { seek.max = String(Math.round(total)); seek.value = String(Math.round(elapsed)); set("#pb-elapsed", fmtDur(elapsed)); }
     seek.setAttribute("aria-valuetext", fmtDur(Number(seek.value)) + " / " + fmtDur(total));
     set("#pb-total", fmtDur(total));
   }
   if (vol) {
     vol.disabled = !active || strict;
+    vol.classList.toggle("pending", PB.volPending > 0);
     vol.title = strict ? appT(dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
+    // Muted means the icon says so: the same zero the slider shows becomes the speaker
+    // cross, and the summary side (badge/pressed/tooltip) is handled uniformly by the mute paint helper.
+    const volIc = $("#pb-vol-ic");
+    if (volIc) {
+      const muted = active && !strict && Number(vol.value) === 0;
+      const want = icon(muted ? "speakerMute" : "speaker", 16);
+      if (volIc.innerHTML !== want) volIc.innerHTML = want;
+      paintVolumeMutedState("pb", muted);
+    }
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length, playbackTargetStatus(key));
 }
@@ -1989,10 +2062,13 @@ const CMD_ZH = { get "os-check"() { return appT("m256"); }, get "os-upgrade"() {
 /* ---- shared server-side playback queue actions ---- */
 async function queueMove(deviceKey, dir) {
   const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice(dir); return; }
+  if (transitOp(deviceKey)) return;
+  transitSet(deviceKey, dir); paintTransit(deviceKey);
   try {
     await api("POST", `/nodes/${enc(target.id)}/queue/${dir}?device_key=${enc(deviceKey)}`);
     toast(dir === "next" ? appT("m263") : appT("m264"), "ok");
   } catch (e) { toast(e.message, "err"); }
+  finally { transitClear(deviceKey, dir); }
   await queueAfter(deviceKey);
 }
 
@@ -2009,8 +2085,15 @@ async function hotkeySeek(deltaSec) {
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
   const targetMS = Math.max(0, Math.round(elapsed + deltaSec * 1000));
-  try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: total ? Math.min(targetMS, total) : targetMS, device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  const position = total ? Math.min(targetMS, total) : targetMS;
+  // 与拖动滑杆同一乐观口径：先落位、写确认前冻结轮询回填。
+  const slider = $("#pb-seek");
+  PB.seekPending++;
+  if (slider && !slider.disabled) { slider.value = String(position); const el = $("#pb-elapsed"); if (el) el.textContent = fmtDur(position); }
+  paintPlayerBar();
+  try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: position, device_key: key }); }
+  catch (e) { toast(e.message, "err"); if (slider) slider.blur(); }
+  finally { PB.seekPending = Math.max(0, PB.seekPending - 1); }
   await refreshPlayerBar();
 }
 async function hotkeyVolume(delta) {
@@ -2020,22 +2103,57 @@ async function hotkeyVolume(delta) {
   const next = clamp(current + delta, 0, 100);
   if (next === current) return;
   const target = requirePlaybackDevice(key); if (!target) return;
+  const vol = slider && !slider.disabled ? slider : null;
+  PB.volPending++;
+  if (vol) { vol.value = String(next); const lab = $("#pb-volume-value"); if (lab) lab.textContent = appN(next); }
+  paintPlayerBar();
   try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: next, device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  catch (e) { toast(e.message, "err"); if (vol) vol.blur(); }
+  finally { PB.volPending = Math.max(0, PB.volPending - 1); }
   await refreshPlayerBar();
 }
 async function hotkeyMute() {
-  const key = PB.deviceKey; if (!key) return;
+  await volumeMuteToggle("pb");
+}
+// 双击音量图标静音/取消静音：与拖动走同一 POST /volume 通道，M 快捷键也收敛到这里。
+// 静音前的音量记在设备键上（PB.mutePrev），恢复兜底 50 与快捷键历史口径一致；
+// 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不开后门，但拒绝要给可见说法；
+// 点击即乐观翻转滑杆，整钮琥珀色与按下态由 paintVolumeMutedState 统一回显。
+async function volumeMuteToggle(prefix) {
+  const key = prefix === "ply" ? PLY.deviceKey : PB.deviceKey;
+  if (!key) return;
+  const slider = $("#" + prefix + "-volume");
   const p = S.play[key] || {};
-  const current = Number(p.volume == null ? 100 : p.volume);
-  if (current > 0) PB.mutePrev[key] = current;
+  if (PB.muteBusy) return;
+  if (slider && slider.disabled) { toast(appT(p.mqa || p.dop ? "volLockedToast" : "volMuteIdle"), "warn"); return; }
+  const current = Number(slider && slider.value !== "" ? slider.value : (p.volume == null ? 100 : p.volume));
   const target = requirePlaybackDevice(key); if (!target) return;
-  try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: current > 0 ? 0 : (PB.mutePrev[key] || 50), device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  const next = current > 0 ? 0 : (PB.mutePrev[key] || 50);
+  if (current > 0) PB.mutePrev[key] = current;
+  const wrap = $("#" + prefix + "-vol-wrap");
+  PB.muteBusy = prefix;
+  if (wrap) wrap.classList.add("busy");
+  PB.volPending++;
+  if (slider) { slider.value = String(next); const lab = $("#" + prefix + "-volume-value"); if (lab) lab.textContent = appN(next); }
+  if (prefix === "ply" && $("#ply-body")) paintPlayerLive(); else paintPlayerBar();
+  try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: next, device_key: key }); }
+  catch (e) { toast(e.message, "err"); if (slider) slider.blur(); }
+  finally {
+    PB.muteBusy = "";
+    if (wrap) wrap.classList.remove("busy");
+    PB.volPending = Math.max(0, PB.volPending - 1);
+  }
   await refreshPlayerBar();
 }
+function onVolumeButtonDoubleClick(e) {
+  const btn = e.target && e.target.closest ? e.target.closest("#pb-vol-btn, #ply-vol-btn") : null;
+  if (!btn) return;
+  // 双击落在 <summary> 上会先展开再收起浮层，净效果是关闭，可接受；这里只补静音判定。
+  if (btn.id === "ply-vol-btn") { volumeMuteToggle("ply"); return; }
+  volumeMuteToggle("pb");
+}
 function openHotkeys() {
-  const rows = [["Space", appT("hkPlayPause")], ["← / →", appT("hkPrevNext")], ["Ctrl + ← / →", appT("hkSeek")], ["↑ / ↓", appT("hkVolume")], ["M", appT("hkMute")], ["F", appT("hkFavorite")], ["/", appT("hkSearch")], ["?", appT("hkHelp")], ["Esc", appT("hkClose")]];
+  const rows = [["Space", appT("hkPlayPause")], ["← / →", appT("hkPrevNext")], ["Ctrl + ← / →", appT("hkSeek")], ["↑ / ↓", appT("hkVolume")], ["M", appT("hkMute")], ["F", appT("hkFavorite")], ["/", appT("hkSearch")], ["Ctrl + K", appT("hkSearch")], ["?", appT("hkHelp")], ["Esc", appT("hkClose")]];
   openModal(`${icon("info", 18)} ${appT("hotkeysTitle")}`, `<div class="q-list">${rows.map(([key, label]) => `<div class="q-row"><span class="hk-key mono">${esc(key)}</span><span class="q-info"><span class="q-title">${esc(label)}</span></span></div>`).join("")}</div><p class="f-hint">${appT("hkNote")}</p>`, `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`, { narrow: true });
 }
 async function hotkeyMove(dir) {
@@ -2070,10 +2188,11 @@ async function queueJump(deviceKey, idx) {
   await queueAfter(deviceKey);
 }
 async function queueRemove(deviceKey, idx) {
-  const q = S.nodeQueue[deviceKey]; if (!q) return;
+  const q = S.nodeQueue[deviceKey];
+  if (!q) { toast(appT("queueGoneToast"), "warn"); return; }
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const ids = (q.tracks || []).map(t => t.track_id);
-  if (idx < 0 || idx >= ids.length) return;
+  if (idx < 0 || idx >= ids.length) { toast(appT("queueRowGoneToast"), "warn"); return; }
   // Single-row verb: the server re-clamps the cursor, folds shuffle rows and
   // steps the current track itself, so the panel no longer rewrites the table.
   try {
@@ -2089,11 +2208,28 @@ async function queueRemove(deviceKey, idx) {
 async function queueClear(deviceKey) {
   closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const prevQueue = S.nodeQueue[deviceKey];
+  const prevPlay = S.play[deviceKey];
+  const count = (((prevQueue && prevQueue.tracks) || [])).length;
+  if (!count) { toast(appT("m878"), "warn"); return; }
+  // 整表清空不再二次弹窗：常规入口已有 260ms 判定窗（第二下即确认），
+  // 「清空全部」态与菜单项本就是明确意图，点下直接执行。
+  // 乐观塌陷：PUT 在途时先让队列与播放态 visibly 归零，慢链路不再「点了没反应」；
+  // 回执失败且 PUT 未成则整体回滚，轮询自会纠偏残留的半程状态。
+  S.nodeQueue[deviceKey] = { ...(prevQueue || {}), tracks: [], position: 0 };
+  S.play[deviceKey] = { ...(prevPlay || {}), playing: false, state: "idle" };
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive();
+  let putOk = false;
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey });
+    putOk = true;
     await api("POST", `/nodes/${enc(target.id)}/stop?device_key=${enc(deviceKey)}`);
-    toast(appT("m267"), "ok");
-  } catch (e) { toast(e.message, "err"); }
+    toast(appT("plyClearDone", { count: appN(count) }), "ok");
+  } catch (e) {
+    if (!putOk) { S.nodeQueue[deviceKey] = prevQueue; S.play[deviceKey] = prevPlay; }
+    toast(e.message, "err");
+  }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
@@ -2110,17 +2246,45 @@ async function queueClear(deviceKey) {
 // 替他们做了一个本不打算做的动作。
 let PLY_CLEAR_PENDING = null, PLY_CLEAR_TIMER = 0;
 const PLY_CLEAR_DBL_MS = 260;
-function plyClear(deviceKey) {
+// 队列里是否还有光标之后的未播放尾段。按钮文案与点击语义都由它分档：有尾段时
+// 「清空」保持单点清尾/双击整清的原样，尾段空了就直接显示「清空全部」。
+function queueHasPending(deviceKey) {
+  const q = S.nodeQueue[deviceKey];
+  const ids = ((q && q.tracks) || []).map(t => t.track_id);
+  return ids.length > 0 && queuePosition(q) < ids.length - 1;
+}
+// 「清空全部」态：队列非空且已无未播放尾段，此时按钮改名、点击语义一并升档。
+// 空队列不算（它没有可清之物，点了只给空提示）。
+function queueClearAllMode(deviceKey) {
+  const q = S.nodeQueue[deviceKey];
+  return (((q && q.tracks) || []).length) > 0 && !queueHasPending(deviceKey);
+}
+function plyClear(deviceKey, el) {
   if (!deviceKey) return;
+  const repaint = () => { if (deviceKey === PB.deviceKey) paintPlayerBar(); if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive(); };
+  const q = S.nodeQueue[deviceKey];
+  if (!(((q && q.tracks) || []).length)) return queueClearPending(deviceKey, el);
+  if (queueClearAllMode(deviceKey)) {
+    // 「清空全部」态：没有未播放尾段可丢，再挂 260ms 判定窗只会让第一下点击落空，
+    // 直接整表清空（含当前曲目）。
+    clearTimeout(PLY_CLEAR_TIMER);
+    PLY_CLEAR_PENDING = null;
+    return busyAct(el, () => queueClear(deviceKey));
+  }
   if (PLY_CLEAR_PENDING === deviceKey) {
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;
-    return queueClear(deviceKey);
+    repaint();
+    // 判定窗的第二下就是确认信号，直接执行。
+    return busyAct(el, () => queueClear(deviceKey));
   }
   clearTimeout(PLY_CLEAR_TIMER);
   PLY_CLEAR_PENDING = deviceKey;
+  // 判定窗必须让用户看得见：第一下立刻把按钮点亮成确认态并重绘，第二下才算整表清空。
+  repaint();
   PLY_CLEAR_TIMER = setTimeout(() => {
     PLY_CLEAR_PENDING = null;
+    repaint();
     queueClearPending(deviceKey);
   }, PLY_CLEAR_DBL_MS);
 }
@@ -2132,10 +2296,16 @@ async function queueClearPending(deviceKey) {
   const pos = queuePosition(q);
   if (pos >= ids.length - 1) { toast(appT("plyClearPendingEmpty"), "warn"); return; }
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const tail = ids.length - (pos + 1);
+  // 乐观塌陷同 queueClear：回执前先丢掉尾段，失败再整体恢复。
+  const prevQueue = q;
+  S.nodeQueue[deviceKey] = { ...(q || {}), tracks: (q.tracks || []).slice(0, pos + 1), position: pos };
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive();
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids.slice(0, pos + 1), position: pos, device_key: deviceKey });
-    toast(appT("plyClearPendingDone"), "ok");
-  } catch (e) { toast(e.message, "err"); }
+    toast(appT("plyClearPendingDone", { count: appN(tail) }), "ok");
+  } catch (e) { S.nodeQueue[deviceKey] = prevQueue; toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
@@ -3429,10 +3599,30 @@ function plItemMove(i, delta) {
   plSaveItems(ids);
 }
 function plItemDel(i) {
-  const ids = ((PLD.detail && PLD.detail.items) || []).map(t => t.track_id);
+  const items = ((PLD.detail && PLD.detail.items) || []).slice();
+  const ids = items.map(t => t.track_id);
   if (i < 0 || i >= ids.length) return;
-  ids.splice(i, 1);
-  plSaveItems(ids);
+  const [gone] = ids.splice(i, 1);
+  // 删条目是可撤销的小动作：乐观摘行、回执给撤销按钮，不拦确认框。
+  PLD.detail = { ...PLD.detail, items: items.filter((_, j) => j !== i) };
+  playlistPageRepaint();
+  return (async () => {
+    try {
+      PLD.detail = await api("PUT", `/playlists/${enc(PLD.id)}/items`, { track_ids: ids });
+      playlistPageRepaint();
+      await syncPlaylists();
+      toast(appT("plItemRemoved"), "ok", {
+        undo: () => {
+          const back = ids.slice(); back.splice(i, 0, gone);
+          return plSaveItems(back).then(() => toast(appT("plItemRestored"), "ok"));
+        }, undoText: appT("m060")
+      });
+    } catch (e) {
+      PLD.detail = { ...PLD.detail, items };
+      playlistPageRepaint();
+      toast(e.message, "err");
+    }
+  })();
 }
 function openPlRename(id) {
   const p = (PLD.detail && PLD.detail.id === id) ? PLD.detail : S.playlists.find(x => x.id === id);
@@ -3472,24 +3662,31 @@ async function plDelete(id) {
 async function playStop(deviceKey) {
   const key = String(deviceKey || ""), id = playbackNodeID(key), cut = key.indexOf("::");
   if (cut <= 0 || cut + 2 >= key.length) { toast(appT("m970"), "warn"); return; }
+  if (transitOp(key)) return;
+  transitSet(key, "stop"); paintTransit(key);
   try { await api("POST", `/nodes/${enc(id)}/stop?device_key=${enc(key)}`); toast(appT("m863"), "ok"); }
   catch (e) { toast(e.message, "err"); }
+  finally { transitClear(key, "stop"); }
   await syncPlayUI();
 }
 async function playPause(deviceKey) {
   const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice("play"); return; }
+  if (transitOp(deviceKey)) return;
   const p = S.play[deviceKey] || {};
+  const begin = op => { transitSet(deviceKey, op); paintTransit(deviceKey); };
   try {
-    if (p.playing) { await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
-    else if (p.state === "paused") { await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
+    if (p.playing) { begin("pause"); await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
+    else if (p.state === "paused") { begin("resume"); await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
     else {
       const q = S.nodeQueue[deviceKey], tracks = (q && q.tracks) || [];
       if (!p.connected || !tracks.length) return;
+      begin("start");
       const pos = Math.max(0, Math.min(Number(q.position) || 0, tracks.length - 1));
       await api("POST", `/nodes/${enc(target.id)}/queue/jump?device_key=${enc(deviceKey)}`, { index: pos });
       toast(appT("m819"), "ok");
     }
   } catch (e) { toast(e.message, "err"); }
+  finally { transitClear(deviceKey); }
   await syncPlayUI();
 }
 async function syncPlayUI() {
@@ -3510,7 +3707,7 @@ async function queueAfter(deviceKey) {
 // 宿主段、EQ 面板簇与 ACT/CHG 的 pb 系键共享（设备事件流守卫），newAddWindow 在 PLY
 // 初始化时顶层求值；岛侧按自由标识符引用（classic 顶层 const 是全局词法绑定）。
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, seekPending: 0, volPending: 0, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
 /* 阶段 C (方案 §4.4)：播放器背景板的滚动瀑布引擎（由终端实时频谱驱动）住在
  * frontend/packages/core/spectrum.js。下面的别名是控制台对外的稳定表面——播放屏、
  * experience.js 与各 harness 仍旧调老名字，重绑 plyFxStart 也照样经此到达 openPlayer。
@@ -4311,7 +4508,7 @@ function eqPanelHtml() {
       <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"${lock}><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
       <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"${lock}></label>
     </div>
-    ${peq ? `${eqCurveHtml()}<details class="peq-form"><summary>${appH("eqPeqForm")}</summary><div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button></details>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
+    ${peq ? `${eqCurveHtml()}<details class="peq-form"><summary aria-expanded="false">${appH("eqPeqForm")}</summary><div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button></details>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
     ${eqPresetCards()}
     ${manage ? `<div class="eq-preset-foot"><label class="field"><span>${appH("eqPresetName")}</span><input class="inp" id="ply-eq-preset-name" maxlength="40" placeholder="${appH("eqPresetPlaceholder")}"></label><button class="btn xs ghost" data-act="ply-eq-preset-save">${appH("eqPresetSave")}</button></div>` : ""}`;
 }
@@ -4431,7 +4628,11 @@ function eqSyncControls() {
 // switching to fixed positioning when opened.
 document.addEventListener("toggle", e => {
   const d = e.target;
-  if (!d || !d.classList || !d.classList.contains("pop")) return;
+  if (!d || d.tagName !== "DETAILS") return;
+  // 原生 details 不向辅助技术暴露开合态，摘要钮统一同步 aria-expanded。
+  const head = Array.from(d.children || []).find(el => el.tagName === "SUMMARY");
+  if (head) head.setAttribute("aria-expanded", d.open ? "true" : "false");
+  if (!d.classList || !d.classList.contains("pop")) return;
   const menu = d.querySelector(".pop-menu"), sum = d.querySelector("summary");
   if (!menu || !sum) return;
   if (d.open) {
@@ -4545,13 +4746,13 @@ const ACT = {
   "node-os": ds => openOsDrawer(ds.id),
   "node-net": ds => openNetDrawer(ds.id),
   "node-console": ds => openConsole(ds.id),
-  "node-auth": ds => nodeAuth(ds.id, false),
-  "node-revoke": ds => nodeAuth(ds.id, true),
+  "node-auth": (ds, el) => busyAct(el, () => nodeAuth(ds.id, false)),
+  "node-revoke": (ds, el) => busyAct(el, () => nodeAuth(ds.id, true)),
   "nd-filter": ds => { S.nodeFilter = ds.f; paintNodes(); },
   "nd-sort": ds => { const k = ds.key; if (S.nodeSort.key === k) S.nodeSort.dir *= -1; else { S.nodeSort.key = k; S.nodeSort.dir = 1; } paintNodeTable(); },
   "nd-clear-sel": () => { S.sel.clear(); paintNodes(); },
-  "bulk-auth": () => bulkAuth(false),
-  "bulk-revoke": () => bulkAuth(true),
+  "bulk-auth": (ds, el) => busyAct(el, () => bulkAuth(false)),
+  "bulk-revoke": (ds, el) => busyAct(el, () => bulkAuth(true)),
   "bulk-delete": () => bulkDelete(),
   "wz-open": () => { if (typeof openWizard === "function") openWizard(); else lazyBundle("terminal").then(() => openWizard()).catch(() => {}); },
   "wz-back": () => {
@@ -4736,6 +4937,9 @@ Object.assign(ACT, {
   "pl-pick": ds => plPick(ds.id),
   "pl-pick-new": () => openPlNew(PLPICK.ids),
   "pl-open": ds => openPlaylistPage(ds.id),
+  "gs-pick": ds => gsPick(Number(ds.idx)),
+  "gs-seeall": ds => gsSeeAll(ds.cat),
+  "gs-history-clear": () => gsHistoryClear(),
   "pl-page-back": () => closePlaylistPage(),
   "pl-page-retry": () => playlistPageLoad(),
   "pl-page-add": () => { toast(appT("plPageAddHint"), "info"); return openLibraryTab("tracks"); },
@@ -4759,11 +4963,11 @@ Object.assign(ACT, {
   // frontend/packages/control/player.js 的 Object.assign(ACT, …)；pb-device-pick 留在主干。
   "queue-prev": ds => queueMove(ds.id, "prev"),
   "queue-next": ds => queueMove(ds.id, "next"),
-  "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
-  "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
-  "ply-clear": ds => plyClear(ds.id),
-  "queue-clear-all": ds => queueClear(ds.id),
-  "queue-clear-pending": ds => queueClearPending(ds.id),
+  "queue-jump": (ds, el) => busyAct(el, () => queueJump(ds.id, parseInt(ds.idx, 10))),
+  "queue-remove": (ds, el) => busyAct(el, () => queueRemove(ds.id, parseInt(ds.idx, 10))),
+  "ply-clear": (ds, el) => plyClear(ds.id, el),
+  "queue-clear-all": (ds, el) => busyAct(el, () => queueClear(ds.id)),
+  "queue-clear-pending": (ds, el) => busyAct(el, () => queueClearPending(ds.id)),
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
   "play-pause": ds => playPause(ds.id),
@@ -4774,7 +4978,16 @@ Object.assign(ACT, {
     const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
     const deviceKey = inConsole ? PLY.deviceKey : PB.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target || !ds.mode) return;
+    if (PB.modeBusy) return;
     const def = PB_MODES.find(x => x[0] === ds.mode) || PB_MODES[0];
+    const wrap = $("#" + (inConsole ? "ply" : "pb") + "-mode");
+    const prevMode = ((S.nodeQueue[deviceKey] || {}).mode) || "sequence";
+    // 乐观回显：模式图标与勾选项先落位，写失败再滚回原模式。
+    PB.modeBusy = deviceKey;
+    if (wrap) wrap.classList.add("busy");
+    if (prevMode !== ds.mode && S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
+    paintPlayerBar();
+    if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     try {
       const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
       if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
@@ -4784,7 +4997,15 @@ Object.assign(ACT, {
       closeSleepPopovers();
       await refreshPlayerBar();
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
-    } catch (e) { toast(e.message, "err"); paintPlayerBar(); }
+    } catch (e) {
+      toast(e.message, "err");
+      if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = prevMode;
+      paintPlayerBar();
+      if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
+    } finally {
+      PB.modeBusy = null;
+      if (wrap) wrap.classList.remove("busy");
+    }
   },
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
@@ -4887,8 +5108,11 @@ Object.assign(ACT, {
     if (PLY.eqOpen && !PLY.eq) await loadPlayerEQ(); else paintPlayerEQ(true);
   },
   "ply-eq-close": () => { PLY.eqOpen = false; paintPlayerEQ(); },
-  "ply-eq-reset": () => {
-    if (!PLY.eq) return;
+  "ply-eq-reset": async () => {
+    // 复位会盖掉未保存的调音，先给可见理由再要确认，不再静默吞下点击。
+    if (!PLY.eq) { toast(appT("eqResetNoEq"), "warn"); return; }
+    if (!await confirmDlg({ title: appT("eqReset"), message: appT("eqResetConfirm"), okText: appT("eqReset"), danger: true })) return;
+    if (!PLY.eq) { toast(appT("eqResetNoEq"), "warn"); return; }
     PLY.eq.cfg = { enabled: PLY.eq.cfg.enabled, preset: "flat", preamp: 0, bands: new Array(EQ_FREQ.length).fill(0), mode: PLY.eq.cfg.mode, peq: PLY.eq.cfg.mode === "peq" ? [] : PLY.eq.cfg.peq };
     paintPlayerEQ(true); eqScheduleSave();
   },
@@ -4943,7 +5167,7 @@ function onChange(e) {
 }
 function onInput(e) {
   const t = e.target;
-  if (t.id === "global-search") { S.search = t.value; paintSearch(); return; }
+  if (t.id === "global-search") { S.search = t.value; paintSearch(); gsSchedule(t.value); return; }
   if (t.id === "pb-seek" || t.id === "pb-volume") {
     playerBarBeginRange(t);
     const volume = t.id === "pb-volume", label = $(volume ? "#pb-volume-value" : "#pb-elapsed");
@@ -4974,6 +5198,13 @@ function onInput(e) {
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
 }
 function onKey(e) {
+  if (e.target && e.target.id === "global-search" && gsPanel()) {
+    if (e.key === "ArrowDown") { e.preventDefault(); gsMove(1); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); gsMove(-1); return; }
+    // 输入法候选态的 Enter 归 IME 提交词，不能当成「选中第一条」。
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); return gsPick(GS.active >= 0 ? GS.active : 0); }
+    if (e.key === "Escape") { e.preventDefault(); gsClose(); return; }
+  }
   if (e.key === "Escape") {
     if (confirmResolve) { closeConfirm(false); return; }
     const m = $("#modal-root"), d = $("#drawer-root");
@@ -4981,6 +5212,14 @@ function onKey(e) {
     if (d && d.firstElementChild) { closeDrawer(); return; }
     // The topology map sits in the page rather than in a layer, so it needs its own Escape arm.
     if (typeof tpCloseIfOpen === "function" && tpCloseIfOpen()) return;
+    return;
+  }
+  // Ctrl/⌘K 是跨应用的「聚焦搜索」惯例，与「/」同效；顺手把空框的历史面板带回。
+  if ((e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey) && !(e.target.closest && e.target.closest("input, textarea"))) {
+    e.preventDefault();
+    const gs = $("#global-search"); if (!gs) return;
+    gs.focus();
+    if (!String(gs.value || "").trim()) gsPaintHistory();
     return;
   }
   if (e.key === "/" && !(e.target.closest && e.target.closest("input, textarea, select"))) {
@@ -4999,6 +5238,175 @@ function paintSearch() {
   else if (v === "library") libraryBrowserSearch(S.search);
   // 阶段 D2c: the audit view keeps its own shell in the lazy admin bundle.
   else if (v === "audit" && typeof paintAudit === "function") paintAudit();
+}
+/* ---------- 全局搜索（顶栏） ----------
+   v2：专辑/艺人/曲目三组走服务端 /library/search 单请求，命中分层（前缀>词首>包含）与
+   命中总数由服务端排好带回；请求在途先铺骨架行，组标题带总数，溢出组尾「查看全部」直达
+   曲库分类并把词留在框里。专辑/曲目行带封面缩略，标题命中词用 <b> 标出。播放列表与终端
+   继续用内存清单。输入法合成期间不发请求，Ctrl/⌘K 与「/」同效；空框聚焦回显本机最近搜索。 */
+const GS = { q: "", timer: 0, seq: 0, items: [], active: -1, composing: false };
+const GS_LIMIT = 8;
+const GS_HISTORY_KEY = "zephyr-gs-history";
+const GS_HISTORY_MAX = 8;
+function gsPanel() { const p = $("#gs-pop"); return p && p.classList.contains("on") ? p : null; }
+function gsClose() {
+  clearTimeout(GS.timer);
+  GS.seq++; GS.q = ""; GS.items = []; GS.active = -1;
+  const p = $("#gs-pop"); if (p) { p.classList.remove("on"); p.innerHTML = ""; }
+}
+function gsSchedule(q) {
+  // 拼音逐字回传只是噪声：合成结束再查一次就够。
+  if (GS.composing) return;
+  clearTimeout(GS.timer); GS.timer = setTimeout(() => gsQuery(q), 250);
+}
+function gsHistory() {
+  try {
+    const a = JSON.parse((globalThis.localStorage && globalThis.localStorage.getItem(GS_HISTORY_KEY)) || "[]");
+    return Array.isArray(a) ? a.filter(s => typeof s === "string" && s.trim()).slice(0, GS_HISTORY_MAX) : [];
+  } catch (e) { return []; }
+}
+function gsHistoryPush(term) {
+  if (!term) return;
+  try {
+    const a = [term].concat(gsHistory().filter(s => s !== term)).slice(0, GS_HISTORY_MAX);
+    globalThis.localStorage.setItem(GS_HISTORY_KEY, JSON.stringify(a));
+  } catch (e) { /* 禁用或写满的 storage：历史是点缀，丢掉即可 */ }
+}
+function gsHistoryClear() {
+  try { globalThis.localStorage.removeItem(GS_HISTORY_KEY); } catch (e) {}
+  gsClose();
+}
+function gsMark(text) {
+  // 逐段 esc 之后再包 <b>：高亮片段本身也过了转义，不存在注入面。
+  const s = String(text ?? "");
+  const term = GS.q.toLowerCase();
+  if (!term) return esc(s);
+  const lc = s.toLowerCase();
+  let out = "", i = 0;
+  for (;;) {
+    const j = lc.indexOf(term, i);
+    if (j < 0) break;
+    out += esc(s.slice(i, j)) + "<b>" + esc(s.slice(j, j + term.length)) + "</b>";
+    i = j + term.length;
+  }
+  return out + esc(s.slice(i));
+}
+function gsPaint(groups, tail) {
+  const pop = $("#gs-pop");
+  if (!pop) return;
+  const flat = [];
+  const body = groups.length ? groups.map(g => {
+    const items = g.rows.map(r => {
+      const i = flat.length; flat.push(r);
+      const lead = r.cover ? `<img class="gs-cover" src="${esc(r.cover)}" alt="" loading="lazy">` : icon(g.ic, 13);
+      return `<button type="button" role="option" class="gs-item" data-act="gs-pick" data-idx="${i}">${lead}<span class="gs-name truncate">${gsMark(r.label)}</span>${r.sub ? `<span class="hint truncate">${esc(r.sub)}</span>` : ""}</button>`;
+    }).join("");
+    // 「查看全部」只在服务端分组且装不下时出现：playlist/device 本来就是全量清单的切片。
+    const more = g.seeAll ? `<button type="button" class="gs-more" data-act="gs-seeall" data-cat="${g.seeAll}">${appH("gsSeeAll")}</button>` : "";
+    return `<div class="gs-group"><div class="gs-gtitle">${appH(g.titleKey)}${g.count != null ? ` · ${Number(g.count) || 0}` : ""}</div>${items}${more}</div>`;
+  }).join("") + (tail || "") : `<div class="gs-empty hint">${appH("gsEmpty")}</div>`;
+  GS.items = flat; GS.active = -1;
+  pop.innerHTML = body;
+  pop.classList.add("on");
+}
+function gsPaintSkeleton() {
+  const pop = $("#gs-pop");
+  if (!pop) return;
+  const one = '<div class="gs-item gs-skel"><span class="sk sk-ic"></span><span class="sk sk-name"></span><span class="sk sk-sub"></span></div>';
+  pop.innerHTML = ["gsAlbums", "gsArtists", "gsTracks"].map(t => `<div class="gs-group"><div class="gs-gtitle">${appH(t)}</div>${one}${one}</div>`).join("");
+  GS.items = []; GS.active = -1;
+  pop.classList.add("on");
+}
+function gsPaintHistory() {
+  const items = gsHistory();
+  if (!items.length) return gsClose();
+  gsPaint([{ titleKey: "gsHistory", ic: "clock", rows: items.map(t => ({ act: "history", label: t })) }],
+    `<button type="button" class="gs-more" data-act="gs-history-clear">${appH("gsHistoryClear")}</button>`);
+}
+async function gsQuery(q) {
+  q = String(q || "").trim();
+  if (!q) return gsPaintHistory();
+  GS.q = q;
+  const seq = ++GS.seq;
+  gsPaintSkeleton();
+  const bundleP = api("GET", `/library/search?q=${enc(q)}&limit=${GS_LIMIT}`).catch(() => null);
+  const playlistsP = (Array.isArray(S.playlists) && S.playlists.length ? Promise.resolve(S.playlists) : api("GET", "/playlists").catch(() => null));
+  const [bundle, playlists] = await Promise.all([bundleP, playlistsP]);
+  if (seq !== GS.seq || GS.q !== q) return;
+  const low = q.toLowerCase();
+  const hitQ = s => String(s ?? "").toLowerCase().includes(low);
+  const groups = [];
+  const push = (titleKey, ic, page, seeAll, map) => {
+    const rows = (((page && page.items) || [])).map(map).filter(Boolean);
+    if (rows.length) groups.push({ titleKey, ic, rows, count: page ? page.total : rows.length, seeAll: seeAll && page.total > rows.length ? seeAll : "" });
+  };
+  if (bundle) {
+    push("gsAlbums", "disc", bundle.albums, "albums", it => (it.name || it.value) && ({
+      act: "album", label: it.name || it.value, artist: it.artist || "", album: it.album ?? it.value ?? "",
+      cover: it.cover_hash ? coverURL(it.cover_hash, 96) : "",
+      sub: [it.year ? String(it.year) : "", it.track_count ? appT("m151", { count: it.track_count }) : ""].filter(Boolean).join(" · "),
+    }));
+    push("gsArtists", "person", bundle.artists, "artists", it => (it.name || it.value) && ({
+      act: "artist", label: it.name || it.value, sub: it.track_count ? appT("m151", { count: it.track_count }) : "",
+    }));
+    push("gsTracks", "music", bundle.tracks, "tracks", it => it.track && it.track.id && ({
+      act: "track", label: it.track.title || appT("gsUnknownTrack"), id: it.track.id,
+      cover: it.cover_hash ? coverURL(it.cover_hash, 96) : "",
+      sub: [it.track.album, it.track.artist].filter(Boolean).join(" · "),
+    }));
+  }
+  const plRows = (Array.isArray(playlists) ? playlists : []).filter(p => hitQ(p.name)).slice(0, GS_LIMIT)
+    .map(p => ({ act: "playlist", label: p.name, sub: appT("m151", { count: p.count }), id: p.id }));
+  if (plRows.length) groups.push({ titleKey: "gsPlaylists", ic: "layers", rows: plRows, count: plRows.length, seeAll: "" });
+  const devRows = (PB.nodes || []).filter(n => hitQ(n.alias) || hitQ(n.node_id)).slice(0, GS_LIMIT)
+    .map(n => ({ act: "device", label: n.alias || shortId(n.node_id), sub: n.status || "", id: n.node_id }));
+  if (devRows.length) groups.push({ titleKey: "gsDevices", ic: "server", rows: devRows, count: devRows.length, seeAll: "" });
+  gsPaint(groups);
+}
+function gsMove(step) {
+  const pop = gsPanel();
+  if (!pop || !GS.items.length) return;
+  GS.active = (GS.active + step + GS.items.length) % GS.items.length;
+  $$("#gs-pop .gs-item").forEach((el, i) => el.classList.toggle("on", i === GS.active));
+}
+async function gsSeeAll(cat) {
+  // 直达曲库分类并让词跟着走：库内检索条照常接手后续翻页。
+  const q = GS.q;
+  gsClose();
+  S.search = q;
+  if (typeof openLibraryTab === "function") await openLibraryTab(cat);
+  const box = $("#global-search"); if (box) box.value = q;
+  if (typeof libraryBrowserSearch === "function") libraryBrowserSearch(q);
+}
+async function gsPick(i) {
+  const it = GS.items[i];
+  if (!it) return;
+  const q = GS.q;
+  if (it.act === "history") {
+    const box = $("#global-search"); if (box) box.value = it.label;
+    return gsQuery(it.label);
+  }
+  gsHistoryPush(q);
+  gsClose();
+  if (it.act === "album") return openAlbumPage(it.artist, it.album);
+  if (it.act === "artist") { if (typeof openArtistAlbums === "function") return openArtistAlbums(it.label); return setView("library"); }
+  if (it.act === "track") return gsPlayTrack(it);
+  if (it.act === "playlist") return openPlaylistPage(it.id);
+  if (it.act === "device") {
+    // 设备名交给设备视图自己的过滤：跳转后把词回填进框，视图内检索照常接手。
+    setView("devices");
+    const gs = $("#global-search"); if (gs) gs.value = q;
+    S.search = q; paintSearch();
+  }
+}
+async function gsPlayTrack(it) {
+  const key = PB.deviceKey;
+  const target = requirePlaybackDevice(key); if (!target) return;
+  try {
+    await api("POST", `/nodes/${enc(target.id)}/play`, { track_id: it.id, device_key: key });
+    toast(appT("gsPlaying", { title: it.label }), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  await refreshPlayerBar();
 }
 function boot() {
   renderSidebarNav();
@@ -5029,6 +5437,23 @@ function boot() {
   document.addEventListener("wheel", onEqWheel, { passive: false });
   document.addEventListener("contextmenu", onEqContextMenu);
   document.addEventListener("dblclick", onEqCurveDoubleClick);
+  document.addEventListener("dblclick", onVolumeButtonDoubleClick);
+  // 候选面板静态挂在 .search-box 内，按下条目要保住输入焦点不被抢走；
+  // 失焦收起留 180ms 让 click 先落地（pointerdown 已 preventDefault 时通常不会失焦）。
+  document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest("#gs-pop")) e.preventDefault(); });
+  // 输入法：合成期间暂停查询与 Enter 选中，落词后再查一次。
+  document.addEventListener("compositionstart", () => { GS.composing = true; clearTimeout(GS.timer); });
+  document.addEventListener("compositionend", e => {
+    GS.composing = false;
+    if (e.target && e.target.id === "global-search") gsSchedule(e.target.value);
+  });
+  // 空框聚焦回显最近搜索：点开下拉不必先打字。
+  document.addEventListener("focusin", e => {
+    if (e.target && e.target.id === "global-search" && !String(e.target.value || "").trim()) gsPaintHistory();
+  });
+  document.addEventListener("focusout", e => {
+    if (e.target && e.target.id === "global-search") { clearTimeout(GS.timer); GS.timer = setTimeout(gsClose, 180); }
+  });
   document.addEventListener("pointerup", () => { PB.dragging = PB.volDrag = false; });
   document.addEventListener("pointercancel", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; e.target.blur(); paintPlayerBar(); }

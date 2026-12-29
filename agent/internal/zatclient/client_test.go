@@ -317,7 +317,7 @@ func TestClearPreferredDevice(t *testing.T) {
 func TestUSBCapabilitiesAndHotplugReport(t *testing.T) {
 	usb := &testUSBProvider{devices: []usbplayer.Device{{
 		ID: "usb:test", Name: "USB DAC", Formats: []zat.Format{zat.S24LE},
-		Rates: []int{768000}, MaxChannels: 2, DoP: true,
+		Rates: []int{768000}, MaxChannels: 2, DoP: true, MQA: true,
 	}}}
 	c := New("127.0.0.1:1", "test", func() (string, string) { return "n", "s" },
 		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "default"}} }).WithUSBProvider(usb)
@@ -325,7 +325,7 @@ func TestUSBCapabilitiesAndHotplugReport(t *testing.T) {
 		t.Fatalf("USB DAC was not preferred: %q", c.PreferredDevice())
 	}
 	caps := c.capabilities()
-	if !caps.DoP || !reflect.DeepEqual(caps.ALSADevices, []string{"default", "usb:test"}) {
+	if !caps.DoP || !caps.MQA || !reflect.DeepEqual(caps.ALSADevices, []string{"default", "usb:test"}) {
 		t.Fatalf("USB capabilities missing: %+v", caps)
 	}
 	s := newSession(c, nil, "n")

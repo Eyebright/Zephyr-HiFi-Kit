@@ -421,6 +421,26 @@
     },
     {
       "indent": "  ",
+      "key": "eqResetConfirm",
+      "values": [
+        "复位会拉平前级、参量与全部频段，尚未保存的调音将被覆盖。",
+        "復位會拉平前級、參量與全部頻段，尚未儲存的調音將被覆蓋。",
+        "Reset flattens preamp, parametric and all bands; unsaved tuning is overwritten."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "eqResetNoEq",
+      "values": [
+        "均衡器还没载入，无法复位",
+        "均衡器還沒載入，無法復位",
+        "The equalizer has not loaded yet, nothing to reset"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
       "key": "eqBypass",
       "values": [
         "位完美播放中，EQ 已旁路",
@@ -2868,6 +2888,50 @@
         "注销",
         "登出",
         "Deregister"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "bulkAuthTitle",
+      "quoted": true,
+      "values": [
+        "批量授权终端",
+        "批次授權終端",
+        "Authorize terminals in bulk"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "bulkAuthConfirm",
+      "quoted": true,
+      "values": [
+        "将为选中的 {count} 台终端签发授权席位。",
+        "將為選取的 {count} 台終端簽發授權席位。",
+        "Seats will be issued for the {count} selected terminals."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "bulkRevokeTitle",
+      "quoted": true,
+      "values": [
+        "批量撤销授权",
+        "批次撤銷授權",
+        "Revoke authorizations in bulk"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "bulkRevokeConfirm",
+      "quoted": true,
+      "values": [
+        "将撤销 {count} 台终端的授权，它们会立即停止播放并退回待配对。",
+        "將撤銷 {count} 台終端的授權，它們會立即停止播放並退回待配對。",
+        "Revoking {count} terminals stops their playback and sends them back to pairing."
       ],
       "sep": ","
     },
@@ -9288,6 +9352,28 @@
     },
     {
       "indent": "  ",
+      "key": "plItemRemoved",
+      "quoted": true,
+      "values": [
+        "曲目已从歌单移除",
+        "曲目已從歌單移除",
+        "Track removed from the playlist"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plItemRestored",
+      "quoted": true,
+      "values": [
+        "已撤销，曲目回到歌单原位",
+        "已撤銷，曲目回到歌單原位",
+        "Undone — the track is back in place"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "m863",
       "quoted": true,
       "values": [
@@ -9687,9 +9773,9 @@
       "key": "plyClearPendingDone",
       "quoted": true,
       "values": [
-        "未播放的曲目已清空",
-        "未播放的曲目已清空",
-        "Unplayed tracks cleared"
+        "已清掉 {count} 首未播放曲目",
+        "已清掉 {count} 首未播放曲目",
+        "Dropped {count} unplayed tracks"
       ],
       "sep": ","
     },
@@ -9701,6 +9787,105 @@
         "没有未播放的曲目",
         "尚無未播放的曲目",
         "No unplayed tracks left"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearAll",
+      "quoted": true,
+      "values": [
+        "清空全部",
+        "清空全部",
+        "Clear all"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearAllTitle",
+      "quoted": true,
+      "values": [
+        "已无未播放曲目，点击清空整个队列（含当前曲目）",
+        "已無未播放曲目，點擊清空整個佇列（含目前曲目）",
+        "No unplayed tracks left — click to clear the whole queue, including the current track"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "volMuteHint",
+      "quoted": true,
+      "values": [
+        "双击静音",
+        "雙擊靜音",
+        "Double-click to mute"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "volUnmuteHint",
+      "quoted": true,
+      "values": [
+        "双击取消静音",
+        "雙擊取消靜音",
+        "Double-click to unmute"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "volLockedToast",
+      "quoted": true,
+      "values": [
+        "位透传输出已锁定音量，无法静音",
+        "位透傳輸出已鎖定音量，無法靜音",
+        "Bit-perfect output locks the volume, so mute is unavailable"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "volMuteIdle",
+      "quoted": true,
+      "values": [
+        "没有播放中的曲目，静音暂不可用",
+        "沒有播放中的曲目，靜音暫不可用",
+        "Nothing is playing — mute is unavailable"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearConfirm",
+      "quoted": true,
+      "values": [
+        "再点一下：清空整个队列",
+        "再點一下：清空整個佇列",
+        "Click again to clear the whole queue"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearEmptyTip",
+      "quoted": true,
+      "values": [
+        "队列为空，没有可清空的曲目",
+        "佇列為空，沒有可清空的曲目",
+        "The queue is empty — nothing to clear"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearDone",
+      "quoted": true,
+      "values": [
+        "已清空 {count} 首曲目（含当前播放）",
+        "已清空 {count} 首曲目（含目前播放）",
+        "Cleared {count} tracks (including the current one)"
       ],
       "sep": ","
     },
@@ -11183,17 +11368,6 @@
     },
     {
       "indent": "  ",
-      "key": "m953",
-      "quoted": true,
-      "values": [
-        "未设置定时",
-        "未設定定時",
-        "No timer set"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "m954",
       "quoted": true,
       "values": [
@@ -11395,9 +11569,9 @@
       "key": "globalSearchPlaceholder",
       "quoted": true,
       "values": [
-        "搜索当前视图…（按 / 聚焦）",
-        "搜尋目前檢視…（按 / 聚焦）",
-        "Search this view… (press / to focus)"
+        "全局搜索…（按 / 或 Ctrl+K）",
+        "全域搜尋…（按 / 或 Ctrl+K）",
+        "Global search… (press / or Ctrl+K to focus)"
       ],
       "sep": ","
     },
@@ -11409,6 +11583,127 @@
         "全局搜索",
         "全域搜尋",
         "Global search"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsAlbums",
+      "quoted": true,
+      "values": [
+        "专辑",
+        "專輯",
+        "Albums"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsArtists",
+      "quoted": true,
+      "values": [
+        "艺人",
+        "藝人",
+        "Artists"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsTracks",
+      "quoted": true,
+      "values": [
+        "曲目",
+        "曲目",
+        "Tracks"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsPlaylists",
+      "quoted": true,
+      "values": [
+        "播放清单",
+        "播放清單",
+        "Playlists"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsDevices",
+      "quoted": true,
+      "values": [
+        "设备",
+        "裝置",
+        "Devices"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsEmpty",
+      "quoted": true,
+      "values": [
+        "没有匹配的结果",
+        "沒有相符的結果",
+        "No matches"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsPlaying",
+      "quoted": true,
+      "values": [
+        "已推送播放：{title}",
+        "已推送播放：{title}",
+        "Playing {title}"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsUnknownTrack",
+      "quoted": true,
+      "values": [
+        "未知曲目",
+        "未知曲目",
+        "Unknown title"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsSeeAll",
+      "quoted": true,
+      "values": [
+        "查看全部 →",
+        "查看全部 →",
+        "See all →"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsHistory",
+      "quoted": true,
+      "values": [
+        "最近搜索",
+        "最近搜尋",
+        "Recent searches"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsHistoryClear",
+      "quoted": true,
+      "values": [
+        "清空历史",
+        "清空歷史",
+        "Clear history"
       ],
       "sep": ","
     },
@@ -11794,6 +12089,28 @@
         "播放模式：{mode}",
         "播放模式：{mode}",
         "Playback mode: {mode}"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "queueGoneToast",
+      "quoted": true,
+      "values": [
+        "队列还没载入，稍后再试",
+        "佇列還沒載入，稍後再試",
+        "Queue not loaded yet, try again shortly"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "queueRowGoneToast",
+      "quoted": true,
+      "values": [
+        "曲目已不在队列",
+        "樂曲已不在佇列",
+        "Track is no longer in the queue"
       ],
       "sep": ","
     },

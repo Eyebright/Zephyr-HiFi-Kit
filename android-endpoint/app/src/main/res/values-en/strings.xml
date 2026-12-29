@@ -81,8 +81,9 @@
     <string name="usb_async_warning">Async endpoint: the pump now follows the DAC clock from its feedback endpoint; this run verifies the exclusive clock path.</string>
     <string name="usb_dop_confirm">Confirm this DAC supports DoP (tick only after hardware confirmation; otherwise DSD is converted to PCM)</string>
     <string name="usb_dop_confirm_rate">Confirm this DAC supports %1$s DoP (binds only to the current carrier rate; otherwise DSD is converted to PCM)</string>
-    <string name="usb_dop_confirm_serial_required">This DAC provides no serial number, so DoP confirmation cannot be stored safely</string>
     <string name="usb_dop_confirm_unavailable">The current USB endpoint does not support formal DoP playback</string>
+    <string name="usb_mqa_confirm">Confirm this DAC decodes MQA in hardware (MQA tracks then pass through bit-perfect; without hardware decoding only the 16-bit core plays)</string>
+    <string name="usb_mqa_confirm_unavailable">The current USB endpoint does not support MQA passthrough</string>
     <string name="usb_safety_notice">The test tone is stereo 440 Hz at 25 percent amplitude. Lower the DAC volume first; ZAT playback pauses during the test and resumes afterwards.</string>
     <string name="usb_footer">After stopping or failing, the USB interface is released and the kernel driver rebinds to restore AAudio. Passing only proves short-term transfer on the current hardware and firmware.</string>
     <string name="usb_verdict_idle">Waiting for USB exclusive self-test</string>
