@@ -237,6 +237,13 @@ func (s *Store) additiveMigrate() error {
 		// as their decoded core PCM (no bit-perfect path, no DAC unfold) so volume
 		// and EQ stay usable; off keeps the strict locked passthrough.
 		{"node_devices", "mqa_software", "INTEGER NOT NULL DEFAULT 0"},
+		// node_devices: per-output volume policy. "auto" is the smart-decide
+		// status quo (DAC master volume when the device offers one, software
+		// chain otherwise); "software" always plays through the processed path
+		// so the slider is live even on bit-perfect material; "fixed" pins
+		// bit-perfect tracks at unity and leaves the gain to a downstream
+		// preamp — volume changes neither degrade nor program the DAC.
+		{"node_devices", "volume_mode", "TEXT NOT NULL DEFAULT 'auto'"},
 		// enabled_set marks the rows whose activation an operator chose by hand.
 		// The host's outputs are switched on by enumeration unless this says
 		// otherwise, which is what lets a row created before the host had a

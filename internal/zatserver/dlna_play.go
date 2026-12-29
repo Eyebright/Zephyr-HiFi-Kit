@@ -505,7 +505,7 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 	e.state = state
 	e.pts = ds.position(time.Now())
 	e.volume = volume
-	e.mqa, e.mqaDegraded, e.dop, e.dsdRate, e.bitPerfect, e.dspApplied, e.hwVolume = false, false, false, 0, false, false, false
+	e.mqa, e.mqaDegraded, e.dop, e.dsdRate, e.bitPerfect, e.dspApplied, e.hwVolume, e.volumeFixed = false, false, false, 0, false, false, false, false
 	e.converted = ds.pf.Container != "file"
 	e.outputRate = ds.rate
 	s.syncNodePlayingLocked(e)

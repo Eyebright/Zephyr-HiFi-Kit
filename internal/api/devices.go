@@ -109,6 +109,7 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 			"present": (d.HW == "default" && !host) || present[d.HW], "online": st.Connected,
 			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": host,
 			"mqa_software": d.MQASoftware,
+			"volume_mode":  d.VolumeMode,
 		})
 	}
 	return out, nil
@@ -177,6 +178,39 @@ func (a *API) setNodeDeviceMQASoftware(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mqa_software": allow})
+}
+
+func (a *API) setNodeDeviceVolumeMode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
+		return
+	}
+	switch body.Mode {
+	case "auto", "software", "fixed":
+	default:
+		writeErrorCode(w, http.StatusBadRequest, "volume_mode_invalid", "音量模式须为 auto、software 或 fixed")
+		return
+	}
+	if err := a.nodes.SetDeviceVolumeMode(r.PathValue("id"), r.PathValue("hw"), body.Mode); err != nil {
+		fail(w, err)
+		return
+	}
+	devices, err := a.nodes.Devices(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	mode := body.Mode
+	for _, d := range devices {
+		if d.HW == r.PathValue("hw") {
+			mode = d.VolumeMode
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "volume_mode": mode})
 }
 
 func (a *API) nodeDeviceActivate(w http.ResponseWriter, r *http.Request) {

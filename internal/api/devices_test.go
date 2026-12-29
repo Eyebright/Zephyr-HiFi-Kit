@@ -290,6 +290,19 @@ func TestNodeDeviceRegistry(t *testing.T) {
 	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/mqa", map[string]any{}); s != 400 {
 		t.Fatalf("mqa without allow expected 400, got %d %s", s, b)
 	}
+	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/volume-mode", map[string]any{"mode": "fixed"}); s != 200 {
+		t.Fatalf("volume mode fixed: %d %s", s, b)
+	}
+	s, b = doJSON(t, "GET", base+"/nodes/"+nid+"/devices", nil)
+	for _, d := range mustJSON(t, b)["devices"].([]any) {
+		m := d.(map[string]any)
+		if m["hw"] == "hw:2,0" && m["volume_mode"] != "fixed" {
+			t.Fatalf("volume_mode not persisted: %s", b)
+		}
+	}
+	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/volume-mode", map[string]any{"mode": "loud"}); s != 400 {
+		t.Fatalf("unknown volume mode expected 400, got %d %s", s, b)
+	}
 }
 
 // TestNodeDeviceListHidesNetworkOutputs pins the console's 输出设备 presentation rule: a node's

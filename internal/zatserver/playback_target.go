@@ -376,6 +376,25 @@ func (s *Server) deviceMQASoftware(nodeID, hw string) bool {
 	return false
 }
 
+// deviceVolumeMode reports one output's stored gain policy: "auto", "software"
+// or "fixed". Unknown devices and unrecognised values fall back to auto, the
+// smart-decide status quo.
+func (s *Server) deviceVolumeMode(nodeID, hw string) string {
+	rows, err := s.nodes.Devices(nodeID)
+	if err == nil {
+		for _, d := range rows {
+			if d.HW == hw {
+				switch d.VolumeMode {
+				case "software", "fixed":
+					return d.VolumeMode
+				}
+				return "auto"
+			}
+		}
+	}
+	return "auto"
+}
+
 func (s *Server) deviceVolume(nodeID, hw string) int {
 	rows, err := s.nodes.Devices(nodeID)
 	if err == nil {

@@ -1627,3 +1627,111 @@ func TestDSDFallbackToPCM(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestVolumeModeSoftware pins the "software" policy: even a DAC with a
+// writable master volume plays MQA through the processed chain, so the slider
+// is live from the first sample and the bit-perfect claim is honestly gone.
+func TestVolumeModeSoftware(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-volmode-soft", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceVolumeMode(nodeID, "hw:0,0", "software"); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if su.setup.MQA {
+		t.Fatalf("software mode still requested the strict path: %+v", su.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.MQADegraded && st.Volume == 40 && !st.BitPerfect
+	}, "software mode degraded from the start")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// TestVolumeModeFixed pins the "fixed" policy: a bit-perfect track below
+// unity keeps its passthrough, neither the start nor a mid-play slider move
+// sends a VOLUME frame, no degrade restart follows, and the badge stays
+// bit-perfect because the console gain does not touch this stream.
+func TestVolumeModeFixed(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-volmode-fixed", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceVolumeMode(nodeID, "hw:0,0", "fixed"); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("fixed mode lost the strict path: %+v", su.setup)
+	}
+	// The DAC's own volume stays out of it too: fixed hands gain downstream.
+	expectNoEvent(t, events, zat.TypeVolume, 500*time.Millisecond)
+	// A fixed session renders at unity, so the play status honestly reports
+	// 100 as the applied gain while the slider value lives on the device row.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && !st.MQADegraded && st.Volume == 100 && storedVolume(st, "hw:0,0") == 40
+	}, "fixed mode keeps passthrough below unity")
+	if err := h.srv.SetVolume(nodeID, 60); err != nil {
+		t.Fatal(err)
+	}
+	expectNoEvent(t, events, zat.TypeVolume, 500*time.Millisecond)
+	expectNoEvent(t, events, zat.TypeSetup, 900*time.Millisecond)
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.BitPerfect && st.Volume == 100 && storedVolume(st, "hw:0,0") == 60
+	}, "fixed mode survives slider moves")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// storedVolume reads one output's persisted slider value from the device rows
+// carried by a play status, or -1 when the row is absent.
+func storedVolume(st PlayStatus, hw string) int {
+	for _, d := range st.PlayDevices {
+		if d.HW == hw {
+			return d.Volume
+		}
+	}
+	return -1
+}

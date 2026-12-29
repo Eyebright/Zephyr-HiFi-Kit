@@ -338,6 +338,7 @@ func (a *API) routes() {
 	a.adminScope("PUT /api/v1/nodes/{id}/devices/{hw}/dsp", a.setNodeDeviceDSP)
 	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", a.setNodeDeviceDSDMode)
 	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/mqa", a.setNodeDeviceMQASoftware)
+	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/volume-mode", a.setNodeDeviceVolumeMode)
 	a.playScope("GET /api/v1/dsp/presets", a.dspPresets)
 	// Saving a curve under a name is an operator's act, so it is admin-gated like the device write.
 	a.adminScope("POST /api/v1/dsp/presets", a.dspPresetSave)

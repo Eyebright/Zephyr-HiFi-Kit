@@ -521,6 +521,10 @@ type endpoint struct {
 	// in the DAC's own writable UAC2 master volume: the bits stay exact, so
 	// the volume term must not void the bit-perfect claim.
 	hwVolume bool
+	// volumeFixed marks the live strict session as played on a device pinned to
+	// the "fixed" gain policy: the console slider neither degrades the path nor
+	// programs the DAC, so it must not void the bit-perfect claim either.
+	volumeFixed bool
 	// dspApplied records that the live session's stream really runs through the
 	// EQ engine. A strict passthrough never does; a software-path session with an
 	// enabled curve does even at unity gain, which voids the bit-perfect claim.
@@ -562,7 +566,9 @@ type playState struct {
 	bitPerfect bool
 	// hwVolume mirrors the device's writable UAC2 master volume so the tail
 	// can keep strict sessions fed with live VOLUME frames.
-	hwVolume   bool
+	hwVolume bool
+	// volumeFixed mirrors the device's "fixed" gain policy for the badge.
+	volumeFixed bool
 	dsp        *dsp.Engine
 	spectrum   *spectrumAnalyzer
 	// latency carries the T8 start-of-play milestones (decoder ready, first
@@ -1334,8 +1340,18 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// A DAC with a host-writable UAC2 master volume rescues the gain term: the
 	// strict session keeps its exact bits and attenuates in the hardware stage.
 	// EQ still forces software, because a biquad cannot ride a passthrough.
+	// The per-device volume mode overrides the smart choice: "software" always
+	// plays through the processed chain, "fixed" pins bit-perfect output at
+	// unity (a downstream preamp owns the gain), and "auto" is the default.
 	hwVol := capsHwVolume(caps, target.HW)
-	swGain := software || (s.deviceVolume(nodeID, target.HW) != 100 && !hwVol) || swEq
+	volMode := s.deviceVolumeMode(nodeID, target.HW)
+	if volMode != "auto" {
+		hwVol = false
+	}
+	swGain := software || (s.deviceVolume(nodeID, target.HW) != 100 && !hwVol && volMode != "fixed") || swEq
+	if volMode == "software" {
+		swGain = true
+	}
 	// bitstreamTarget is the contract a surround disc ends up served at, empty otherwise.
 	var bitstreamTarget decode.PCMFormat
 	if dop && (swGain || s.deviceDSDMode(nodeID, target.HW) != "dop") {
@@ -1444,6 +1460,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
 	ps.bitstream = bitstreamTarget
 	ps.hwVolume = hwVol
+	ps.volumeFixed = volMode == "fixed"
 	// Superseding the previous stream and installing this one is a single step.
 	// Reading e.play, cancelling it and replacing it have to be atomic per
 	// endpoint: spread across this function they let two requests that start
@@ -1747,6 +1764,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.converted = ps.converted
 		e.bitPerfect = ps.bitPerfect
 		e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
+		e.volumeFixed = ps.volumeFixed && (ps.mqa || ps.dop)
 		e.dspApplied = !ps.mqa && !dop && swEq
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		s.syncNodePlayingLocked(e)
@@ -1934,6 +1952,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.converted = false
 		e.bitPerfect = false
 		e.hwVolume = false
+		e.volumeFixed = false
 		e.dspApplied = false
 		e.outputRate = 0
 		e.outputFallback = ""
@@ -2192,6 +2211,7 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 			} else {
 				e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
 			}
+			e.volumeFixed = ps.volumeFixed && (ps.mqa || ps.dop)
 		}
 		e.mu.Unlock()
 	case <-ps.ctx.Done():
@@ -2481,6 +2501,13 @@ func (s *Server) SetVolumeDevice(nodeID, deviceKey string, volume int) error {
 			e.degrade.Stop()
 			e.degrade = nil
 		}
+		if e.volumeFixed {
+			// The device is pinned to "fixed": a downstream preamp owns the
+			// gain, so the value is stored for future software sessions and
+			// this passthrough is left exactly as it is.
+			e.mu.Unlock()
+			return nil
+		}
 		if !e.hwVolume {
 			// The terminal's passthrough path ignores soft volume, so the value
 			// is kept for the next play and this session is renegotiated on the
@@ -2618,7 +2645,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	// stays exact even below unity. e.dspApplied covers the remaining case:
 	// the engine is rewriting the frames server-side even at unity gain, so
 	// the bits are no longer the recording's.
-	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || ((e.volume == 100 || e.hwVolume) && !e.dspApplied))
+	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || ((e.volume == 100 || e.hwVolume || e.volumeFixed) && !e.dspApplied))
 	st.MQACapable = e.caps.MQA
 	st.DoP = e.dop
 	st.DSDRate = e.dsdRate
