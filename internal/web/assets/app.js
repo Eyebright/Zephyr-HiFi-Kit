@@ -112,6 +112,7 @@ const ICONS = {
   disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
   speakerMute: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M10.5 5.5l3 3M13.5 5.5l-3 3"/>',
+  person: '<circle cx="12" cy="8" r="3.5"/><path d="M5.5 20a6.5 6.5 0 0113 0"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
@@ -873,6 +874,7 @@ function setView(v) {
   closeModal(); closeDrawer();
   S.view = v; S.search = ""; S.sel.clear();
   const gs = $("#global-search"); if (gs) gs.value = "";
+  gsClose();
   if (typeof renderSidebarNav === "function") renderSidebarNav();
   paintViewShell(v, viewToken);
 }
@@ -4788,6 +4790,7 @@ Object.assign(ACT, {
   "pl-pick": ds => plPick(ds.id),
   "pl-pick-new": () => openPlNew(PLPICK.ids),
   "pl-open": ds => openPlaylistPage(ds.id),
+  "gs-pick": ds => gsPick(Number(ds.idx)),
   "pl-page-back": () => closePlaylistPage(),
   "pl-page-retry": () => playlistPageLoad(),
   "pl-page-add": () => { toast(appT("plPageAddHint"), "info"); return openLibraryTab("tracks"); },
@@ -4995,7 +4998,7 @@ function onChange(e) {
 }
 function onInput(e) {
   const t = e.target;
-  if (t.id === "global-search") { S.search = t.value; paintSearch(); return; }
+  if (t.id === "global-search") { S.search = t.value; paintSearch(); gsSchedule(t.value); return; }
   if (t.id === "pb-seek" || t.id === "pb-volume") {
     playerBarBeginRange(t);
     const volume = t.id === "pb-volume", label = $(volume ? "#pb-volume-value" : "#pb-elapsed");
@@ -5026,6 +5029,12 @@ function onInput(e) {
   if (t.classList && t.classList.contains("tc-dev-input")) { if (typeof TC !== "undefined" && TC.devEdit) TC.devEdit.value = t.value; return; }
 }
 function onKey(e) {
+  if (e.target && e.target.id === "global-search" && gsPanel()) {
+    if (e.key === "ArrowDown") { e.preventDefault(); gsMove(1); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); gsMove(-1); return; }
+    if (e.key === "Enter") { e.preventDefault(); return gsPick(GS.active >= 0 ? GS.active : 0); }
+    if (e.key === "Escape") { e.preventDefault(); gsClose(); return; }
+  }
   if (e.key === "Escape") {
     if (confirmResolve) { closeConfirm(false); return; }
     const m = $("#modal-root"), d = $("#drawer-root");
@@ -5051,6 +5060,94 @@ function paintSearch() {
   else if (v === "library") libraryBrowserSearch(S.search);
   // 阶段 D2c: the audit view keeps its own shell in the lazy admin bundle.
   else if (v === "audit" && typeof paintAudit === "function") paintAudit();
+}
+/* ---------- 全局搜索（顶栏） ----------
+   顶部框过去只做「当前视图过滤」，现在补一层全局候选面板：专辑/艺人/曲目走服务端
+   /library/browse 的 q 检索各取前几条，播放列表与终端用已有内存清单。点候选直达对应
+   页面，曲目在当前输出目标立即起播；视图内过滤照旧共存（paintSearch 不变），Enter 执行
+   首项、上下键在面板内移动、Esc 收起，面板外失焦自动关。 */
+const GS = { q: "", timer: 0, seq: 0, items: [], active: -1 };
+const GS_LIMIT = 5;
+function gsPanel() { const p = $("#gs-pop"); return p && p.classList.contains("on") ? p : null; }
+function gsClose() {
+  clearTimeout(GS.timer);
+  GS.seq++; GS.q = ""; GS.items = []; GS.active = -1;
+  const p = $("#gs-pop"); if (p) { p.classList.remove("on"); p.innerHTML = ""; }
+}
+function gsSchedule(q) { clearTimeout(GS.timer); GS.timer = setTimeout(() => gsQuery(q), 250); }
+async function gsQuery(q) {
+  q = String(q || "").trim();
+  if (!q) return gsClose();
+  GS.q = q;
+  const seq = ++GS.seq;
+  const low = q.toLowerCase();
+  const hitQ = s => String(s ?? "").toLowerCase().includes(low);
+  const browse = cat => api("GET", `/library/browse?category=${cat}&q=${enc(q)}&page_size=${GS_LIMIT}`).catch(() => null);
+  const [albums, artists, tracks, playlists] = await Promise.all([
+    browse("albums"), browse("artists"), browse("tracks"),
+    (Array.isArray(S.playlists) && S.playlists.length ? Promise.resolve(S.playlists) : api("GET", "/playlists").catch(() => null)),
+  ]);
+  if (seq !== GS.seq || GS.q !== q) return;
+  const groups = [];
+  const rows = (page, map) => ((page && page.items) || []).slice(0, GS_LIMIT).map(map).filter(Boolean);
+  const gAlbum = rows(albums, it => (it.name || it.album || it.value) && ({ act: "album", label: it.name || it.album || it.value, sub: it.artist || "", artist: it.artist || "", album: it.album ?? it.value ?? "" }));
+  if (gAlbum.length) groups.push({ title: appT("gsAlbums"), ic: "disc", rows: gAlbum });
+  const gArtist = rows(artists, it => (it.name || it.value) && ({ act: "artist", label: it.name || it.value, sub: it.artist_mode || "" }));
+  if (gArtist.length) groups.push({ title: appT("gsArtists"), ic: "person", rows: gArtist });
+  const gTrack = rows(tracks, it => it.track && it.track.id && ({ act: "track", label: it.track.title || appT("gsUnknownTrack"), sub: [it.track.album, it.track.artist].filter(Boolean).join(" · "), id: it.track.id }));
+  if (gTrack.length) groups.push({ title: appT("gsTracks"), ic: "music", rows: gTrack });
+  const gPl = (Array.isArray(playlists) ? playlists : []).filter(p => hitQ(p.name)).slice(0, GS_LIMIT).map(p => ({ act: "playlist", label: p.name, sub: appT("m151", { count: p.count }), id: p.id }));
+  if (gPl.length) groups.push({ title: appT("gsPlaylists"), ic: "layers", rows: gPl });
+  const gDev = (PB.nodes || []).filter(n => hitQ(n.alias) || hitQ(n.node_id)).slice(0, GS_LIMIT)
+    .map(n => ({ act: "device", label: n.alias || shortId(n.node_id), sub: n.status || "", id: n.node_id }));
+  if (gDev.length) groups.push({ title: appT("gsDevices"), ic: "server", rows: gDev });
+  gsPaint(groups);
+}
+function gsPaint(groups) {
+  const pop = $("#gs-pop");
+  if (!pop) return;
+  const flat = [];
+  const body = groups.length ? groups.map(g => {
+    const items = g.rows.map(r => {
+      const i = flat.length; flat.push(r);
+      return `<button type="button" role="option" class="gs-item" data-act="gs-pick" data-idx="${i}">${icon(g.ic, 13)}<span class="gs-name truncate">${esc(r.label)}</span>${r.sub ? `<span class="hint truncate">${esc(r.sub)}</span>` : ""}</button>`;
+    }).join("");
+    return `<div class="gs-group"><div class="gs-gtitle">${appH(g.title)}</div>${items}</div>`;
+  }).join("") : `<div class="gs-empty hint">${appH("gsEmpty")}</div>`;
+  GS.items = flat; GS.active = -1;
+  pop.innerHTML = body;
+  pop.classList.add("on");
+}
+function gsMove(step) {
+  const pop = gsPanel();
+  if (!pop || !GS.items.length) return;
+  GS.active = (GS.active + step + GS.items.length) % GS.items.length;
+  $$("#gs-pop .gs-item").forEach((el, i) => el.classList.toggle("on", i === GS.active));
+}
+async function gsPick(i) {
+  const it = GS.items[i];
+  if (!it) return;
+  const q = GS.q;
+  gsClose();
+  if (it.act === "album") return openAlbumPage(it.artist, it.album);
+  if (it.act === "artist") { if (typeof openArtistAlbums === "function") return openArtistAlbums(it.label); return setView("library"); }
+  if (it.act === "track") return gsPlayTrack(it);
+  if (it.act === "playlist") return openPlaylistPage(it.id);
+  if (it.act === "device") {
+    // 设备名交给设备视图自己的过滤：跳转后把词回填进框，视图内检索照常接手。
+    setView("devices");
+    const gs = $("#global-search"); if (gs) gs.value = q;
+    S.search = q; paintSearch();
+  }
+}
+async function gsPlayTrack(it) {
+  const key = PB.deviceKey;
+  const target = requirePlaybackDevice(key); if (!target) return;
+  try {
+    await api("POST", `/nodes/${enc(target.id)}/play`, { track_id: it.id, device_key: key });
+    toast(appT("gsPlaying", { title: it.label }), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  await refreshPlayerBar();
 }
 function boot() {
   renderSidebarNav();
@@ -5082,6 +5179,12 @@ function boot() {
   document.addEventListener("contextmenu", onEqContextMenu);
   document.addEventListener("dblclick", onEqCurveDoubleClick);
   document.addEventListener("dblclick", onVolumeButtonDoubleClick);
+  // 候选面板静态挂在 .search-box 内，按下条目要保住输入焦点不被抢走；
+  // 失焦收起留 180ms 让 click 先落地（pointerdown 已 preventDefault 时通常不会失焦）。
+  document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest("#gs-pop")) e.preventDefault(); });
+  document.addEventListener("focusout", e => {
+    if (e.target && e.target.id === "global-search") { clearTimeout(GS.timer); GS.timer = setTimeout(gsClose, 180); }
+  });
   document.addEventListener("pointerup", () => { PB.dragging = PB.volDrag = false; });
   document.addEventListener("pointercancel", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; e.target.blur(); paintPlayerBar(); }

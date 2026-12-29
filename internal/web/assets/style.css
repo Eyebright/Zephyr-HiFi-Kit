@@ -107,7 +107,7 @@ a:hover { color: var(--gold); }
 .side-foot a:hover { color: var(--gold); }
 .main { margin-left: var(--sidebar-w); min-height: 100vh; display: flex; flex-direction: column; }
 .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; padding: 12px 26px; background: rgba(var(--bg-rgb),.82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.search-box { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--faint); transition: border-color .15s; }
+.search-box { flex: 1; max-width: 460px; position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--faint); transition: border-color .15s; }
 .search-box:focus-within { border-color: var(--amber); color: var(--amber); }
 .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13px; font-family: var(--sans); }
 .search-box input::placeholder { color: var(--faint); }
@@ -888,6 +888,16 @@ img.cover.big { object-fit: cover; background: none; }
 .pop-item:disabled { opacity: .45; cursor: default; }
 .pop-item.active { color: var(--gold); background: rgba(var(--gold-rgb),.08); }
 .pop-item.danger { color: var(--red); }
+/* 全局搜索候选面板：挂在 body 的固定层，跟随顶栏搜索框定位，面板底色沿用 .pop-menu。 */
+.gs-pop { display: none; position: absolute; top: calc(100% + 10px); left: 0; z-index: 70; min-width: 320px; max-width: 100%; max-height: min(60vh, 460px); overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }
+.gs-pop.on { display: block; }
+.gs-gtitle { padding: 6px 10px 3px; color: var(--faint); font-size: 11px; }
+.gs-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.gs-item:hover, .gs-item.on { background: var(--soft); }
+.gs-item svg { flex: none; color: var(--muted); }
+.gs-item .gs-name { min-width: 0; }
+.gs-item .hint { margin-left: auto; max-width: 45%; flex: none; color: var(--faint); }
+.gs-empty { padding: 12px 10px; }
 .pop-item[hidden] { display: none; }
 .pop-check { margin-left: auto; opacity: 0; display: inline-flex; }
 .pop-item.active .pop-check { opacity: 1; }
