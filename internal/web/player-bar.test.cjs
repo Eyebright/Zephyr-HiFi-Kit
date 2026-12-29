@@ -1392,6 +1392,67 @@ test("batch2 mute flips at once, tints the whole button and only refuses when id
     "mute posts through the volume channel even on a strict play");
 });
 
+test("fixed/strict sessions read the stored slider position instead of the applied unity", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  // strict 位完美会话：施加读数钉 100，库存行 40——滑杆、标签与信号路径弹层都跟位置走。
+  h.plays[key] = h.play({ volume: 100, volume_mode: "strict", hw_volume: true,
+    play_devices: [{ node_id: "a", device_key: key, hw: "hw:1", name: "DAC", volume: 40 }] });
+  await h.tick();
+  assert.equal(h.el("pb-volume").value, "40", "the slider shows the stored lever, not the applied 100");
+  assert.equal(h.el("pb-volume-value").textContent, h.run("appN(40)"));
+  const tip = h.run('signalPathTip(S.play["' + key + '"], { active: true, mqa: true })');
+  assert.ok(/DAC 硬件音量 40%/.test(tip), "the gain-owner step quotes the stored position: " + tip);
+  assert.ok(/严格（宁拒勿降）/.test(tip), "the policy step still lists strict");
+  // fixed 档同理换杠杆来源：软件链不在，位置仍是库存值。
+  h.plays[key] = h.play({ volume: 100, volume_mode: "fixed", volume_fixed: true,
+    play_devices: [{ node_id: "a", device_key: key, hw: "hw:1", name: "DAC", volume: 55 }] });
+  await h.tick();
+  assert.equal(h.el("pb-volume").value, "55");
+  // software 档不在位置读数名单：p.volume 就是施加值，回退旧口径。
+  h.plays[key] = h.play({ volume: 35, volume_mode: "software",
+    play_devices: [{ node_id: "a", device_key: key, hw: "hw:1", name: "DAC", volume: 90 }] });
+  await h.tick();
+  assert.equal(h.el("pb-volume").value, "35");
+  // 空闲会话没有杠杆可读：即便策略是 strict 也不借用库存行。
+  h.plays[key] = { connected: true, playing: false, state: "idle", volume: 100, volume_mode: "strict",
+    play_devices: [{ node_id: "a", device_key: key, hw: "hw:1", name: "DAC", volume: 40 }] };
+  await h.tick();
+  assert.equal(h.el("pb-volume").value, "100");
+  // 控制台侧播放页同一口径。
+  h.plays[key] = h.play({ volume: 100, volume_mode: "strict", hw_volume: true,
+    play_devices: [{ node_id: "a", device_key: key, hw: "hw:1", name: "DAC", volume: 40 }] });
+  await h.run("openPlayer('a::hw:1')");
+  assert.equal(h.el("ply-volume").value, "40", "the console slider follows the same position readout");
+});
+
+test("a refused EQ switch rolls the checkbox back instead of lying about the stored config", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")]; h.devices = [h.device("a")]; h.plays[deviceKey("a")] = h.play();
+  const cfg = { enabled: false, preset: "flat", preamp: 0, bands: new Array(16).fill(0), bypass: false, mode: "graphic", peq: [] };
+  h.override = (method, route) => {
+    if (route === "/dsp/presets") return [{ id: "flat", name_zh: "平直", name_en: "Flat", preamp: 0, bands: new Array(16).fill(0) }];
+    const m = route.match(/^\/nodes\/([^/]+)\/devices\/([^/]+)\/dsp$/);
+    if (m) {
+      if (method === "GET") return cfg;
+      if (method === "PUT") throw new Error("strict refuses EQ while a bit-perfect play is live");
+    }
+    return undefined;
+  };
+  h.run("boot()"); await h.run("refreshPlayerBar()");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true,can_setup:false}");
+  await h.run("openPlayer('a::hw:1')");
+  h.run("PLY.eqOpen=true");
+  await h.run("loadPlayerEQ()");
+  // 直接驱动开关处理器：勾选后保存被拒，本地 enabled 必须回滚、错误照常弹出。
+  h.run("CHG['ply-eq-enabled']({ checked: true })");
+  for (let i = 0; i < 8; i++) await flush();
+  assert.ok(h.calls.some(c => c.method === "PUT" && /\/dsp$/.test(c.route)), "the switch posts the new curve");
+  assert.equal(h.run("PLY.eq.cfg.enabled"), false, "the refused switch reverts the local config");
+  assert.ok(h.actions.some(a => /strict refuses EQ/.test(String(a[0])) && a[1] === "err"), "the refusal text reaches the toast");
+  assert.equal(cfg.enabled, false, "the stored config was never touched");
+});
+
 test("batch2 the clear button arms visibly then collapses the queue before the reply", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

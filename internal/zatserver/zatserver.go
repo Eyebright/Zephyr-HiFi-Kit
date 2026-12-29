@@ -151,7 +151,7 @@ type PlayStatus struct {
 	// that the console lists when the operator clicks it: the server rewrote
 	// frames (EQ/sample-rate), the DAC's own master volume carries the gain,
 	// or the output policy pins bit-perfect play at unity. VolumeMode is the
-	// output's stored policy ("auto"/"software"/"fixed").
+	// output's stored policy ("auto"/"software"/"fixed"/"strict").
 	DSPApplied   bool   `json:"dsp_applied,omitempty"`
 	HwVolume     bool   `json:"hw_volume,omitempty"`
 	VolumeFixed  bool   `json:"volume_fixed,omitempty"`

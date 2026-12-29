@@ -336,7 +336,8 @@ function paintPlayerLive() {
     vol.disabled = !connected || !active;
     vol.classList.toggle("pending", PLY.volPending > 0);
     vol.title = "";
-    const v = p.volume != null ? p.volume : 100;
+    const pos = active ? storedPlayPosition(p, PLY.deviceKey) : null;
+    const v = pos != null ? pos : (p.volume != null ? p.volume : 100);
     if (!PLY.volDrag && !PLY.volPending && document.activeElement !== vol) {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);

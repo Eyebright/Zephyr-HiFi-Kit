@@ -141,6 +141,18 @@ function codecMark(kind, label, title) {
   return `<span class="codec-icon ${kind}" title="${esc(title || label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
 }
 
+// fixed/strict 会话里 p.volume 是"实际施加增益"的诚实读数（位完美时恒 100），
+// 用户的滑杆位置只活在 play_devices 库存行上；前端读数（滑杆、标签、信号路径
+// 披露）统一经这里取位置值，非这两种模式或查不到行时返回 null 回落施加读数。
+function storedPlayPosition(p, key) {
+  if (!p || (p.volume_mode !== "fixed" && p.volume_mode !== "strict")) return null;
+  const rows = Array.isArray(p.play_devices) ? p.play_devices : [];
+  const row = rows.find(r => r && r.device_key === key)
+    || rows.find(r => r && r.hw && key && key.indexOf("::") > 0 && key.slice(key.indexOf("::") + 2) === r.hw);
+  if (!row) return null;
+  const v = Number(row.volume);
+  return Number.isFinite(v) ? clamp(v, 0, 100) : null;
+}
 // Signal-path disclosure: the badge carries the verdict, the tooltip lists the
 // steps it was reached through — the track format handed to the chain, which
 // stage owns the gain, whether the server rewrote frames, and the output's
@@ -153,7 +165,9 @@ function signalPathTip(p, flags) {
   else if (flags.mqa) steps.push(appT("sigPathMqa"));
   else if (flags.dop) steps.push(appT("sigPathDop"));
   else if (flags.converted) steps.push(appT("sigPathDsdPcm"));
-  const v = Number(p.volume) || 0;
+  // 增益承载看位置值：fixed/strict 的施加读数恒 100，库存位置才是用户拧的杠杆。
+  const pos = storedPlayPosition(p, PB.deviceKey);
+  const v = clamp(Math.round(Number(pos != null ? pos : (Number(p.volume) || 0))), 0, 100);
   if (v < 100) {
     if (p.volume_fixed) steps.push(appT("sigPathFixed"));
     else if (p.hw_volume) steps.push(appT("sigPathHwVol", { v }));
@@ -1900,7 +1914,11 @@ function paintPlayerBar() {
     vol.disabled = !active;
     vol.classList.toggle("pending", PB.volPending > 0);
     vol.title = "";
-    if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
+    // fixed/strict 的施加读数恒 100，滑杆改跟 play_devices 库存位置，松手不回弹。
+    if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) {
+      const pos = active ? storedPlayPosition(p, key) : null;
+      vol.value = String(clamp(pos != null ? pos : (p.volume == null ? 100 : Number(p.volume)), 0, 100)); set("#pb-volume-value", appN(Number(vol.value)));
+    }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
     // Muted means the icon says so: the same zero the slider shows becomes the speaker
     // cross, and the summary side (badge/pressed/tooltip) is handled uniformly by the mute paint helper.
@@ -4603,7 +4621,7 @@ function eqScheduleSave() {
   clearTimeout(PLY.eqSaveTimer);
   PLY.eqSaveTimer = setTimeout(() => { savePlayerEQ(); }, 350);
 }
-async function savePlayerEQ() {
+async function savePlayerEQ(prevEnabled) {
   const eq = PLY.eq, deviceKey = PLY.deviceKey; if (!eq || !deviceKey) return;
   // 面板按会话收成只读，这里再兜一道：访客的拖拽改动留在内存，不发写入请求。
   if (!eqCanManage()) return;
@@ -4615,7 +4633,14 @@ async function savePlayerEQ() {
     if (PB.device && playbackDeviceKey(PB.device) === deviceKey) PB.device.dsp_enabled = eq.cfg.enabled;
     paintEqToggle();
     paintBarEq(PB.deviceKey);
-  } catch (e) { toast(e.message, "err"); }
+  } catch (e) {
+    // strict 直播会话会拒绝开/关 EQ 且服务端不落库：开关路径由调用方传改动前的布尔，
+    // 失败先回滚再弹错，免得复选框停在"已开"与库里不一致；频点/预放编辑不传此参，
+    // 失败只弹错、不动开关。
+    if (typeof prevEnabled === "boolean") eq.cfg.enabled = prevEnabled;
+    if (PLY.eq === eq) { paintEqToggle(); paintBarEq(PB.deviceKey); }
+    toast(e.message, "err");
+  }
 }
 async function eqPresetSave() {
   const eq = PLY.eq; if (!eq || PLY.eqBusy || !eqCanManage()) return;
@@ -5178,7 +5203,7 @@ Object.assign(ACT, {
   }
 });
 Object.assign(CHG, {
-  "ply-eq-enabled": el => { if (!PLY.eq) return; PLY.eq.cfg.enabled = el.checked; savePlayerEQ(); },
+  "ply-eq-enabled": el => { if (!PLY.eq) return; const prev = PLY.eq.cfg.enabled; PLY.eq.cfg.enabled = el.checked; savePlayerEQ(prev); },
   "ply-eq-mode": el => {
     if (!PLY.eq) return;
     PLY.eq.cfg.mode = el.value === "peq" ? "peq" : "graphic";
