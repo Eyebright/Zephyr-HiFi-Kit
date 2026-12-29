@@ -11,6 +11,12 @@ import (
 type ALSADevice struct {
 	HW   string `json:"hw"`
 	Name string `json:"name,omitempty"`
+	// HwVolume reports a raw-USB device whose UAC2 feature unit exposes a
+	// host-writable master volume: a strict session can carry the listener's
+	// gain in the DAC instead of degrading onto the software chain, and the
+	// endpoint promises to program it when a VOLUME frame arrives. Absent
+	// means the terminal applies soft volume only (the old behaviour).
+	HwVolume bool `json:"hw_volume,omitempty"`
 }
 
 // Caps describes an endpoint's or source's audio capabilities (PROTOCOL.md §6).

@@ -616,6 +616,65 @@ func TestMQAPlaybackStrictPath(t *testing.T) {
 	waitEvent(t, events, zat.TypeStop, 5*time.Second)
 }
 
+// TestHWVolumeStrictSession covers the hardware volume path: a DAC declaring a
+// writable UAC2 master volume keeps a strict session on the passthrough when the
+// listener turns the gain down — the VOLUME frame rides to the endpoint to
+// program the DAC instead of renegotiating onto the software chain, at play start
+// and mid-play alike, and the badge keeps its bit-perfect claim.
+func TestHWVolumeStrictSession(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-mqa-hwvol", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	// Below unity before the play: the strict path is chosen anyway, and the
+	// settled session receives the frame the old code skipped for passthroughs.
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatalf("SetVolume before play: %v", err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("SETUP did not request MQA despite the DAC volume: %+v", su.setup)
+	}
+	vol := waitEvent(t, events, zat.TypeVolume, 3*time.Second)
+	if vol.volume.Volume != 40 {
+		t.Fatalf("start volume frame = %d want 40", vol.volume.Volume)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && !st.MQADegraded
+	}, "strict with dac volume at start")
+	// Mid-play: no debounced restart follows, only the hardware frame.
+	if err := h.srv.SetVolume(nodeID, 60); err != nil {
+		t.Fatalf("SetVolume mid-play: %v", err)
+	}
+	vol = waitEvent(t, events, zat.TypeVolume, 3*time.Second)
+	if vol.volume.Volume != 60 {
+		t.Fatalf("mid-play volume frame = %d want 60", vol.volume.Volume)
+	}
+	expectNoEvent(t, events, zat.TypeSetup, 900*time.Millisecond)
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.Volume == 60 && st.BitPerfect && !st.MQADegraded
+	}, "strict survives hardware volume change")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
 // TestMQADegradedPlayback covers the per-device software-processing opt-in: an
 // MQA track on a device flagged mqa_software plays as its decoded core PCM, the
 // SETUP asks for no strict path, and the volume lock is gone. The badge keeps
