@@ -365,9 +365,8 @@ select.inp option { background: var(--card); color: var(--text); }
 .pop.busy > summary .ic { opacity: .25; }
 input[type="range"].pending { opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .btn.busy::after, .pop.busy > summary::after { animation-duration: 2s; } }
-/* 批次2：静音徽标与按下态、危险候选的琥珀确认色（清空按钮判定窗）。 */
-.pop summary.muted { color: var(--amber); }
-.pb-vol-mute { font-size: 10px; line-height: 15px; padding: 0 5px; border: 1px solid var(--amber); border-radius: 999px; color: var(--amber); margin-left: 3px; white-space: nowrap; }
+/* 批次2：静音即整钮琥珀（悬停不褪色）、危险候选的琥珀确认色（清空按钮判定窗）。 */
+.pop summary.muted, .pop summary.muted:hover { color: var(--amber); border-color: var(--amber); background: rgba(var(--amber-rgb), .12); }
 .btn.arm { border-color: var(--amber); color: var(--amber); }
 .console-frame { width: 100%; height: 62vh; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--device-screen); }
 .tl { display: flex; flex-direction: column; }

@@ -1358,14 +1358,14 @@ test("batch1 keyboard and console slider writes hold their value until the serve
   assert.equal(slider.classList.contains("pending"), false);
 });
 
-test("batch2 mute flips at once, badges the summary and refuses locked paths with a reason", async t => {
+test("batch2 mute flips at once, tints the whole button and refuses locked paths with a reason", async t => {
   const h = harness(t); await h.live();
   const mute = deferred();
   h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return mute.promise; };
   const work = h.run("volumeMuteToggle('pb')"); await flush();
-  // 在途期间滑杆、徽标、按下态、转环全部就位，旧音量的轮询不许把它打回。
+  // 在途期间滑杆、琥珀色按下态、转环全部就位，旧音量的轮询不许把它打回。
   assert.equal(h.el("pb-volume").value, "0");
-  assert.equal(h.el("pb-vol-mute").hidden, false);
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true);
   assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "true");
   assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), true);
   assert.equal(h.run("PB.mutePrev['a::hw:1']"), 60);
@@ -1374,13 +1374,13 @@ test("batch2 mute flips at once, badges the summary and refuses locked paths wit
   assert.equal(h.posts().length, posts, "re-entry while the write is in flight is swallowed");
   h.plays[deviceKey("a")] = h.play({ volume: 60 }); await h.tick();
   assert.equal(h.el("pb-volume").value, "0");
-  assert.equal(h.el("pb-vol-mute").hidden, false);
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true);
   mute.reject(new Error("volume off"));
   await work;
   assert.ok(h.actions.some(a => a[0] === "volume off" && a[1] === "err"));
   assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), false);
   assert.equal(h.el("pb-volume").value, "60");
-  assert.equal(h.el("pb-vol-mute").hidden, true);
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), false);
   assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "false");
   // MQA 锁定：滑杆本就禁用，静音必须给可见的拒绝说法而不是吞掉点击。
   h.override = null;
@@ -3473,7 +3473,8 @@ test("double-clicking the volume icon mutes and restores the previous level", as
   assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 0 && c.body.device_key === key),
     "the first double-click posts a mute through the volume channel");
   assert.equal(muted(), true, "the icon carries the muted state once the level is zero");
-  assert.equal(h.el("pb-vol-btn").title.includes("双击音量图标取消静音"), true, "the icon tooltip flips to the unmute hint");
+  assert.equal(h.el("pb-vol-btn").classList.contains("muted"), true, "the whole button tints amber while muted");
+  assert.equal(h.el("pb-vol-btn").title, "音量 · 双击取消静音", "the tooltip only teaches the unmute gesture, no status caption");
   h.calls.length = 0;
   h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
   await h.tick();

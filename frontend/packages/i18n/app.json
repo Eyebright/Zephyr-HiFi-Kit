@@ -9814,17 +9814,6 @@
     },
     {
       "indent": "  ",
-      "key": "volMutedTitle",
-      "quoted": true,
-      "values": [
-        "已静音，双击音量图标取消静音",
-        "已靜音，雙擊音量圖示取消靜音",
-        "Muted — double-click the volume icon to unmute"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "volMuteHint",
       "quoted": true,
       "values": [
@@ -9836,23 +9825,12 @@
     },
     {
       "indent": "  ",
-      "key": "volMutedBadge",
+      "key": "volUnmuteHint",
       "quoted": true,
       "values": [
-        "已静音",
-        "已靜音",
-        "Muted"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "volMutedPrev",
-      "quoted": true,
-      "values": [
-        "双击恢复至 {n}",
-        "雙擊恢復至 {n}",
-        "Double-click to restore to {n}"
+        "双击取消静音",
+        "雙擊取消靜音",
+        "Double-click to unmute"
       ],
       "sep": ","
     },

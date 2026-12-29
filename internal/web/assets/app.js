@@ -1489,16 +1489,14 @@ async function busyAct(el, fn) {
   el.classList.add("busy"); el.disabled = true;
   try { return await fn(); } finally { el.classList.remove("busy"); el.disabled = wasDisabled; }
 }
-/* 静音回显三件套：徽标、按下态、带恢复目标的提示。音量图标切换仍由各 paint 顺手做，
-   这里只统一 summary 侧的状态呈现（播放条 pb 与播放控制台 ply 共用）。 */
-function paintVolumeMutedState(prefix, muted, prev) {
-  const chip = $("#" + prefix + "-vol-mute");
-  if (chip) chip.hidden = !muted;
+/* 静音回显：音量归零即整钮转琥珀（按下态同步给辅助技术），提示只教操作不播报状态。
+   图标切换仍由各 paint 顺手做，这里统一 summary 侧呈现（播放条 pb 与播放控制台 ply 共用）。 */
+function paintVolumeMutedState(prefix, muted) {
   const btn = $("#" + prefix + "-vol-btn");
   if (!btn) return;
   btn.setAttribute("aria-pressed", muted ? "true" : "false");
   btn.classList.toggle("muted", !!muted);
-  const tip = muted ? appT("volMutedTitle") + (prev ? " · " + appT("volMutedPrev", { n: appN(prev) }) : "") : appT("m163") + " · " + appT("volMuteHint");
+  const tip = appT("m163") + " · " + appT(muted ? "volUnmuteHint" : "volMuteHint");
   if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
 }
 /* 「清空」双击判定窗是否正处于第一下：浮岛渲染据此把按钮点亮成确认色。
@@ -1622,7 +1620,7 @@ function devicePopoverHtml(prefix = "pb") {
   return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" aria-expanded="false" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
 }
 function volumePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" aria-expanded="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span><span class="pb-vol-mute" id="${prefix}-vol-mute" hidden>${appH("volMutedBadge")}</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
+  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" aria-expanded="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
 function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
@@ -1880,7 +1878,7 @@ function paintPlayerBar() {
       const muted = active && !strict && Number(vol.value) === 0;
       const want = icon(muted ? "speakerMute" : "speaker", 16);
       if (volIc.innerHTML !== want) volIc.innerHTML = want;
-      paintVolumeMutedState("pb", muted, PB.mutePrev[key]);
+      paintVolumeMutedState("pb", muted);
     }
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length, playbackTargetStatus(key));
@@ -2120,7 +2118,7 @@ async function hotkeyMute() {
 // 双击音量图标静音/取消静音：与拖动走同一 POST /volume 通道，M 快捷键也收敛到这里。
 // 静音前的音量记在设备键上（PB.mutePrev），恢复兜底 50 与快捷键历史口径一致；
 // 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不开后门，但拒绝要给可见说法；
-// 点击即乐观翻转滑杆，「已静音」徽标与按下态由 paintVolumeMutedState 统一回显。
+// 点击即乐观翻转滑杆，整钮琥珀色与按下态由 paintVolumeMutedState 统一回显。
 async function volumeMuteToggle(prefix) {
   const key = prefix === "ply" ? PLY.deviceKey : PB.deviceKey;
   if (!key) return;

@@ -334,13 +334,13 @@ function paintPlayerLive() {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
     }
-    // 与播放条同一口径：音量归零即换静音图标，徽标/按下态/恢复提示走统一辅助。
+    // 与播放条同一口径：音量归零即换静音图标，整钮琥珀色/按下态走统一辅助。
     const volIc = $("#ply-vol-ic");
     if (volIc) {
       const muted = active && !vol.disabled && Number(vol.value) === 0;
       const want = icon(muted ? "speakerMute" : "speaker", 16);
       if (volIc.innerHTML !== want) volIc.innerHTML = want;
-      paintVolumeMutedState("ply", muted, PB.mutePrev[deviceKey]);
+      paintVolumeMutedState("ply", muted);
     }
   }
   const pp = $("#ply-pp");
