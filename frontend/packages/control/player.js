@@ -300,8 +300,12 @@ function paintPlayerLive() {
   if (hasTrack && t.composer) tags.push(plyTag(I18n.t("features.composers"), t.composer));
   set("#ply-tags", tags.join(""));
   // 连接状态、输出码率与播放状态不再单列：此处只保留格式与异常披露类徽标。
+  // A degraded MQA play (per-device software processing) keeps the MQA mark but
+  // drops the bit-perfect claim — its tooltip states what was given up instead.
   set("#ply-badges",
-    (p.mqa ? " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
+    (p.mqa ? (p.mqa_degraded
+      ? " " + codecMark("mqa", "MQA", appT("mqaDegradedBadge"))
+      : " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn"))) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
     (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
     // T3①: the terminal reopened the same card through ALSA's plug layer after a
@@ -326,9 +330,12 @@ function paintPlayerLive() {
   }
   const vol = $("#ply-volume");
   if (vol) {
-    vol.disabled = !connected || !active || !!(p.mqa || p.dop);
+    // Only the strict paths lock the slider: a degraded MQA session runs on the
+    // software volume chain, exactly like plain PCM.
+    const strict = !!(p.mqa && !p.mqa_degraded) || !!p.dop;
+    vol.disabled = !connected || !active || strict;
     vol.classList.toggle("pending", PLY.volPending > 0);
-    vol.title = (p.mqa || p.dop) ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
+    vol.title = strict ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     const v = p.volume != null ? p.volume : 100;
     if (!PLY.volDrag && !PLY.volPending && document.activeElement !== vol) {
       vol.value = String(v);

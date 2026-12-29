@@ -2519,7 +2519,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.DurationMS, st.Codec, st.Rate, st.OutputRate, st.SourceRate, st.SourceBits, st.BitRate, st.Channels = 0, "", 0, 0, 0, 0, 0, 0
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
 			st.QueueMS, st.HwMS, st.BufferedMS = 0, 0, 0
-			st.Playing, st.MQA, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, 0, false
+			st.Playing, st.MQA, st.MQADegraded, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, false, 0, false
 			st.Seeking = false
 			st.OutputFallback = ""
 			st.PlayError = ""

@@ -2800,17 +2800,25 @@ test("mode icon menu reflects and updates the per-terminal mode; codec badge onl
 // 设备开了「MQA 软件处理」：徽标仍在但说明降级事实，音量滑杆不再锁死。
 test("degraded MQA badge tells the truth and leaves volume adjustable", async t => {
   const h = harness(t);
-  h.nodes = [h.node("a")];
+  await h.live();
   h.plays[deviceKey("a")] = h.play({ mqa: true, mqa_degraded: true });
-  await h.init();
+  await h.tick();
   const badge = h.el("pb-mqa");
   assert.equal(badge.hidden, false);
   assert.match(badge.innerHTML, /MQA/);
   assert.match(badge.title, /软件处理/);
   assert.equal(h.el("pb-volume").disabled, false, "degraded play must leave the volume slider open");
-  h.run("S.play['a::hw:1'] = { ...S.play['a::hw:1'], mqa_degraded: false }; paintPlayerBar()");
+  await h.run("openPlayer('a::hw:1')");
+  await h.tick();
+  assert.equal(h.el("ply-volume").disabled, false, "the full player keeps its slider open for degraded play");
+  assert.match(h.el("ply-badges").innerHTML, /软件处理播放/, "the full player badge tooltip states the degradation");
+  assert.doesNotMatch(h.el("ply-badges").innerHTML, /位完美/, "no bit-perfect claim rides on a degraded stream");
+  h.plays[deviceKey("a")] = h.play({ mqa: true });
+  await h.tick();
   assert.doesNotMatch(badge.title, /软件处理/, "strict badge must not claim degradation");
   assert.equal(h.el("pb-volume").disabled, true, "strict MQA locks the slider again");
+  assert.equal(h.el("ply-volume").disabled, true, "strict MQA locks the full player slider too");
+  assert.match(h.el("ply-badges").innerHTML, /未确认位完美|位完美直通/);
 });
 
 test("plug fallback disclosure surfaces as a player bar badge with device tooltip", async t => {
