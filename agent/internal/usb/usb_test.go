@@ -1,6 +1,7 @@
 package usb
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"strconv"
 	"strings"
@@ -539,4 +540,75 @@ func joinRates(xs []int) string {
 		parts[i] = strconv.Itoa(r)
 	}
 	return strings.Join(parts, " ")
+}
+
+// volumeTriplet encodes one (min, max, res) subrange of a GET_RANGE answer for
+// a 16.16 dB control, header included.
+func volumeTriplet(vals ...int32) []byte {
+	out := []byte{byte(len(vals) * 4), 0}
+	for _, v := range vals {
+		u := uint32(v)
+		out = append(out, byte(u), byte(u>>8), byte(u>>16), byte(u>>24))
+	}
+	return out
+}
+
+func TestVolumeRequestEncoding(t *testing.T) {
+	rq := VolumeRangeRequest(0, 3)
+	// class interface IN, GET_RANGE, control 2 selector RANGE, unit 3 on AC 0.
+	if rq.BMRequestType != 0xa1 || rq.BRequest != 0x02 || rq.WValue != 0x0202 || rq.WIndex != 0x0300 {
+		t.Fatalf("range request: %+v", rq)
+	}
+	sq := VolumeSetRequest(0, 3, -24<<16)
+	// class interface OUT, SET_CUR, control 2 selector CUR, signed 16.16 payload.
+	if sq.BMRequestType != 0x21 || sq.BRequest != 0x01 || sq.WValue != 0x0201 || sq.WIndex != 0x0300 {
+		t.Fatalf("set request: %+v", sq)
+	}
+	data, err := FromHex(sq.Data)
+	if err != nil || len(data) != 4 || int32(binary.LittleEndian.Uint32(data)) != -24<<16 {
+		t.Fatalf("set payload: %x err=%v", data, err)
+	}
+}
+
+func TestDecodeVolumeRange(t *testing.T) {
+	// -48..0 dB, 0.5 dB steps: the shape an XMOS DAC reports.
+	vr, ok := DecodeVolumeRange(volumeTriplet(-48<<16, 0, 1<<15))
+	if !ok || vr.Min != -48 || vr.Max != 0 || vr.Res != 0.5 {
+		t.Fatalf("single subrange: %+v ok=%v", vr, ok)
+	}
+	// Two subranges (a -6 dB/octave gain stage) fold into the outer envelope.
+	trips := [][3]int32{{-48 << 16, -24 << 16, 1 << 15}, {-24 << 16, 6 << 16, 1 << 15}}
+	two := []byte{byte(len(trips) * 12), 0}
+	for _, trip := range trips {
+		for _, v := range trip {
+			u := uint32(v)
+			two = append(two, byte(u), byte(u>>8), byte(u>>16), byte(u>>24))
+		}
+	}
+	if vr, ok := DecodeVolumeRange(two); !ok || vr.Min != -48 || vr.Max != 6 {
+		t.Fatalf("envelope: %+v ok=%v", vr, ok)
+	}
+	// A degenerate zero-travel answer is not a usable volume.
+	if _, ok := DecodeVolumeRange(volumeTriplet(-12<<16, -12<<16, 1<<15)); ok {
+		t.Fatal("zero travel must be rejected")
+	}
+	if _, ok := DecodeVolumeRange([]byte{12, 0}); ok {
+		t.Fatal("truncated answer must be rejected")
+	}
+}
+
+func TestVolumeTo1616(t *testing.T) {
+	vr := VolumeRange{Min: -48, Max: 0, Res: 0.5}
+	if got := VolumeTo1616(vr, 100); got != 0 {
+		t.Fatalf("unity: %d", got)
+	}
+	if got := VolumeTo1616(vr, 0); got != -48<<16 {
+		t.Fatalf("floor: %d", got)
+	}
+	if got := VolumeTo1616(vr, 50); got != -24<<16 {
+		t.Fatalf("middle: %d", got)
+	}
+	if got := VolumeTo1616(vr, -5); got != -48<<16 || VolumeTo1616(vr, 140) != 0 {
+		t.Fatal("positions clamp to the ends")
+	}
 }

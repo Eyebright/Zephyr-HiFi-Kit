@@ -107,6 +107,10 @@ type SetupAck struct {
 	// BitPerfect is set when the sink opened a strict hw path without format
 	// conversion, resampling or software gain.
 	BitPerfect bool `json:"bit_perfect,omitempty"`
+	// HwVolume is set when that strict path also read and armed the DAC's own
+	// master volume: VOLUME frames program the hardware instead of forcing the
+	// server to degrade the session to the software chain.
+	HwVolume bool `json:"hw_volume,omitempty"`
 }
 
 // Play starts or resumes playback, optionally from a sample position.

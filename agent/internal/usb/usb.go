@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -45,6 +46,7 @@ const (
 
 	uac1FreqSel     = 0x01 // UAC1 SAMPLE_FREQ_CONTROL on the endpoint
 	uac2FreqSel     = 0x01 // UAC2_CS_CONTROL_SAM_FREQ on the clock source
+	uac2VolSel      = 0x02 // UAC2_CS_CONTROL_MASTER_VOLUME in a feature unit
 	uac2ValidateAlt = 0x02 // UAC2_AS_CONTROL_VALID_ALTERNATE_SETTINGS
 	rangeProbeLen   = 512  // GET_RANGE buffer; enough for 42 subranges
 )
@@ -871,6 +873,94 @@ func DecodeRates(payload []byte) ([]int, error) {
 	sort.Ints(out)
 	return dedupe(out), nil
 }
+
+// VolumeRange is the master-volume travel a feature unit reports through
+// GET_RANGE, in dB. Min is the quietest position the DAC offers, Max the
+// loudest (usually 0 dBFS, occasionally a boost).
+type VolumeRange struct {
+	Min, Max, Res float64
+}
+
+// VolumeRangeRequest reads the 16.16 dB subrange table of a feature-unit
+// master volume: the VOLUME control number in the high byte of wValue, the
+// unit id and AudioControl interface packed into wIndex, mirroring how the
+// clock-source rate table is fetched.
+func VolumeRangeRequest(acInterface, unitID int) Request {
+	return Request{
+		Label:         "volume-range",
+		BMRequestType: dirIn | typeClass | rcptInterface,
+		BRequest:      reqGetRange,
+		WValue:        uac2VolSel<<8 | 0x02, // control 2, RANGE selector
+		WIndex:        unitID<<8 | acInterface,
+		ExpectLen:     2 + 12*8,
+	}
+}
+
+// VolumeSetRequest drives the master volume to a 16.16 fixed-point dB value.
+func VolumeSetRequest(acInterface, unitID int, value1616 int32) Request {
+	data := make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, uint32(value1616))
+	return Request{
+		Label:         "set-volume",
+		BMRequestType: typeClass | rcptInterface,
+		BRequest:      reqSetCur,
+		WValue:        uac2VolSel<<8 | 0x01, // control 2, CUR selector
+		WIndex:        unitID<<8 | acInterface,
+		Data:          hex.EncodeToString(data),
+	}
+}
+
+// DecodeVolumeRange reads a GET_RANGE answer for the master volume. The block
+// is the same shape DecodeRates consumes (u16 length header, then 12-byte
+// min/max/res triples) with the values read as signed 16.16 dB instead of Hz.
+// Subranges are rare but real (a DAC splitting two gain stages); the usable
+// answer here is the outer envelope.
+func DecodeVolumeRange(payload []byte) (VolumeRange, bool) {
+	if len(payload) < 14 {
+		return VolumeRange{}, false
+	}
+	num := int(le16(payload, 0)) / 12
+	if 2+12*num > len(payload) {
+		num = (len(payload) - 2) / 12
+	}
+	if num < 1 {
+		return VolumeRange{}, false
+	}
+	var vr VolumeRange
+	for i := 0; i < num; i++ {
+		off := 2 + 12*i
+		lo, hi := db1616(int32(le32(payload, off))), db1616(int32(le32(payload, off+4)))
+		if i == 0 {
+			vr = VolumeRange{Min: lo, Max: hi, Res: db1616(int32(le32(payload, off+8)))}
+			continue
+		}
+		if lo < vr.Min {
+			vr.Min = lo
+		}
+		if hi > vr.Max {
+			vr.Max = hi
+		}
+	}
+	if vr.Max < vr.Min {
+		vr.Min, vr.Max = vr.Max, vr.Min
+	}
+	return vr, vr.Max > vr.Min
+}
+
+// VolumeTo1616 maps a 0..100 console position onto the dB travel: linear in dB,
+// which is the hardware convention (every dB step is the same control value),
+// and endpoints outside the range clamp to its ends.
+func VolumeTo1616(vr VolumeRange, percent int) int32 {
+	f := vr.Max
+	if percent <= 0 {
+		f = vr.Min
+	} else if percent < 100 {
+		f = vr.Min + (vr.Max-vr.Min)*float64(percent)/100
+	}
+	return int32(math.Round(f * 65536))
+}
+
+func db1616(v int32) float64 { return float64(v) / 65536.0 }
 
 // FromHex accepts descriptor blobs as they cross the JNI boundary, ignoring the
 // separators a UI may have added.

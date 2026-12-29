@@ -90,12 +90,31 @@ var (
 	// _IOR like SUBMITURB despite the argument flowing user→kernel, and
 	// usbdev_do_ioctl matches the whole command word.
 	SetInterface = ioc(iocRead, 4, 2*unsafe.Sizeof(int32(0)))
+	// Control is USBDEVFS_CONTROL, an _IOWR of struct usbdevfs_control
+	// {u8,u8,u16,u16,u16,ptr,u32}: the kernel replays a setup packet and the
+	// optional data phase on the handle's device, which is how a userspace
+	// driver pokes a DAC the kernel sound driver never claimed.
+	Control        = ioc(iocRead|iocWrite, 0, unsafe.Sizeof(ControlRequest{}))
 	Capabilities   = ioc(iocRead, 26, unsafe.Sizeof(uint32(0)))
 	GetSpeed       = ioc(0, 31, 0)
 )
 
 // SizeofUrb is the offset at which the inline packet descriptors begin.
 const SizeofUrb = unsafe.Sizeof(Urb{})
+
+// ControlRequest is struct usbdevfs_control. Go's natural alignment matches the
+// kernel layout: the two-byte wLength ends on an eight-byte boundary, so the
+// data pointer needs no explicit padding, and the struct is 24 bytes — the size
+// the ioctl command word encodes.
+type ControlRequest struct {
+	BMRequestType byte
+	BRequest      byte
+	WValue        uint16
+	WIndex        uint16
+	WLength       uint16
+	Data          uintptr
+	Timeout       uint32
+}
 
 // SizeofPacket is the stride of the inline descriptor array.
 const SizeofPacket = unsafe.Sizeof(PacketDesc{})

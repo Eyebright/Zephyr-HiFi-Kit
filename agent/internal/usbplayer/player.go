@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hifihub/agent/internal/player"
+	"hifihub/agent/internal/usb"
 	"hifihub/agent/internal/usbfs"
 	"hifihub/zat"
 )
@@ -52,6 +53,13 @@ type Player struct {
 	perfect   bool
 	detail    string
 	written   atomic.Int64
+
+	// Hardware volume state: the feature unit found by the open-time GET_RANGE
+	// probe, kept so VOLUME frames can SET_CUR without touching soft gain.
+	volUnit  int
+	volIface int
+	volRange usb.VolumeRange
+	hwVol    bool
 }
 
 func New(provider Provider, device string) *Player {
@@ -83,9 +91,10 @@ func (p *Player) open(req Request) error {
 		return fmt.Errorf("usbplayer: invalid PCM format %s/%d Hz/%d ch", req.Format, req.Rate, req.Channels)
 	}
 	advertised, formats, dop := false, []zat.Format(nil), false
+	var volDevice Device
 	for _, dev := range p.provider.Devices() {
 		if dev.ID == req.Device {
-			advertised, formats, dop = true, dev.Formats, dev.DoP
+			advertised, formats, dop, volDevice = true, dev.Formats, dev.DoP, dev
 			break
 		}
 	}
@@ -150,10 +159,35 @@ func (p *Player) open(req Request) error {
 		_ = p.provider.Close()
 		return errors.New("usbplayer: host did not confirm a bit-perfect DoP path")
 	}
+	// A writable feature-unit master turns this stream into a hardware-volume
+	// one: read the dB travel over the raw fd the kernel handed us. Failure is
+	// not fatal — the player simply never claims hardware volume and the
+	// server keeps its software-degrade policy.
+	var volRange usb.VolumeRange
+	hwVol := false
+	if volDevice.HwVolume && volDevice.VolumeUnit > 0 {
+		if ctl, ok := tr.(controlTransport); ok {
+			rq := usb.VolumeRangeRequest(volDevice.VolumeIface, volDevice.VolumeUnit)
+			payload, err := ctl.Control(rq.BMRequestType, rq.BRequest, uint16(rq.WValue), uint16(rq.WIndex), nil, rq.ExpectLen)
+			vr, ok := usb.DecodeVolumeRange(payload)
+			if err == nil && ok {
+				volRange, hwVol = vr, true
+			}
+		}
+	}
+	if hwVol {
+		// Start at the top of the travel; a session below unity gets its
+		// VOLUME frame right after SETUP_ACK, and one at unity must not
+		// inherit the DAC's previous position.
+		if err := setVolume(tr, volDevice.VolumeIface, volDevice.VolumeUnit, volRange, 100); err != nil {
+			hwVol = false
+		}
+	}
 	p.mu.Lock()
 	p.format, p.srcFormat, p.rate, p.channels = req.Format, src, req.Rate, req.Channels
 	p.geometry, p.endpoint, p.fbEP, p.transport = g, byte(res.Endpoint), byte(res.FeedbackEndpoint), tr
 	p.perfect, p.detail = res.BitPerfect, res.Detail
+	p.volUnit, p.volIface, p.volRange, p.hwVol = volDevice.VolumeUnit, volDevice.VolumeIface, volRange, hwVol
 	p.chunks = make(chan []byte, pcmQueueChunks)
 	p.cancel = make(chan struct{})
 	p.done = make(chan struct{})
@@ -166,6 +200,48 @@ func (p *Player) open(req Request) error {
 }
 
 const pcmQueueChunks = 8
+
+// controlTransport is the raw control transfer of a usbfs handle: UAC2 volume
+// requests the Java USB API cannot reach once the stream is claimed.
+type controlTransport interface {
+	Control(bmRequestType, bRequest byte, wValue, wIndex uint16, data []byte, expectLen int) ([]byte, error)
+}
+
+// setVolume programs a DAC master volume to one console position over the
+// opened handle, linear-in-dB across the range read at open.
+func setVolume(tr Transport, acInterface, unitID int, vr usb.VolumeRange, percent int) error {
+	ctl, ok := tr.(controlTransport)
+	if !ok {
+		return errors.New("usbplayer: transport cannot send control transfers")
+	}
+	rq := usb.VolumeSetRequest(acInterface, unitID, usb.VolumeTo1616(vr, percent))
+	data, err := usb.FromHex(rq.Data)
+	if err != nil {
+		return err
+	}
+	_, err = ctl.Control(rq.BMRequestType, rq.BRequest, uint16(rq.WValue), uint16(rq.WIndex), data, rq.ExpectLen)
+	return err
+}
+
+// HardwareVolume reports whether the opened stream owns a DAC master volume
+// that SetHardwareVolume can drive.
+func (p *Player) HardwareVolume() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.hwVol && p.transport != nil
+}
+
+// SetHardwareVolume moves the DAC's own master volume to a 0..100 position
+// while the stream is open, leaving the soft-gain path untouched.
+func (p *Player) SetHardwareVolume(percent int) error {
+	p.mu.RLock()
+	tr, hwVol, iface, unit, vr := p.transport, p.hwVol, p.volIface, p.volUnit, p.volRange
+	p.mu.RUnlock()
+	if tr == nil || !hwVol {
+		return errors.New("usbplayer: stream has no hardware volume")
+	}
+	return setVolume(tr, iface, unit, vr, percent)
+}
 
 // openFailed reports an after-claim open error through the note channel:
 // these errors make the ZAT session fall back to the shared HAL without any

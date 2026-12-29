@@ -163,3 +163,19 @@ func TestAbandonWithoutTransfers(t *testing.T) {
 		t.Errorf("Reap returned %v rather than the device error", err)
 	}
 }
+
+func TestControlRejectsInvalidFd(t *testing.T) {
+	// A dead handle must answer with the ioctl error, not a nil-data success:
+	// the volume probe treats the error as "no hardware volume" and the
+	// session keeps the software chain.
+	h := &Handle{fd: -1, live: map[uintptr]*Transfer{}}
+	if _, err := h.Control(0xa1, 0x02, 0x0202, 0x0300, nil, 12); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("Control on a dead fd = %v, want EBADF", err)
+	}
+	if err := func() error {
+		_, err := h.Control(0x21, 0x01, 0x0201, 0x0300, []byte{0, 0, 0, 0}, 0)
+		return err
+	}(); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("OUT Control on a dead fd = %v, want EBADF", err)
+	}
+}

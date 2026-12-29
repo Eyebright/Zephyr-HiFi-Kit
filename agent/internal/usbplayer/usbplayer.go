@@ -11,6 +11,12 @@ type Device struct {
 	MaxChannels int          `json:"max_channels"`
 	DoP         bool         `json:"dop"`
 	MQA         bool         `json:"mqa"`
+	// HwVolume marks a UAC2 feature unit whose master volume is writable: the
+	// player programs the DAC through SET_CUR instead of asking for soft volume.
+	// VolumeUnit and VolumeIface locate that control for the GET_RANGE probe.
+	HwVolume    bool `json:"hw_volume,omitempty"`
+	VolumeUnit  int  `json:"volume_unit,omitempty"`
+	VolumeIface int  `json:"volume_iface,omitempty"`
 }
 
 // Request asks the Android USB host to claim and configure one output.

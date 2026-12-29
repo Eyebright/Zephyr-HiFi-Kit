@@ -385,6 +385,44 @@ func (h *Handle) ioctl(request, arg uintptr) error {
 	return errno
 }
 
+// Control runs a class or vendor control transfer through USBDEVFS_CONTROL, the
+// way the Java USB host API pokes a claimed DAC from userspace: bit 7 of
+// bmRequestType picks the direction — an OUT request sends data, an IN request
+// answers with at most expectLen bytes. It returns the bytes actually moved.
+func (h *Handle) Control(bmRequestType, bRequest byte, wValue, wIndex uint16, data []byte, expectLen int) ([]byte, error) {
+	out := bmRequestType&0x80 == 0
+	buf, n := data, len(data)
+	if !out {
+		buf = make([]byte, expectLen)
+		n = expectLen
+	}
+	req := ControlRequest{
+		BMRequestType: bmRequestType,
+		BRequest:      bRequest,
+		WValue:        wValue,
+		WIndex:        wIndex,
+		WLength:       uint16(n),
+		Timeout:       1000,
+	}
+	if len(buf) > 0 {
+		req.Data = uintptr(unsafe.Pointer(&buf[0]))
+	}
+	r1, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(h.fd), Control, uintptr(unsafe.Pointer(&req)))
+	runtime.KeepAlive(h)
+	runtime.KeepAlive(buf)
+	runtime.KeepAlive(req)
+	if errno != 0 {
+		return nil, errno
+	}
+	if out {
+		return nil, nil
+	}
+	if int(r1) > len(buf) {
+		return buf, nil
+	}
+	return buf[:r1], nil
+}
+
 // SetInterface moves the claimed interface to an alternate setting through
 // the dedicated usbfs ioctl. It, unlike a raw control SET_INTERFACE, also
 // updates the kernel's alternate-setting record: isochronous submits look
