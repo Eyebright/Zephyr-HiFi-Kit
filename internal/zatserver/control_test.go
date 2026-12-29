@@ -582,7 +582,7 @@ func TestMQAPlaybackStrictPath(t *testing.T) {
 	}
 	ready := make(chan struct{}, 1)
 	events := make(chan ctrlEvent, 512)
-	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true, persistent: true}, ready, events)
 	<-ready
 
 	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
@@ -597,9 +597,19 @@ func TestMQAPlaybackStrictPath(t *testing.T) {
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
 		return st.MQA && st.BitPerfect && st.MQACapable
 	}, "mqa/bitperfect")
-	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrMQALocked) {
-		t.Fatalf("SetVolume during MQA = %v want ErrMQALocked", err)
+	// Bit-perfect no longer locks the slider: moving the volume off unity takes
+	// this play off the passthrough (after the drag debounce) and renegotiates
+	// it as degraded PCM, which the same terminal then scales in software.
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatalf("SetVolume during MQA = %v want unlocked", err)
 	}
+	su2 := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	if su2.setup.MQA {
+		t.Fatalf("degrade restart still requests the strict path: %+v", su2.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.MQADegraded && st.Volume == 40 && !st.BitPerfect
+	}, "mqa degraded after volume")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
@@ -650,6 +660,51 @@ func TestMQADegradedPlayback(t *testing.T) {
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
 		return st.Volume == 40 && !st.BitPerfect
 	}, "volume 40 / bit-perfect off")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// TestEQEnableDegradesStrictMQA covers the other half of the unlock: turning the
+// EQ on during a strict MQA play moves that track to the software chain too —
+// an enabled curve that the passthrough would silently bypass is a lock by
+// another name. Unity volume keeps the claim, so the badge has to fall to
+// not-bit-perfect through the dspApplied leg of the verdict.
+func TestEQEnableDegradesStrictMQA(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-mqa-eq", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("SETUP did not request MQA: %+v", su.setup)
+	}
+	if err := h.srv.SetDeviceDSP(nodeID, nodeID+"::hw:0,0", dsp.Config{Enabled: true, Preset: "flat"}); err != nil {
+		t.Fatalf("SetDeviceDSP: %v", err)
+	}
+	su2 := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	if su2.setup.MQA {
+		t.Fatalf("EQ enable restart still requests the strict path: %+v", su2.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.MQADegraded && st.Volume == 100 && !st.BitPerfect
+	}, "mqa degraded after EQ enable")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +803,7 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	}
 	ready := make(chan struct{}, 1)
 	events := make(chan ctrlEvent, 512)
-	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, DoP: true, ALSADevices: []string{device}, ALSADeviceInfo: []zat.ALSADevice{{HW: device, Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, DoP: true, ALSADevices: []string{device}, ALSADeviceInfo: []zat.ALSADevice{{HW: device, Name: "Test DAC"}}}, bitPerfect: true, persistent: true}, ready, events)
 	<-ready
 	if _, err := h.srv.StartPlay(context.Background(), nodeID, tracks[0].ID); err != nil {
 		t.Fatalf("StartPlay: %v", err)
@@ -762,9 +817,22 @@ func testDSDDoPStrictPath(t *testing.T, device string) {
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
 		return st.DoP && st.DSDRate == 2822400 && st.BitPerfect && st.DoPCapable
 	}, "DoP status")
-	if err := h.srv.SetVolume(nodeID, 40); !errors.Is(err, ErrDoPLocked) {
-		t.Fatalf("SetVolume during DoP = %v want ErrDoPLocked", err)
+	// The DoP lock is gone the same way: turning the volume down re-negotiates
+	// the track as server-side converted PCM, honest about losing DSD. That
+	// half needs the ffmpeg conversion seam, so hosts without it stop here.
+	if !decode.FFmpegAvailable() {
+		t.Skip("this host has no ffmpeg; DoP degrade converts through it")
 	}
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatalf("SetVolume during DoP = %v want unlocked", err)
+	}
+	su2 := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	if su2.setup.DoP {
+		t.Fatalf("degrade restart still requests DoP: %+v", su2.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.Converted && !st.DoP && st.Volume == 40 && !st.BitPerfect
+	}, "DoP converted after volume")
 	_ = h.srv.Stop(nodeID)
 }
 

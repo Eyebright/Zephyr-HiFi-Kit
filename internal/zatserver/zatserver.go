@@ -156,14 +156,10 @@ var (
 	ErrMQACapability = errors.New("终端版本不支持 MQA 位完美输出，请先升级终端")
 	// ErrMQADevice is returned when the chosen output device converts audio.
 	ErrMQADevice = errors.New("MQA 位完美输出要求直连 hw: 设备")
-	// ErrMQALocked is returned when volume changes would alter MQA bits.
-	ErrMQALocked = errors.New("MQA 位完美播放已锁定软件音量")
 	// ErrDoPCapability is returned when the terminal cannot carry DoP.
 	ErrDoPCapability = errors.New("终端版本不支持 DSD DoP 直通，请先升级终端")
 	// ErrDoPDevice is returned when the output device would convert DoP PCM.
 	ErrDoPDevice = errors.New("DSD 位完美输出要求直连 hw: 或已确认的 USB DAC")
-	// ErrDoPLocked is returned when volume changes would alter DoP bits.
-	ErrDoPLocked = errors.New("DSD 位完美播放已锁定软件音量")
 	// ErrLocalBitPerfect is returned because the Windows PCM sink has no MQA/DoP path.
 	ErrLocalBitPerfect = errors.New("服务端本机输出不支持 MQA/DSD 位完美直通")
 )
@@ -521,10 +517,18 @@ type endpoint struct {
 	dsdRate     int
 	converted   bool
 	bitPerfect  bool
-	outputRate  int
+	// dspApplied records that the live session's stream really runs through the
+	// EQ engine. A strict passthrough never does; a software-path session with an
+	// enabled curve does even at unity gain, which voids the bit-perfect claim.
+	dspApplied bool
+	outputRate int
 	// outputFallback names the ALSA plug device the terminal reopened after a
 	// strict hw direct-out failed (T3① disclosure; empty when never applicable).
 	outputFallback string
+	// degrade is the pending software-degrade restart armed when a listener moves
+	// the volume or enables EQ on a live strict session. One timer per endpoint,
+	// re-armed by each slider tick, so a drag costs a single renegotiation.
+	degrade *time.Timer
 }
 
 // playState is one active push-playback stream.
@@ -1154,7 +1158,7 @@ func (s *Server) startPlayDevice(ctx context.Context, nodeID, trackID, deviceKey
 
 func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool) (string, error) {
 	if startMS != 0 || paused {
-		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
+		return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false, false)
 	}
 	key := nodeID + "\x00" + deviceKey + "\x00" + trackID
 	s.flightMu.Lock()
@@ -1181,8 +1185,19 @@ func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, devic
 		s.flightMu.Unlock()
 		close(call.done)
 	}()
-	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false)
+	call.sessionID, call.err = s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, resumeFallback, false, false)
 	return call.sessionID, call.err
+}
+
+// startPlayDegrade restarts a live strict (bit-perfect MQA/DoP) session on the
+// software path: same track, same device, resumed from the terminal's current
+// position, but negotiated as plain PCM so the volume the listener just moved
+// and the EQ curve they just enabled actually reach the DAC. The bit-perfect
+// badge drops with the passthrough; the next play starts strict again unless
+// the device settings say otherwise. Called from the debounce timer armed by
+// SetVolume/SetDeviceDSP, never from a request.
+func (s *Server) startPlayDegrade(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
+	return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, true, false, true)
 }
 
 // startPlayDeviceSync negotiates with the terminal before it returns, the way
@@ -1191,10 +1206,10 @@ func (s *Server) startPlayDeviceFull(ctx context.Context, nodeID, trackID, devic
 // target's SETUP was accepted, and a status poll arriving later cannot undo a
 // transfer already reported as successful.
 func (s *Server) startPlayDeviceSync(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool) (string, error) {
-	return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, false, true)
+	return s.startPlayDeviceOnce(ctx, nodeID, trackID, deviceKey, startMS, paused, false, true, false)
 }
 
-func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool, awaitTail bool) (sessionID string, err error) {
+func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, deviceKey string, startMS uint64, paused bool, resumeFallback bool, awaitTail bool, software bool) (sessionID string, err error) {
 	// T8 start-of-play instrumentation: t0 is the moment the server takes the
 	// request. The timeline is only committed once every milestone is seen, so
 	// aborted or superseded plays never enter the histograms.
@@ -1292,9 +1307,15 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
 	// opt-in per device for confirmed DoP-capable DACs.
 	earlyConverted := false
+	// Bit-perfect no longer wins over the device's own settings: an output that
+	// is dialled below unity gain or carries an enabled EQ curve starts on the
+	// software chain right away, so the volume and the curve are true from the
+	// first sample. At 100 with EQ off the untouched passthrough still negotiates.
+	swEq := s.deviceDSPEnabled(target.DeviceKey)
+	swGain := software || s.deviceVolume(nodeID, target.HW) != 100 || swEq
 	// bitstreamTarget is the contract a surround disc ends up served at, empty otherwise.
 	var bitstreamTarget decode.PCMFormat
-	if dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
+	if dop && (swGain || s.deviceDSDMode(nodeID, target.HW) != "dop") {
 		want := negotiatePCM(decode.PCMFormat{Format: zat.S24LE, Rate: dec.Format().Rate, Channels: dec.Format().Channels}, caps)
 		dec.Close()
 		nd, ferr := openConvertedWindow(sourcePath, want.Format, want.Rate, want.Channels, track.CueStart, track.CueEnd, track.DurationMS)
@@ -1309,7 +1330,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// and every strict-path rule below treats it as plain PCM. The DAC's unfold
 	// and auth cannot survive software gain or filtering, so the honest price of
 	// a live volume slider here is an unauthenticated, unfolded stream.
-	mqaDegraded := track.MQA && s.deviceMQASoftware(nodeID, target.HW)
+	mqaDegraded := track.MQA && (swGain || s.deviceMQASoftware(nodeID, target.HW))
 	if !dop && (!track.MQA || mqaDegraded) {
 		want := negotiatePCM(format, caps)
 		if want != format {
@@ -1690,6 +1711,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.dsdRate = dsdRate
 		e.converted = ps.converted
 		e.bitPerfect = ps.bitPerfect
+		e.dspApplied = !ps.mqa && !dop && swEq
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		s.syncNodePlayingLocked(e)
 		e.mu.Unlock()
@@ -1870,6 +1892,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.dsdRate = 0
 		e.converted = false
 		e.bitPerfect = false
+		e.dspApplied = false
 		e.outputRate = 0
 		e.outputFallback = ""
 		s.syncNodePlayingLocked(e)
@@ -2394,17 +2417,25 @@ func (s *Server) SetVolumeDevice(nodeID, deviceKey string, volume int) error {
 	}
 	e.mu.Lock()
 	active := e.play != nil && e.play.deviceKey == target.DeviceKey
-	if active && e.play.mqa {
-		e.mu.Unlock()
-		return ErrMQALocked
-	}
-	if active && e.play.dop {
-		e.mu.Unlock()
-		return ErrDoPLocked
-	}
+	strict := active && (e.play.mqa || e.play.dop)
 	if err := s.nodes.SetDeviceVolume(nodeID, target.HW, volume); err != nil {
 		e.mu.Unlock()
 		return err
+	}
+	if active && strict {
+		// The terminal's passthrough path ignores soft volume, so the value is
+		// kept for the next play and this session is renegotiated on the
+		// software chain instead of being silently lied to. Back at unity gain
+		// there is nothing to apply, so the pending restart is withdrawn.
+		if e.degrade != nil {
+			e.degrade.Stop()
+			e.degrade = nil
+		}
+		if volume != 100 {
+			s.scheduleSoftwareDegrade(e, target)
+		}
+		e.mu.Unlock()
+		return nil
 	}
 	sid := ""
 	if active {
@@ -2418,6 +2449,44 @@ func (s *Server) SetVolumeDevice(nodeID, deviceKey string, volume int) error {
 		return nil
 	}
 	return e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: volume})
+}
+
+// softwareDegradeWindow coalesces a volume drag or an EQ slider sweep into one
+// renegotiation: the timer is re-armed on every request and only the settled
+// value restarts the session.
+const softwareDegradeWindow = 350 * time.Millisecond
+
+// scheduleSoftwareDegrade arms (or re-arms) the restart of a live strict session
+// onto the software chain. Caller holds e.mu. The restart is conditional when it
+// fires: whatever session is still live is re-checked, so a track change or stop
+// that beat the timer needs no cancellation.
+func (s *Server) scheduleSoftwareDegrade(e *endpoint, target playbackTarget) {
+	if e.degrade != nil {
+		e.degrade.Stop()
+	}
+	e.degrade = time.AfterFunc(softwareDegradeWindow, func() {
+		e.mu.Lock()
+		e.degrade = nil
+		ps := e.play
+		var trackID string
+		var startMS uint64
+		restart := false
+		paused := e.state == zat.StatePaused
+		if ps != nil && ps.deviceKey == target.DeviceKey && (ps.mqa || ps.dop) {
+			restart = true
+			trackID = ps.trackID
+			if ps.rate > 0 {
+				startMS = e.pts * 1000 / uint64(ps.rate)
+			}
+		}
+		e.mu.Unlock()
+		if !restart {
+			return
+		}
+		if _, err := s.startPlayDegrade(context.Background(), e.nodeID, trackID, target.DeviceKey, startMS, paused); err != nil {
+			slog.Warn("zat software degrade", "node", e.nodeID, "track", trackID, "err", err)
+		}
+	})
 }
 
 // Status reports the live playback state of a terminal.
@@ -2485,7 +2554,10 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	// turn-down multiplies samples on the agent, which voids it. Strict
 	// MQA/DoP streams bypass the soft volume, so their verdict stands
 	// regardless — a degraded MQA session is on the soft path and does not.
-	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || e.volume == 100)
+	// e.dspApplied covers the remaining case: the engine is rewriting the
+	// frames server-side even at unity gain, so the bits are no longer the
+	// recording's.
+	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || (e.volume == 100 && !e.dspApplied))
 	st.MQACapable = e.caps.MQA
 	st.DoP = e.dop
 	st.DSDRate = e.dsdRate

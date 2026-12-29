@@ -742,14 +742,10 @@ func serviceErrorCode(err error, fallback string) string {
 		return "mqa_unsupported"
 	case errors.Is(err, zatserver.ErrMQADevice):
 		return "mqa_device_requires_hw"
-	case errors.Is(err, zatserver.ErrMQALocked):
-		return "mqa_volume_locked"
 	case errors.Is(err, zatserver.ErrDoPCapability):
 		return "dop_unsupported"
 	case errors.Is(err, zatserver.ErrDoPDevice):
 		return "dop_device_requires_hw"
-	case errors.Is(err, zatserver.ErrDoPLocked):
-		return "dop_volume_locked"
 	case errors.Is(err, zatserver.ErrDTSNoFFmpeg):
 		// A DTS disc has no pure-Go decoder in this build: ffmpeg is not a preference, it is
 		// the only thing that reads the format. Naming it beats "decode failed", which leaves

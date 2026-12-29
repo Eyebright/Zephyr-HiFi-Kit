@@ -56,8 +56,17 @@ func (s *Server) saveDeviceDSP(deviceKey string, cfg dsp.Config) error {
 	return err
 }
 
-// DeviceDSP returns a device's remembered EQ plus whether a live bit-perfect
-// session currently forces it to bypass.
+// deviceDSPEnabled reports whether the device's remembered curve is switched on.
+// An enabled curve means the bits leave the server changed, so a bit-perfect
+// negotiation on that device is pointless from the start.
+func (s *Server) deviceDSPEnabled(deviceKey string) bool {
+	cfg, err := s.loadDeviceDSP(deviceKey)
+	return err == nil && cfg.Enabled
+}
+
+// DeviceDSP returns a device's remembered EQ. The second value is the legacy
+// bit-perfect bypass flag: with volume and EQ no longer locked on a strict
+// session (touching either degrades the play instead), it is always false.
 func (s *Server) DeviceDSP(nodeID, deviceKey string) (dsp.Config, bool, error) {
 	target, err := parseDeviceKey(nodeID, deviceKey)
 	if err != nil {
@@ -70,13 +79,7 @@ func (s *Server) DeviceDSP(nodeID, deviceKey string) (dsp.Config, bool, error) {
 	// A saved preset can be deleted while a device still names it. The curve stays — it is the
 	// device's own — but the label has to fall back, or the console shows nothing selected.
 	cfg.Preset = s.presetLabel(cfg.Preset)
-	bypass := false
-	if _, ps, perr := s.activePlay(nodeID, target.DeviceKey); perr == nil && ps != nil {
-		ps.mu.Lock()
-		bypass = ps.mqa || ps.dop
-		ps.mu.Unlock()
-	}
-	return cfg, bypass, nil
+	return cfg, false, nil
 }
 
 // SetDeviceDSP persists a device's EQ and hot-updates a live session on that device.
@@ -92,12 +95,30 @@ func (s *Server) SetDeviceDSP(nodeID, deviceKey string, cfg dsp.Config) error {
 	if err := s.saveDeviceDSP(target.DeviceKey, cfg); err != nil {
 		return err
 	}
-	if _, ps, perr := s.activePlay(nodeID, target.DeviceKey); perr == nil && ps != nil {
+	if e, ps, perr := s.activePlay(nodeID, target.DeviceKey); perr == nil && ps != nil {
 		ps.mu.Lock()
+		strict := ps.mqa || ps.dop
 		if ps.dsp != nil {
-			ps.dsp.Reconfigure(cfg, ps.rate, ps.mqa || ps.dop)
+			ps.dsp.Reconfigure(cfg, ps.rate, strict)
 		}
 		ps.mu.Unlock()
+		if strict {
+			// A strict stream carries untouched bits; enabling the curve means
+			// the listener wants it heard, so the session renegotiates onto the
+			// software chain (debounced with any volume moves). Turning it off
+			// changes nothing audible and leaves the passthrough alone.
+			if cfg.Enabled {
+				e.mu.Lock()
+				s.scheduleSoftwareDegrade(e, target)
+				e.mu.Unlock()
+			}
+		} else {
+			e.mu.Lock()
+			if e.play == ps {
+				e.dspApplied = cfg.Enabled
+			}
+			e.mu.Unlock()
+		}
 	}
 	return nil
 }

@@ -1133,15 +1133,6 @@
     },
     {
       "indent": "  ",
-      "key": "mqa_volume_locked",
-      "values": [
-        "MQA 位完美播放期间软件音量已锁定为 100%，请在 DAC 上调节音量。",
-        "MQA 位完美播放期間軟體音量已鎖定為 100%，請在 DAC 上調整音量。",
-        "Software volume is locked at 100% during bit-perfect MQA playback. Adjust volume on the DAC."
-      ]
-    },
-    {
-      "indent": "  ",
       "key": "dop_unsupported",
       "values": [
         "终端版本不支持 DSD DoP 直通，请先升级终端。",
@@ -1156,15 +1147,6 @@
         "DSD DoP 需要直连 hw: 设备，请选择 DAC 的 hw 设备。",
         "DSD DoP 需要直連 hw: 裝置，請選擇 DAC 的 hw 裝置。",
         "DSD DoP needs a direct hw: device. Select the DAC's hw device."
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "dop_volume_locked",
-      "values": [
-        "DSD 位完美播放期间软件音量已锁定为 100%，请在 DAC 上调节音量。",
-        "DSD 位完美播放期間軟體音量已鎖定為 100%，請在 DAC 上調整音量。",
-        "Software volume is locked at 100% during bit-perfect DSD playback. Adjust volume on the DAC."
       ]
     },
     {
