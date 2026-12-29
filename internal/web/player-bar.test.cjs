@@ -1358,7 +1358,7 @@ test("batch1 keyboard and console slider writes hold their value until the serve
   assert.equal(slider.classList.contains("pending"), false);
 });
 
-test("batch2 mute flips at once, tints the whole button and refuses locked paths with a reason", async t => {
+test("batch2 mute flips at once, tints the whole button and only refuses when idle", async t => {
   const h = harness(t); await h.live();
   const mute = deferred();
   h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return mute.promise; };
@@ -1382,13 +1382,14 @@ test("batch2 mute flips at once, tints the whole button and refuses locked paths
   assert.equal(h.el("pb-volume").value, "60");
   assert.equal(h.el("pb-vol-btn").classList.contains("muted"), false);
   assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "false");
-  // MQA 锁定：滑杆本就禁用，静音必须给可见的拒绝说法而不是吞掉点击。
+  // 位完美不再冻结静音：strict MQA 播放时双击照常写音量，本曲改走软件链，滑杆可用。
   h.override = null;
   h.plays[deviceKey("a")] = h.play({ mqa: true }); await h.tick();
+  assert.equal(h.el("pb-volume").disabled, false, "a strict play leaves the slider open");
   h.calls.length = 0; h.actions.length = 0;
   await h.run("volumeMuteToggle('pb')");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('volLockedToast')"), "warn"]);
-  assert.equal(h.posts().length, 0);
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 0),
+    "mute posts through the volume channel even on a strict play");
 });
 
 test("batch2 the clear button arms visibly then collapses the queue before the reply", async t => {
@@ -2816,8 +2817,8 @@ test("degraded MQA badge tells the truth and leaves volume adjustable", async t 
   h.plays[deviceKey("a")] = h.play({ mqa: true });
   await h.tick();
   assert.doesNotMatch(badge.title, /软件处理/, "strict badge must not claim degradation");
-  assert.equal(h.el("pb-volume").disabled, true, "strict MQA locks the slider again");
-  assert.equal(h.el("ply-volume").disabled, true, "strict MQA locks the full player slider too");
+  assert.equal(h.el("pb-volume").disabled, false, "a strict play no longer freezes the slider; the server degrades on change");
+  assert.equal(h.el("ply-volume").disabled, false, "and the full player keeps its slider open too");
   assert.match(h.el("ply-badges").innerHTML, /未确认位完美|位完美直通/);
 });
 
@@ -3499,12 +3500,13 @@ test("double-clicking the volume icon mutes and restores the previous level", as
   await h.tick();
   assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 70),
     "the second double-click restores the pre-mute level, not the fallback");
-  // 音量被 MQA 锁定（滑杆 disabled）时静音不提供，双击不产生任何写。
+  // 位完美不再冻结静音：strict MQA 播放时双击照常静音，本曲改走软件链。
   h.plays[key] = h.play({ volume: 70, mqa: true }); await h.tick();
   h.calls.length = 0;
   h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
   await h.tick();
-  assert.equal(h.posts().filter(c => c.route === "/nodes/a/volume").length, 0, "a locked volume ignores the mute gesture");
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 0),
+    "a strict play mutes like any other, degrading through the server");
 });
 
 test("keyboard shortcuts route seek volume mute and queue to the selected device", async t => {

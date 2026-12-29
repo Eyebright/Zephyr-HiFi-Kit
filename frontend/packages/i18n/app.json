@@ -9836,17 +9836,6 @@
     },
     {
       "indent": "  ",
-      "key": "volLockedToast",
-      "quoted": true,
-      "values": [
-        "位透传输出已锁定音量，无法静音",
-        "位透傳輸出已鎖定音量，無法靜音",
-        "Bit-perfect output locks the volume, so mute is unavailable"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "volMuteIdle",
       "quoted": true,
       "values": [
@@ -12160,17 +12149,6 @@
     },
     {
       "indent": "  ",
-      "key": "mqaVolumeLocked",
-      "quoted": true,
-      "values": [
-        "MQA 位完美播放期间软件音量锁定为 100%，请在 DAC 上调节",
-        "MQA 位完美播放期間軟體音量鎖定為 100%，請在 DAC 上調整",
-        "Software volume is locked at 100% for bit-perfect MQA; adjust on the DAC"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "dopBadge",
       "quoted": true,
       "values": [
@@ -12188,17 +12166,6 @@
         "DSD 位完美直通",
         "DSD 位完美直通",
         "DSD bit-perfect passthrough"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "dopVolumeLocked",
-      "quoted": true,
-      "values": [
-        "DSD 位完美播放期间软件音量锁定为 100%，请在 DAC 上调节",
-        "DSD 位完美播放期間軟體音量鎖定為 100%，請在 DAC 上調整",
-        "Software volume is locked at 100% for bit-perfect DSD; adjust on the DAC"
       ],
       "sep": ","
     },

@@ -1867,16 +1867,17 @@ function paintPlayerBar() {
     set("#pb-total", fmtDur(total));
   }
   if (vol) {
-    vol.disabled = !active || strict;
+    // 位完美不再冻结滑杆：调离 100 会让本曲改走软件链（见服务端降级），徽标如实翻转。
+    vol.disabled = !active;
     vol.classList.toggle("pending", PB.volPending > 0);
-    vol.title = strict ? appT(dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
+    vol.title = "";
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
     // Muted means the icon says so: the same zero the slider shows becomes the speaker
     // cross, and the summary side (badge/pressed/tooltip) is handled uniformly by the mute paint helper.
     const volIc = $("#pb-vol-ic");
     if (volIc) {
-      const muted = active && !strict && Number(vol.value) === 0;
+      const muted = active && Number(vol.value) === 0;
       const want = icon(muted ? "speakerMute" : "speaker", 16);
       if (volIc.innerHTML !== want) volIc.innerHTML = want;
       paintVolumeMutedState("pb", muted);
@@ -2118,15 +2119,15 @@ async function hotkeyMute() {
 }
 // 双击音量图标静音/取消静音：与拖动走同一 POST /volume 通道，M 快捷键也收敛到这里。
 // 静音前的音量记在设备键上（PB.mutePrev），恢复兜底 50 与快捷键历史口径一致；
-// 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不开后门，但拒绝要给可见说法；
-// 点击即乐观翻转滑杆，整钮琥珀色与按下态由 paintVolumeMutedState 统一回显。
+// 位完美不再冻结滑杆：静音等于把音量拉到 0，本曲改走软件链（见服务端降级），徽标如实翻转；
+// 只有确无在播设备（滑杆本就 disabled）时才拒绝。点击即乐观翻转滑杆，整钮琥珀色与按下态由 paintVolumeMutedState 统一回显。
 async function volumeMuteToggle(prefix) {
   const key = prefix === "ply" ? PLY.deviceKey : PB.deviceKey;
   if (!key) return;
   const slider = $("#" + prefix + "-volume");
   const p = S.play[key] || {};
   if (PB.muteBusy) return;
-  if (slider && slider.disabled) { toast(appT(((p.mqa && !p.mqa_degraded) || p.dop) ? "volLockedToast" : "volMuteIdle"), "warn"); return; }
+  if (slider && slider.disabled) { toast(appT("volMuteIdle"), "warn"); return; }
   const current = Number(slider && slider.value !== "" ? slider.value : (p.volume == null ? 100 : p.volume));
   const target = requirePlaybackDevice(key); if (!target) return;
   const next = current > 0 ? 0 : (PB.mutePrev[key] || 50);

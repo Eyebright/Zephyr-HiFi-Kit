@@ -330,12 +330,12 @@ function paintPlayerLive() {
   }
   const vol = $("#ply-volume");
   if (vol) {
-    // Only the strict paths lock the slider: a degraded MQA session runs on the
-    // software volume chain, exactly like plain PCM.
-    const strict = !!(p.mqa && !p.mqa_degraded) || !!p.dop;
-    vol.disabled = !connected || !active || strict;
+    // No lock any more: turning a strict play's volume down (or enabling EQ)
+    // takes that track onto the software chain server-side, which the badges
+    // then report honestly instead of the slider being frozen at 100.
+    vol.disabled = !connected || !active;
     vol.classList.toggle("pending", PLY.volPending > 0);
-    vol.title = strict ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
+    vol.title = "";
     const v = p.volume != null ? p.volume : 100;
     if (!PLY.volDrag && !PLY.volPending && document.activeElement !== vol) {
       vol.value = String(v);
