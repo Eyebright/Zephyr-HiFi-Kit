@@ -10,7 +10,15 @@ Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use AL
 
 ## What is new in 1.21.22
 
-1.21.22 is the unified front-end release: console requests, realtime and the spectrum engine collapse into single-source modules, admin views load on demand, the first paint sheds over a third of its weight, and the site gains day/night theming plus a kiosk surface and an Android remote shell:
+1.21.22 is the bit-perfect batch for the USB-exclusive output path: the badge no longer lights only for MQA/DoP, and the Android endpoint can now pass MQA streams bit-for-bit to hardware-unfolding DACs:
+
+- Bit-perfect badge on the exclusive path: PCM tracks light the badge as soon as the endpoint claims the DAC over usbfs at unity volume with EQ off (previously only MQA/DoP streams showed it); lowering software volume clears it automatically since soft gain rewrites the bits, while MQA/DoP — which bypass the volume entirely — stay exempt from the gate.
+- MQA hardware-unfolding passthrough: the endpoint's USB diagnostics page carries a per-DAC "this DAC unfolds MQA in hardware" confirmation, on by default and revocable, remembered per device identity (descriptor serial, falling back to VID:PID); a confirmed endpoint hot-advertises the capability over the heartbeat and the server routes MQA tracks to the raw usbfs path, widening the 16-bit core into 32-bit words by lossless left-alignment so the DAC itself lights its MQA indicator. Unconfirmed devices stay refused rather than played as noise.
+- Regression: the zatserver, zatclient, usbplayer and androidcore suites are green, the five-site version-code audit gate agrees, and a DMP-A6 + SMSL end-to-end run played an MQA track bit-perfect with zero underruns.
+
+## What is new in 1.21 (past release)
+
+1.21 is the unified front-end release: console requests, realtime and the spectrum engine collapse into single-source modules, admin views load on demand, the first paint sheds over a third of its weight, and the site gains day/night theming plus a kiosk surface and an Android remote shell:
 
 - Single-source core: the new `frontend/` workspace and its design tokens are the shared truth for console and site, committed build output guarded by a CI drift gate; ApiCore's conditional GET reuses 304 responses as the same parsed object with zero payload, and play-tier sessions are hard-blocked from every admin endpoint before fetch under a two-way route-drift test.
 - Realtime and traffic: one SSE dispatcher suspends event-attached polling while live and falls back automatically when degraded. Measured on a 60-second admin window: −59% requests, −70% bytes versus the previous build, with the degraded fallback matching the old behavior request for request.
