@@ -909,7 +909,6 @@ I18n.registerLocale("en", "app", {
     plyClearConfirm: "Click again to clear the whole queue",
     plyClearEmptyTip: "The queue is empty — nothing to clear",
     plyClearDone: "Cleared {count} tracks (including the current one)",
-    plyClearAllConfirm: "This clears the whole queue ({count} tracks) and stops playback. It cannot be undone.",
     m873: "Search tracks / artists / albums…",
     m875: "Choose tracks from the queue below or push from the music library",
     m878: "Queue is empty",

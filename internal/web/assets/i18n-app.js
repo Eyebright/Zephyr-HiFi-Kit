@@ -910,7 +910,6 @@ I18n.register("app", {
   "plyClearConfirm": ["再点一下：清空整个队列","再點一下：清空整個佇列","Click again to clear the whole queue"],
   "plyClearEmptyTip": ["队列为空，没有可清空的曲目","佇列為空，沒有可清空的曲目","The queue is empty — nothing to clear"],
   "plyClearDone": ["已清空 {count} 首曲目（含当前播放）","已清空 {count} 首曲目（含目前播放）","Cleared {count} tracks (including the current one)"],
-  "plyClearAllConfirm": ["将清空整个队列并停止播放，共 {count} 首，此操作不可撤销。","將清空整個佇列並停止播放，共 {count} 首，此操作無法復原。","This clears the whole queue ({count} tracks) and stops playback. It cannot be undone."],
   "m873": ["搜索曲目 / 艺术家 / 专辑…","搜尋曲目 / 藝術家 / 專輯…","Search tracks / artists / albums…"],
   "m875": ["从下方队列选择曲目，或到音乐库推送","從下方佇列選擇曲目，或到音樂庫推送","Choose tracks from the queue below or push from the music library"],
   "m878": ["队列为空","佇列為空","Queue is empty"],

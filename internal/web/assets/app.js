@@ -2205,15 +2205,15 @@ async function queueRemove(deviceKey, idx) {
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
 }
-async function queueClear(deviceKey, opts = {}) {
+async function queueClear(deviceKey) {
   closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const prevQueue = S.nodeQueue[deviceKey];
   const prevPlay = S.play[deviceKey];
   const count = (((prevQueue && prevQueue.tracks) || [])).length;
   if (!count) { toast(appT("m878"), "warn"); return; }
-  // 整表清空不可撤销：判定窗第二下（armed）本身就是确认，其余入口先弹确认框点清数量。
-  if (!opts.armed && !await confirmDlg({ title: appT("plyClearAll"), message: appT("plyClearAllConfirm", { count: appN(count) }), okText: appT("m872"), danger: true })) return;
+  // 整表清空不再二次弹窗：常规入口已有 260ms 判定窗（第二下即确认），
+  // 「清空全部」态与菜单项本就是明确意图，点下直接执行。
   // 乐观塌陷：PUT 在途时先让队列与播放态 visibly 归零，慢链路不再「点了没反应」；
   // 回执失败且 PUT 未成则整体回滚，轮询自会纠偏残留的半程状态。
   S.nodeQueue[deviceKey] = { ...(prevQueue || {}), tracks: [], position: 0 };
@@ -2275,8 +2275,8 @@ function plyClear(deviceKey, el) {
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;
     repaint();
-    // 判定窗的第二下就是确认信号，不再追加弹窗。
-    return busyAct(el, () => queueClear(deviceKey, { armed: true }));
+    // 判定窗的第二下就是确认信号，直接执行。
+    return busyAct(el, () => queueClear(deviceKey));
   }
   clearTimeout(PLY_CLEAR_TIMER);
   PLY_CLEAR_PENDING = deviceKey;

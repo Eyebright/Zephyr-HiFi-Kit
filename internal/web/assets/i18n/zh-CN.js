@@ -909,7 +909,6 @@ I18n.registerLocale("zh-CN", "app", {
     plyClearConfirm: "再点一下：清空整个队列",
     plyClearEmptyTip: "队列为空，没有可清空的曲目",
     plyClearDone: "已清空 {count} 首曲目（含当前播放）",
-    plyClearAllConfirm: "将清空整个队列并停止播放，共 {count} 首，此操作不可撤销。",
     m873: "搜索曲目 / 艺术家 / 专辑…",
     m875: "从下方队列选择曲目，或到音乐库推送",
     m878: "队列为空",

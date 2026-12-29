@@ -1441,22 +1441,17 @@ test("batch2 optimistic queue collapses roll back whole when the write is reject
   assert.ok(h.el("ply-clear") && !h.el("ply-clear").classList.contains("arm"));
 });
 
-test("batch3 the clear-all state confirms with the row count instead of wiping at once", async t => {
+test("batch3 the clear-all state wipes at once without a second-guessing dialog", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   h.queues[key] = { tracks: ["song-a", "song-b"].map(id => ({ track_id: id })), position: 1 }; await h.tick();
-  h.run("window.__seen = []; confirmDlg = async o => { window.__seen.push(o); return window.__yes === true; }");
-  h.run("window.__yes = false");
+  h.run("window.__asked = 0; confirmDlg = async () => { window.__asked++; return false; }");
   h.calls.length = 0; h.actions.length = 0;
   await h.run("ACT['ply-clear']({ id: '" + key + "' }, null)");
-  assert.equal(h.run("window.__seen.length"), 1, "the one-shot clear asks first");
-  assert.equal(h.run("window.__seen[0].message"), h.run("appT('plyClearAllConfirm', { count: '2' })"), "and it says how many rows go");
-  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a refused dialog never clears the queue");
-  assert.equal(h.actions.length, 0);
-  h.run("window.__yes = true");
-  await h.run("ACT['ply-clear']({ id: '" + key + "' }, null)");
+  assert.equal(h.run("window.__asked"), 0, "the one-shot clear never opens a dialog");
   assert.deepEqual(h.calls.filter(c => c.method === "PUT" || c.route.split("?")[0].endsWith("/stop")).map(c => c.route.split("?")[0]),
-    ["/nodes/a/queue", "/nodes/a/stop"], "the confirmed click clears the table and stops playback");
+    ["/nodes/a/queue", "/nodes/a/stop"], "the click clears the table and stops playback at once");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearDone', { count: '2' })"), "ok"], "and the receipt still names the count");
 });
 
 test("batch3 the equalizer reset warns when nothing is loaded and asks before flattening", async t => {

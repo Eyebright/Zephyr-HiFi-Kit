@@ -9891,17 +9891,6 @@
     },
     {
       "indent": "  ",
-      "key": "plyClearAllConfirm",
-      "quoted": true,
-      "values": [
-        "将清空整个队列并停止播放，共 {count} 首，此操作不可撤销。",
-        "將清空整個佇列並停止播放，共 {count} 首，此操作無法復原。",
-        "This clears the whole queue ({count} tracks) and stops playback. It cannot be undone."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "m873",
       "quoted": true,
       "values": [

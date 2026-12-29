@@ -909,7 +909,6 @@ I18n.registerLocale("zh-TW", "app", {
     plyClearConfirm: "再點一下：清空整個佇列",
     plyClearEmptyTip: "佇列為空，沒有可清空的曲目",
     plyClearDone: "已清空 {count} 首曲目（含目前播放）",
-    plyClearAllConfirm: "將清空整個佇列並停止播放，共 {count} 首，此操作無法復原。",
     m873: "搜尋曲目 / 藝術家 / 專輯…",
     m875: "從下方佇列選擇曲目，或到音樂庫推送",
     m878: "佇列為空",
