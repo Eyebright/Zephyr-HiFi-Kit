@@ -293,10 +293,13 @@ func TestNodeDeviceRegistry(t *testing.T) {
 	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/volume-mode", map[string]any{"mode": "fixed"}); s != 200 {
 		t.Fatalf("volume mode fixed: %d %s", s, b)
 	}
+	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/volume-mode", map[string]any{"mode": "strict"}); s != 200 {
+		t.Fatalf("volume mode strict: %d %s", s, b)
+	}
 	s, b = doJSON(t, "GET", base+"/nodes/"+nid+"/devices", nil)
 	for _, d := range mustJSON(t, b)["devices"].([]any) {
 		m := d.(map[string]any)
-		if m["hw"] == "hw:2,0" && m["volume_mode"] != "fixed" {
+		if m["hw"] == "hw:2,0" && m["volume_mode"] != "strict" {
 			t.Fatalf("volume_mode not persisted: %s", b)
 		}
 	}

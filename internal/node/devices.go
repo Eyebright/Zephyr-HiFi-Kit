@@ -229,14 +229,16 @@ func (s *Service) SetDeviceMQASoftware(nodeID, hw string, allow bool) error {
 
 // SetDeviceVolumeMode pins one output's gain policy: "auto" lets the server
 // choose (DAC master volume when the device has one, software chain
-// otherwise), "software" always applies processed volume, and "fixed" keeps
-// bit-perfect tracks at unity for a downstream preamp to attenuate.
+// otherwise), "software" always applies processed volume, "fixed" keeps
+// bit-perfect tracks at unity for a downstream preamp to attenuate, and
+// "strict" refuses any play that could only run processed instead of
+// silently degrading it.
 func (s *Service) SetDeviceVolumeMode(nodeID, hw, mode string) error {
 	if hw == "" {
 		return fmt.Errorf("device hw required")
 	}
 	switch mode {
-	case "auto", "software", "fixed":
+	case "auto", "software", "fixed", "strict":
 	default:
 		return fmt.Errorf("invalid volume mode %q", mode)
 	}

@@ -54,6 +54,11 @@ var ErrUnknownDevice = errors.New("终端未上报该 ALSA 输出设备")
 // speaker — so an output that was merely discovered cannot be played to from any entry point.
 var ErrDeviceNotActivated = errors.New("播放设备未激活，请先在「播放设备」中激活该设备")
 
+// ErrStrictRefused is strict bit-perfect policy's answer to a play that could
+// only run processed: the listener asked for no silent changes, so the server
+// says so instead of degrading the stream.
+var ErrStrictRefused = errors.New("严格位完美模式拒绝播放")
+
 // PlayStatus is the live playback state of one terminal, for the console.
 // PlayDevice is one activated playback output offered to the player picker.
 type PlayDevice struct {
@@ -534,6 +539,10 @@ type endpoint struct {
 	// the "fixed" gain policy: the console slider neither degrades the path nor
 	// programs the DAC, so it must not void the bit-perfect claim either.
 	volumeFixed bool
+	// volumeStrict marks the live session as played on a "strict" device: the
+	// play started untouched by choice, so a mid-flight slider or EQ edit is
+	// refused rather than silently renegotiating the stream.
+	volumeStrict bool
 	// dspApplied records that the live session's stream really runs through the
 	// EQ engine. A strict passthrough never does; a software-path session with an
 	// enabled curve does even at unity gain, which voids the bit-perfect claim.
@@ -578,6 +587,9 @@ type playState struct {
 	hwVolume bool
 	// volumeFixed mirrors the device's "fixed" gain policy for the badge.
 	volumeFixed bool
+	// volumeStrict mirrors the device's "strict" gain policy: the session may
+	// not be renegotiated onto the processed chain, only refused.
+	volumeStrict bool
 	dsp        *dsp.Engine
 	spectrum   *spectrumAnalyzer
 	// latency carries the T8 start-of-play milestones (decoder ready, first
@@ -1337,29 +1349,48 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			track.Bits = 1
 		}
 	}
-	// A DAC that does not decode DoP renders the carrier as white noise, and the
-	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
-	// opt-in per device for confirmed DoP-capable DACs.
-	earlyConverted := false
 	// Bit-perfect no longer wins over the device's own settings: an output that
 	// is dialled below unity gain or carries an enabled EQ curve starts on the
 	// software chain right away, so the volume and the curve are true from the
 	// first sample. At 100 with EQ off the untouched passthrough still negotiates.
-	swEq := s.deviceDSPEnabled(target.DeviceKey)
 	// A DAC with a host-writable UAC2 master volume rescues the gain term: the
 	// strict session keeps its exact bits and attenuates in the hardware stage.
 	// EQ still forces software, because a biquad cannot ride a passthrough.
 	// The per-device volume mode overrides the smart choice: "software" always
 	// plays through the processed chain, "fixed" pins bit-perfect output at
-	// unity (a downstream preamp owns the gain), and "auto" is the default.
+	// unity (a downstream preamp owns the gain), "strict" keeps every honest
+	// passthrough lever (hardware volume included) but refuses a play that
+	// could only run degraded, and "auto" is the default.
 	hwVol := capsHwVolume(caps, target.HW)
 	volMode := s.deviceVolumeMode(nodeID, target.HW)
-	if volMode != "auto" {
+	swEq := s.deviceDSPEnabled(target.DeviceKey)
+	// A DAC that does not decode DoP renders the carrier as white noise, and the
+	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
+	// opt-in per device for confirmed DoP-capable DACs.
+	earlyConverted := false
+	if volMode == "strict" && dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
+		dec.Close()
+		return "", fmt.Errorf("%w：DSD 曲目需转为 PCM（该输出未启用 DoP）", ErrStrictRefused)
+	}
+	if volMode == "software" || volMode == "fixed" {
 		hwVol = false
 	}
 	swGain := software || (s.deviceVolume(nodeID, target.HW) != 100 && !hwVol && volMode != "fixed") || swEq
 	if volMode == "software" {
 		swGain = true
+	}
+	if volMode == "strict" && swGain {
+		dec.Close()
+		switch {
+		case swEq:
+			return "", fmt.Errorf("%w：该输出已启用 EQ 曲线", ErrStrictRefused)
+		case software:
+			return "", fmt.Errorf("%w：本次播放请求走软件处理链", ErrStrictRefused)
+		case s.deviceVolume(nodeID, target.HW) != 100:
+			return "", fmt.Errorf("%w：音量不在 100 且输出无主机可写的硬件音量", ErrStrictRefused)
+		default:
+			return "", fmt.Errorf("%w：处理链已启用", ErrStrictRefused)
+		}
 	}
 	// bitstreamTarget is the contract a surround disc ends up served at, empty otherwise.
 	var bitstreamTarget decode.PCMFormat
@@ -1382,6 +1413,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	if !dop && (!track.MQA || mqaDegraded) {
 		want := negotiatePCM(format, caps)
 		if want != format {
+			if volMode == "strict" {
+				dec.Close()
+				return "", fmt.Errorf("%w：终端需重协商采样格式（%d Hz/%d ch/%s）", ErrStrictRefused, want.Rate, want.Channels, want.Format)
+			}
 			nd, isBit, cerr := convertedSource(sourcePath, dec, want, track.CueStart, track.CueEnd, track.DurationMS)
 			dec.Close()
 			if cerr != nil {
@@ -1470,6 +1505,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	ps.bitstream = bitstreamTarget
 	ps.hwVolume = hwVol
 	ps.volumeFixed = volMode == "fixed"
+	ps.volumeStrict = volMode == "strict"
 	// Superseding the previous stream and installing this one is a single step.
 	// Reading e.play, cancelling it and replacing it have to be atomic per
 	// endpoint: spread across this function they let two requests that start
@@ -1774,6 +1810,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.bitPerfect = ps.bitPerfect
 		e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
 		e.volumeFixed = ps.volumeFixed && (ps.mqa || ps.dop)
+		e.volumeStrict = ps.volumeStrict
 		e.dspApplied = !ps.mqa && !dop && swEq
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		s.syncNodePlayingLocked(e)
@@ -1962,6 +1999,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.bitPerfect = false
 		e.hwVolume = false
 		e.volumeFixed = false
+		e.volumeStrict = false
 		e.dspApplied = false
 		e.outputRate = 0
 		e.outputFallback = ""
@@ -2221,6 +2259,7 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 				e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
 			}
 			e.volumeFixed = ps.volumeFixed && (ps.mqa || ps.dop)
+			e.volumeStrict = ps.volumeStrict
 		}
 		e.mu.Unlock()
 	case <-ps.ctx.Done():
@@ -2505,6 +2544,12 @@ func (s *Server) SetVolumeDevice(nodeID, deviceKey string, volume int) error {
 		e.mu.Unlock()
 		return err
 	}
+	if active && e.volumeStrict {
+		// A "strict" output never renegotiates under a live play: the value is
+		// stored for the next session and this stream is left exactly as it is.
+		e.mu.Unlock()
+		return nil
+	}
 	if active && strict {
 		if e.degrade != nil {
 			e.degrade.Stop()
@@ -2654,7 +2699,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	// stays exact even below unity. e.dspApplied covers the remaining case:
 	// the engine is rewriting the frames server-side even at unity gain, so
 	// the bits are no longer the recording's.
-	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || ((e.volume == 100 || e.hwVolume || e.volumeFixed) && !e.dspApplied))
+	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || ((e.volume == 100 || e.hwVolume || e.volumeFixed || e.volumeStrict) && !e.dspApplied))
 	st.DSPApplied = e.dspApplied
 	st.HwVolume = e.hwVolume
 	st.VolumeFixed = e.volumeFixed

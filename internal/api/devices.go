@@ -189,9 +189,9 @@ func (a *API) setNodeDeviceVolumeMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch body.Mode {
-	case "auto", "software", "fixed":
+	case "auto", "software", "fixed", "strict":
 	default:
-		writeErrorCode(w, http.StatusBadRequest, "volume_mode_invalid", "音量模式须为 auto、software 或 fixed")
+		writeErrorCode(w, http.StatusBadRequest, "volume_mode_invalid", "音量模式须为 auto、software、fixed 或 strict")
 		return
 	}
 	if err := a.nodes.SetDeviceVolumeMode(r.PathValue("id"), r.PathValue("hw"), body.Mode); err != nil {

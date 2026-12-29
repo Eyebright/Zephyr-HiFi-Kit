@@ -92,6 +92,18 @@ func (s *Server) SetDeviceDSP(nodeID, deviceKey string, cfg dsp.Config) error {
 	if !s.knownPreset(cfg.Preset) {
 		return fmt.Errorf("未知 EQ 预设：%s", cfg.Preset)
 	}
+	if cfg.Enabled {
+		if e, _, perr := s.activePlay(nodeID, target.DeviceKey); perr == nil {
+			e.mu.Lock()
+			strictLive := e.volumeStrict && e.play != nil && e.play.deviceKey == target.DeviceKey
+			e.mu.Unlock()
+			if strictLive {
+				// A strict play is refused, not renegotiated: the curve stays
+				// unsaved so the next play on this output is still a strict one.
+				return fmt.Errorf("%w：该输出正在严格位完美播放，不能开启 EQ 曲线", ErrStrictRefused)
+			}
+		}
+	}
 	if err := s.saveDeviceDSP(target.DeviceKey, cfg); err != nil {
 		return err
 	}

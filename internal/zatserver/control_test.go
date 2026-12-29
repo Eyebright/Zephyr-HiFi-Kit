@@ -1737,3 +1737,179 @@ func storedVolume(st PlayStatus, hw string) int {
 	}
 	return -1
 }
+
+// TestVolumeModeStrictRefuse pins the core "strict" promise: a play that could
+// only run processed is refused with ErrStrictRefused instead of being silently
+// degraded, and the very same output plays untouched once the blocker is gone.
+func TestVolumeModeStrictRefuse(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-volmode-strict-refuse", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceVolumeMode(nodeID, "hw:0,0", "strict"); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	// No host-writable master volume: below unity the only lever left is software
+	// gain, which strict refuses outright.
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); !errors.Is(err, ErrStrictRefused) {
+		t.Fatalf("strict below unity without hw volume: want ErrStrictRefused, got %v", err)
+	}
+	expectNoEvent(t, events, zat.TypeSetup, 500*time.Millisecond)
+	// Back at unity the same strict output negotiates a clean passthrough.
+	if err := h.srv.SetVolume(nodeID, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("strict at unity should play: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("strict passthrough lost the strict path: %+v", su.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && !st.MQADegraded && st.VolumeMode == "strict" && !st.VolumeFixed
+	}, "strict mode at unity")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// TestVolumeModeStrictPassthrough pins the hardware-volume rescue: a strict
+// output whose DAC owns the master volume plays below unity with exact bits,
+// the slider programs the hardware once at start, and a mid-flight move is
+// refused (stored for the next session) instead of renegotiating the stream.
+func TestVolumeModeStrictPassthrough(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-volmode-strict-pass", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceVolumeMode(nodeID, "hw:0,0", "strict"); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("hw volume should rescue the strict play: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("strict mode lost the strict path: %+v", su.setup)
+	}
+	// The DAC's master volume is programmed once, exactly like an auto session.
+	ev := waitEvent(t, events, zat.TypeVolume, 3*time.Second)
+	if ev.volume.Volume != 40 {
+		t.Fatalf("initial hardware volume frame: want 40, got %+v", ev)
+	}
+	// The stream itself renders at unity: the console reports the applied gain
+	// there while the slider value lives on the device row.
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && !st.MQADegraded && st.Volume == 100 && storedVolume(st, "hw:0,0") == 40 &&
+			st.VolumeMode == "strict" && !st.VolumeFixed && st.HwVolume && !st.DSPApplied
+	}, "strict hw-volume passthrough")
+	// A mid-flight move on a strict output is stored, not applied: no further
+	// VOLUME frame, no renegotiation, the bits keep flowing untouched.
+	if err := h.srv.SetVolume(nodeID, 60); err != nil {
+		t.Fatal(err)
+	}
+	expectNoEvent(t, events, zat.TypeVolume, 500*time.Millisecond)
+	expectNoEvent(t, events, zat.TypeSetup, 900*time.Millisecond)
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.BitPerfect && st.Volume == 100 && storedVolume(st, "hw:0,0") == 60
+	}, "strict session survives slider moves untouched")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// TestVolumeModeStrictEQRefuse pins the EQ half of the contract: a strict
+// output with a live curve refuses the play, and enabling a curve mid-flight is
+// refused too — with the curve left unsaved so the output stays strict after
+// the session ends.
+func TestVolumeModeStrictEQRefuse(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-volmode-strict-eq", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceVolumeMode(nodeID, "hw:0,0", "strict"); err != nil {
+		t.Fatal(err)
+	}
+	dacKey := nodeID + "::hw:0,0"
+	if err := h.srv.SetDeviceDSP(nodeID, dacKey, dsp.Config{Enabled: true, Preset: "flat"}); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, persistent: true}, ready, events)
+	<-ready
+	// A biquad cannot ride a passthrough, so the curve voids the strict play.
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); !errors.Is(err, ErrStrictRefused) {
+		t.Fatalf("strict with a live EQ curve: want ErrStrictRefused, got %v", err)
+	}
+	expectNoEvent(t, events, zat.TypeSetup, 500*time.Millisecond)
+	// With the curve off, the strict play starts and the hardware owns the gain.
+	if err := h.srv.SetDeviceDSP(nodeID, dacKey, dsp.Config{Enabled: false, Preset: "flat"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.SetVolume(nodeID, 55); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("strict play with EQ off should start: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	// Let the SETUP_ACK land so the session is fully installed as strict before
+	// touching the curve (st.HwVolume is written by the same ack handler).
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.BitPerfect && st.HwVolume && st.VolumeMode == "strict"
+	}, "strict session installed")
+	// Turning EQ on mid-flight is refused, not silently honoured.
+	if err := h.srv.SetDeviceDSP(nodeID, dacKey, dsp.Config{Enabled: true, Preset: "flat"}); !errors.Is(err, ErrStrictRefused) {
+		t.Fatalf("mid-play EQ enable on a strict session: want ErrStrictRefused, got %v", err)
+	}
+	expectNoEvent(t, events, zat.TypeSetup, 900*time.Millisecond)
+	if cfg, _, err := h.srv.DeviceDSP(nodeID, dacKey); err != nil || cfg.Enabled {
+		t.Fatalf("refused EQ edit must not persist: %+v err=%v", cfg, err)
+	}
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
