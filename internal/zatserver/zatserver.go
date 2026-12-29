@@ -142,6 +142,15 @@ type PlayStatus struct {
 	// software-processing opt-in: volume and EQ work, DAC unfold does not.
 	MQADegraded    bool   `json:"mqa_degraded,omitempty"`
 	BitPerfect     bool   `json:"bit_perfect"`
+	// The bit-perfect badge is a verdict; these are the honest steps behind it
+	// that the console lists when the operator clicks it: the server rewrote
+	// frames (EQ/sample-rate), the DAC's own master volume carries the gain,
+	// or the output policy pins bit-perfect play at unity. VolumeMode is the
+	// output's stored policy ("auto"/"software"/"fixed").
+	DSPApplied   bool   `json:"dsp_applied,omitempty"`
+	HwVolume     bool   `json:"hw_volume,omitempty"`
+	VolumeFixed  bool   `json:"volume_fixed,omitempty"`
+	VolumeMode   string `json:"volume_mode,omitempty"`
 	MQACapable     bool   `json:"mqa_capable"`
 	DoP            bool   `json:"dop"`
 	DSDRate        int    `json:"dsd_rate"`
@@ -2646,6 +2655,9 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	// the engine is rewriting the frames server-side even at unity gain, so
 	// the bits are no longer the recording's.
 	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || ((e.volume == 100 || e.hwVolume || e.volumeFixed) && !e.dspApplied))
+	st.DSPApplied = e.dspApplied
+	st.HwVolume = e.hwVolume
+	st.VolumeFixed = e.volumeFixed
 	st.MQACapable = e.caps.MQA
 	st.DoP = e.dop
 	st.DSDRate = e.dsdRate
@@ -2680,6 +2692,7 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.State, st.PTS, st.BufferMS, st.Underruns = string(zat.StateIdle), 0, 0, 0
 			st.QueueMS, st.HwMS, st.BufferedMS = 0, 0, 0
 			st.Playing, st.MQA, st.MQADegraded, st.BitPerfect, st.DoP, st.DSDRate, st.Converted = false, false, false, false, false, 0, false
+			st.DSPApplied, st.HwVolume, st.VolumeFixed = false, false, false
 			st.Seeking = false
 			st.OutputFallback = ""
 			st.PlayError = ""
@@ -2687,6 +2700,13 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 			st.Volume = s.deviceVolume(nodeID, st.ALSADevice)
 		}
 	}
+	// The stored gain policy belongs to the output this status describes: the
+	// live card when there is one, otherwise the node's configured DAC.
+	modeHW := st.ALSADevice
+	if modeHW == "" {
+		modeHW = st.ConfiguredDevice
+	}
+	st.VolumeMode = s.deviceVolumeMode(nodeID, modeHW)
 	st.PlayDevices = s.playDevices(nodeID, st.Devices, st.DeviceInfo)
 	return st, nil
 }

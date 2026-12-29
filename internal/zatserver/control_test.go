@@ -1662,7 +1662,8 @@ func TestVolumeModeSoftware(t *testing.T) {
 		t.Fatalf("software mode still requested the strict path: %+v", su.setup)
 	}
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
-		return st.MQA && st.MQADegraded && st.Volume == 40 && !st.BitPerfect
+		return st.MQA && st.MQADegraded && st.Volume == 40 && !st.BitPerfect &&
+			st.VolumeMode == "software" && !st.VolumeFixed
 	}, "software mode degraded from the start")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
@@ -1709,7 +1710,8 @@ func TestVolumeModeFixed(t *testing.T) {
 	// A fixed session renders at unity, so the play status honestly reports
 	// 100 as the applied gain while the slider value lives on the device row.
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
-		return st.MQA && st.BitPerfect && !st.MQADegraded && st.Volume == 100 && storedVolume(st, "hw:0,0") == 40
+		return st.MQA && st.BitPerfect && !st.MQADegraded && st.Volume == 100 && storedVolume(st, "hw:0,0") == 40 &&
+			st.VolumeMode == "fixed" && st.VolumeFixed && !st.DSPApplied
 	}, "fixed mode keeps passthrough below unity")
 	if err := h.srv.SetVolume(nodeID, 60); err != nil {
 		t.Fatal(err)
