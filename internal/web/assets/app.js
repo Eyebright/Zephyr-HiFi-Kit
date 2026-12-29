@@ -2067,7 +2067,7 @@ function onVolumeButtonDoubleClick(e) {
   volumeMuteToggle("pb");
 }
 function openHotkeys() {
-  const rows = [["Space", appT("hkPlayPause")], ["← / →", appT("hkPrevNext")], ["Ctrl + ← / →", appT("hkSeek")], ["↑ / ↓", appT("hkVolume")], ["M", appT("hkMute")], ["F", appT("hkFavorite")], ["/", appT("hkSearch")], ["?", appT("hkHelp")], ["Esc", appT("hkClose")]];
+  const rows = [["Space", appT("hkPlayPause")], ["← / →", appT("hkPrevNext")], ["Ctrl + ← / →", appT("hkSeek")], ["↑ / ↓", appT("hkVolume")], ["M", appT("hkMute")], ["F", appT("hkFavorite")], ["/", appT("hkSearch")], ["Ctrl + K", appT("hkSearch")], ["?", appT("hkHelp")], ["Esc", appT("hkClose")]];
   openModal(`${icon("info", 18)} ${appT("hotkeysTitle")}`, `<div class="q-list">${rows.map(([key, label]) => `<div class="q-row"><span class="hk-key mono">${esc(key)}</span><span class="q-info"><span class="q-title">${esc(label)}</span></span></div>`).join("")}</div><p class="f-hint">${appT("hkNote")}</p>`, `<button class="btn ghost" data-act="modal-close">${appH("m040")}</button>`, { narrow: true });
 }
 async function hotkeyMove(dir) {
@@ -4791,6 +4791,8 @@ Object.assign(ACT, {
   "pl-pick-new": () => openPlNew(PLPICK.ids),
   "pl-open": ds => openPlaylistPage(ds.id),
   "gs-pick": ds => gsPick(Number(ds.idx)),
+  "gs-seeall": ds => gsSeeAll(ds.cat),
+  "gs-history-clear": () => gsHistoryClear(),
   "pl-page-back": () => closePlaylistPage(),
   "pl-page-retry": () => playlistPageLoad(),
   "pl-page-add": () => { toast(appT("plPageAddHint"), "info"); return openLibraryTab("tracks"); },
@@ -5032,7 +5034,8 @@ function onKey(e) {
   if (e.target && e.target.id === "global-search" && gsPanel()) {
     if (e.key === "ArrowDown") { e.preventDefault(); gsMove(1); return; }
     if (e.key === "ArrowUp") { e.preventDefault(); gsMove(-1); return; }
-    if (e.key === "Enter") { e.preventDefault(); return gsPick(GS.active >= 0 ? GS.active : 0); }
+    // 输入法候选态的 Enter 归 IME 提交词，不能当成「选中第一条」。
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); return gsPick(GS.active >= 0 ? GS.active : 0); }
     if (e.key === "Escape") { e.preventDefault(); gsClose(); return; }
   }
   if (e.key === "Escape") {
@@ -5042,6 +5045,14 @@ function onKey(e) {
     if (d && d.firstElementChild) { closeDrawer(); return; }
     // The topology map sits in the page rather than in a layer, so it needs its own Escape arm.
     if (typeof tpCloseIfOpen === "function" && tpCloseIfOpen()) return;
+    return;
+  }
+  // Ctrl/⌘K 是跨应用的「聚焦搜索」惯例，与「/」同效；顺手把空框的历史面板带回。
+  if ((e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey) && !(e.target.closest && e.target.closest("input, textarea"))) {
+    e.preventDefault();
+    const gs = $("#global-search"); if (!gs) return;
+    gs.focus();
+    if (!String(gs.value || "").trim()) gsPaintHistory();
     return;
   }
   if (e.key === "/" && !(e.target.closest && e.target.closest("input, textarea, select"))) {
@@ -5062,61 +5073,128 @@ function paintSearch() {
   else if (v === "audit" && typeof paintAudit === "function") paintAudit();
 }
 /* ---------- 全局搜索（顶栏） ----------
-   顶部框过去只做「当前视图过滤」，现在补一层全局候选面板：专辑/艺人/曲目走服务端
-   /library/browse 的 q 检索各取前几条，播放列表与终端用已有内存清单。点候选直达对应
-   页面，曲目在当前输出目标立即起播；视图内过滤照旧共存（paintSearch 不变），Enter 执行
-   首项、上下键在面板内移动、Esc 收起，面板外失焦自动关。 */
-const GS = { q: "", timer: 0, seq: 0, items: [], active: -1 };
-const GS_LIMIT = 5;
+   v2：专辑/艺人/曲目三组走服务端 /library/search 单请求，命中分层（前缀>词首>包含）与
+   命中总数由服务端排好带回；请求在途先铺骨架行，组标题带总数，溢出组尾「查看全部」直达
+   曲库分类并把词留在框里。专辑/曲目行带封面缩略，标题命中词用 <b> 标出。播放列表与终端
+   继续用内存清单。输入法合成期间不发请求，Ctrl/⌘K 与「/」同效；空框聚焦回显本机最近搜索。 */
+const GS = { q: "", timer: 0, seq: 0, items: [], active: -1, composing: false };
+const GS_LIMIT = 8;
+const GS_HISTORY_KEY = "zephyr-gs-history";
+const GS_HISTORY_MAX = 8;
 function gsPanel() { const p = $("#gs-pop"); return p && p.classList.contains("on") ? p : null; }
 function gsClose() {
   clearTimeout(GS.timer);
   GS.seq++; GS.q = ""; GS.items = []; GS.active = -1;
   const p = $("#gs-pop"); if (p) { p.classList.remove("on"); p.innerHTML = ""; }
 }
-function gsSchedule(q) { clearTimeout(GS.timer); GS.timer = setTimeout(() => gsQuery(q), 250); }
-async function gsQuery(q) {
-  q = String(q || "").trim();
-  if (!q) return gsClose();
-  GS.q = q;
-  const seq = ++GS.seq;
-  const low = q.toLowerCase();
-  const hitQ = s => String(s ?? "").toLowerCase().includes(low);
-  const browse = cat => api("GET", `/library/browse?category=${cat}&q=${enc(q)}&page_size=${GS_LIMIT}`).catch(() => null);
-  const [albums, artists, tracks, playlists] = await Promise.all([
-    browse("albums"), browse("artists"), browse("tracks"),
-    (Array.isArray(S.playlists) && S.playlists.length ? Promise.resolve(S.playlists) : api("GET", "/playlists").catch(() => null)),
-  ]);
-  if (seq !== GS.seq || GS.q !== q) return;
-  const groups = [];
-  const rows = (page, map) => ((page && page.items) || []).slice(0, GS_LIMIT).map(map).filter(Boolean);
-  const gAlbum = rows(albums, it => (it.name || it.album || it.value) && ({ act: "album", label: it.name || it.album || it.value, sub: it.artist || "", artist: it.artist || "", album: it.album ?? it.value ?? "" }));
-  if (gAlbum.length) groups.push({ title: appT("gsAlbums"), ic: "disc", rows: gAlbum });
-  const gArtist = rows(artists, it => (it.name || it.value) && ({ act: "artist", label: it.name || it.value, sub: it.artist_mode || "" }));
-  if (gArtist.length) groups.push({ title: appT("gsArtists"), ic: "person", rows: gArtist });
-  const gTrack = rows(tracks, it => it.track && it.track.id && ({ act: "track", label: it.track.title || appT("gsUnknownTrack"), sub: [it.track.album, it.track.artist].filter(Boolean).join(" · "), id: it.track.id }));
-  if (gTrack.length) groups.push({ title: appT("gsTracks"), ic: "music", rows: gTrack });
-  const gPl = (Array.isArray(playlists) ? playlists : []).filter(p => hitQ(p.name)).slice(0, GS_LIMIT).map(p => ({ act: "playlist", label: p.name, sub: appT("m151", { count: p.count }), id: p.id }));
-  if (gPl.length) groups.push({ title: appT("gsPlaylists"), ic: "layers", rows: gPl });
-  const gDev = (PB.nodes || []).filter(n => hitQ(n.alias) || hitQ(n.node_id)).slice(0, GS_LIMIT)
-    .map(n => ({ act: "device", label: n.alias || shortId(n.node_id), sub: n.status || "", id: n.node_id }));
-  if (gDev.length) groups.push({ title: appT("gsDevices"), ic: "server", rows: gDev });
-  gsPaint(groups);
+function gsSchedule(q) {
+  // 拼音逐字回传只是噪声：合成结束再查一次就够。
+  if (GS.composing) return;
+  clearTimeout(GS.timer); GS.timer = setTimeout(() => gsQuery(q), 250);
 }
-function gsPaint(groups) {
+function gsHistory() {
+  try {
+    const a = JSON.parse((globalThis.localStorage && globalThis.localStorage.getItem(GS_HISTORY_KEY)) || "[]");
+    return Array.isArray(a) ? a.filter(s => typeof s === "string" && s.trim()).slice(0, GS_HISTORY_MAX) : [];
+  } catch (e) { return []; }
+}
+function gsHistoryPush(term) {
+  if (!term) return;
+  try {
+    const a = [term].concat(gsHistory().filter(s => s !== term)).slice(0, GS_HISTORY_MAX);
+    globalThis.localStorage.setItem(GS_HISTORY_KEY, JSON.stringify(a));
+  } catch (e) { /* 禁用或写满的 storage：历史是点缀，丢掉即可 */ }
+}
+function gsHistoryClear() {
+  try { globalThis.localStorage.removeItem(GS_HISTORY_KEY); } catch (e) {}
+  gsClose();
+}
+function gsMark(text) {
+  // 逐段 esc 之后再包 <b>：高亮片段本身也过了转义，不存在注入面。
+  const s = String(text ?? "");
+  const term = GS.q.toLowerCase();
+  if (!term) return esc(s);
+  const lc = s.toLowerCase();
+  let out = "", i = 0;
+  for (;;) {
+    const j = lc.indexOf(term, i);
+    if (j < 0) break;
+    out += esc(s.slice(i, j)) + "<b>" + esc(s.slice(j, j + term.length)) + "</b>";
+    i = j + term.length;
+  }
+  return out + esc(s.slice(i));
+}
+function gsPaint(groups, tail) {
   const pop = $("#gs-pop");
   if (!pop) return;
   const flat = [];
   const body = groups.length ? groups.map(g => {
     const items = g.rows.map(r => {
       const i = flat.length; flat.push(r);
-      return `<button type="button" role="option" class="gs-item" data-act="gs-pick" data-idx="${i}">${icon(g.ic, 13)}<span class="gs-name truncate">${esc(r.label)}</span>${r.sub ? `<span class="hint truncate">${esc(r.sub)}</span>` : ""}</button>`;
+      const lead = r.cover ? `<img class="gs-cover" src="${esc(r.cover)}" alt="" loading="lazy">` : icon(g.ic, 13);
+      return `<button type="button" role="option" class="gs-item" data-act="gs-pick" data-idx="${i}">${lead}<span class="gs-name truncate">${gsMark(r.label)}</span>${r.sub ? `<span class="hint truncate">${esc(r.sub)}</span>` : ""}</button>`;
     }).join("");
-    return `<div class="gs-group"><div class="gs-gtitle">${appH(g.title)}</div>${items}</div>`;
-  }).join("") : `<div class="gs-empty hint">${appH("gsEmpty")}</div>`;
+    // 「查看全部」只在服务端分组且装不下时出现：playlist/device 本来就是全量清单的切片。
+    const more = g.seeAll ? `<button type="button" class="gs-more" data-act="gs-seeall" data-cat="${g.seeAll}">${appH("gsSeeAll")}</button>` : "";
+    return `<div class="gs-group"><div class="gs-gtitle">${appH(g.titleKey)}${g.count != null ? ` · ${Number(g.count) || 0}` : ""}</div>${items}${more}</div>`;
+  }).join("") + (tail || "") : `<div class="gs-empty hint">${appH("gsEmpty")}</div>`;
   GS.items = flat; GS.active = -1;
   pop.innerHTML = body;
   pop.classList.add("on");
+}
+function gsPaintSkeleton() {
+  const pop = $("#gs-pop");
+  if (!pop) return;
+  const one = '<div class="gs-item gs-skel"><span class="sk sk-ic"></span><span class="sk sk-name"></span><span class="sk sk-sub"></span></div>';
+  pop.innerHTML = ["gsAlbums", "gsArtists", "gsTracks"].map(t => `<div class="gs-group"><div class="gs-gtitle">${appH(t)}</div>${one}${one}</div>`).join("");
+  GS.items = []; GS.active = -1;
+  pop.classList.add("on");
+}
+function gsPaintHistory() {
+  const items = gsHistory();
+  if (!items.length) return gsClose();
+  gsPaint([{ titleKey: "gsHistory", ic: "clock", rows: items.map(t => ({ act: "history", label: t })) }],
+    `<button type="button" class="gs-more" data-act="gs-history-clear">${appH("gsHistoryClear")}</button>`);
+}
+async function gsQuery(q) {
+  q = String(q || "").trim();
+  if (!q) return gsPaintHistory();
+  GS.q = q;
+  const seq = ++GS.seq;
+  gsPaintSkeleton();
+  const bundleP = api("GET", `/library/search?q=${enc(q)}&limit=${GS_LIMIT}`).catch(() => null);
+  const playlistsP = (Array.isArray(S.playlists) && S.playlists.length ? Promise.resolve(S.playlists) : api("GET", "/playlists").catch(() => null));
+  const [bundle, playlists] = await Promise.all([bundleP, playlistsP]);
+  if (seq !== GS.seq || GS.q !== q) return;
+  const low = q.toLowerCase();
+  const hitQ = s => String(s ?? "").toLowerCase().includes(low);
+  const groups = [];
+  const push = (titleKey, ic, page, seeAll, map) => {
+    const rows = (((page && page.items) || [])).map(map).filter(Boolean);
+    if (rows.length) groups.push({ titleKey, ic, rows, count: page ? page.total : rows.length, seeAll: seeAll && page.total > rows.length ? seeAll : "" });
+  };
+  if (bundle) {
+    push("gsAlbums", "disc", bundle.albums, "albums", it => (it.name || it.value) && ({
+      act: "album", label: it.name || it.value, artist: it.artist || "", album: it.album ?? it.value ?? "",
+      cover: it.cover_hash ? coverURL(it.cover_hash, 128) : "",
+      sub: [it.year ? String(it.year) : "", it.track_count ? appT("m151", { count: it.track_count }) : ""].filter(Boolean).join(" · "),
+    }));
+    push("gsArtists", "person", bundle.artists, "artists", it => (it.name || it.value) && ({
+      act: "artist", label: it.name || it.value, sub: it.track_count ? appT("m151", { count: it.track_count }) : "",
+    }));
+    push("gsTracks", "music", bundle.tracks, "tracks", it => it.track && it.track.id && ({
+      act: "track", label: it.track.title || appT("gsUnknownTrack"), id: it.track.id,
+      cover: it.cover_hash ? coverURL(it.cover_hash, 128) : "",
+      sub: [it.track.album, it.track.artist].filter(Boolean).join(" · "),
+    }));
+  }
+  const plRows = (Array.isArray(playlists) ? playlists : []).filter(p => hitQ(p.name)).slice(0, GS_LIMIT)
+    .map(p => ({ act: "playlist", label: p.name, sub: appT("m151", { count: p.count }), id: p.id }));
+  if (plRows.length) groups.push({ titleKey: "gsPlaylists", ic: "layers", rows: plRows, count: plRows.length, seeAll: "" });
+  const devRows = (PB.nodes || []).filter(n => hitQ(n.alias) || hitQ(n.node_id)).slice(0, GS_LIMIT)
+    .map(n => ({ act: "device", label: n.alias || shortId(n.node_id), sub: n.status || "", id: n.node_id }));
+  if (devRows.length) groups.push({ titleKey: "gsDevices", ic: "server", rows: devRows, count: devRows.length, seeAll: "" });
+  gsPaint(groups);
 }
 function gsMove(step) {
   const pop = gsPanel();
@@ -5124,10 +5202,24 @@ function gsMove(step) {
   GS.active = (GS.active + step + GS.items.length) % GS.items.length;
   $$("#gs-pop .gs-item").forEach((el, i) => el.classList.toggle("on", i === GS.active));
 }
+async function gsSeeAll(cat) {
+  // 直达曲库分类并让词跟着走：库内检索条照常接手后续翻页。
+  const q = GS.q;
+  gsClose();
+  S.search = q;
+  if (typeof openLibraryTab === "function") await openLibraryTab(cat);
+  const box = $("#global-search"); if (box) box.value = q;
+  if (typeof libraryBrowserSearch === "function") libraryBrowserSearch(q);
+}
 async function gsPick(i) {
   const it = GS.items[i];
   if (!it) return;
   const q = GS.q;
+  if (it.act === "history") {
+    const box = $("#global-search"); if (box) box.value = it.label;
+    return gsQuery(it.label);
+  }
+  gsHistoryPush(q);
   gsClose();
   if (it.act === "album") return openAlbumPage(it.artist, it.album);
   if (it.act === "artist") { if (typeof openArtistAlbums === "function") return openArtistAlbums(it.label); return setView("library"); }
@@ -5182,6 +5274,16 @@ function boot() {
   // 候选面板静态挂在 .search-box 内，按下条目要保住输入焦点不被抢走；
   // 失焦收起留 180ms 让 click 先落地（pointerdown 已 preventDefault 时通常不会失焦）。
   document.addEventListener("pointerdown", e => { if (e.target.closest && e.target.closest("#gs-pop")) e.preventDefault(); });
+  // 输入法：合成期间暂停查询与 Enter 选中，落词后再查一次。
+  document.addEventListener("compositionstart", () => { GS.composing = true; clearTimeout(GS.timer); });
+  document.addEventListener("compositionend", e => {
+    GS.composing = false;
+    if (e.target && e.target.id === "global-search") gsSchedule(e.target.value);
+  });
+  // 空框聚焦回显最近搜索：点开下拉不必先打字。
+  document.addEventListener("focusin", e => {
+    if (e.target && e.target.id === "global-search" && !String(e.target.value || "").trim()) gsPaintHistory();
+  });
   document.addEventListener("focusout", e => {
     if (e.target && e.target.id === "global-search") { clearTimeout(GS.timer); GS.timer = setTimeout(gsClose, 180); }
   });

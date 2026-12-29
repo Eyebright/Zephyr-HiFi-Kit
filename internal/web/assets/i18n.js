@@ -148,7 +148,7 @@ const I18n = (() => {
     closeNavigation: ["关闭导航", "關閉導覽", "Close navigation"],
     navigation: ["主导航", "主導覽", "Main navigation"],
     openNavigation: ["打开主导航", "開啟主導覽", "Open navigation"],
-    searchPlaceholder: ["全局搜索…（按 / 聚焦）", "全域搜尋…（按 / 聚焦）", "Global search… (press /)"],
+    searchPlaceholder: ["全局搜索…（按 / 或 Ctrl+K）", "全域搜尋…（按 / 或 Ctrl+K）", "Global search… (press / or Ctrl+K)"],
     search: ["全局搜索", "全域搜尋", "Global search"],
     connection: ["服务器连接状态", "伺服器連線狀態", "Server connection"],
     settings: ["设置", "設置", "Settings"],

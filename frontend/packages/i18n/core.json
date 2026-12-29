@@ -62,9 +62,9 @@
       "indent": "    ",
       "key": "searchPlaceholder",
       "values": [
-        "全局搜索…（按 / 聚焦）",
-        "全域搜尋…（按 / 聚焦）",
-        "Global search… (press /)"
+        "全局搜索…（按 / 或 Ctrl+K）",
+        "全域搜尋…（按 / 或 Ctrl+K）",
+        "Global search… (press / or Ctrl+K)"
       ]
     },
     {

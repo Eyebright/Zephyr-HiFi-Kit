@@ -4106,21 +4106,36 @@ test("touch dragging an EQ fader repaints live and the sheet folds back", async 
   assert.equal(h.el("ply-eq").innerHTML, "");
 });
 
-test("global search groups cross-source hits and drives them from the keyboard", async t => {
+test("global search v2 fetches one ranked bundle with skeletons, counts, covers and see-all exits", async t => {
   const h = harness(t); await h.live();
   h.override = (method, route) => {
-    if (method !== "GET" || !route.startsWith("/library/browse")) return undefined;
-    if (route.includes("category=albums")) return { items: [{ name: "Abbey Road", artist: "The Beatles", album: "Abbey Road" }] };
-    if (route.includes("category=artists")) return { items: [{ name: "The Beatles" }] };
-    if (route.includes("category=tracks")) return { items: [{ track: { id: "t1", title: "Come Together", album: "Abbey Road", artist: "The Beatles" } }] };
-    return { items: [] };
+    if (method !== "GET" || !route.startsWith("/library/search")) return undefined;
+    return {
+      query: "road", limit: 8,
+      albums: { total: 2, items: [{ name: "Abbey Road", artist: "The Beatles", album: "Abbey Road", year: 1969, track_count: 17, cover_hash: "h1" }] },
+      artists: { total: 1, items: [{ name: "The Beatles", track_count: 40 }] },
+      tracks: { total: 1, items: [{ cover_hash: "h2", track: { id: "t1", title: "Come Together", album: "Abbey Road", artist: "The Beatles" } }] },
+    };
   };
   h.run("S.playlists = [{ id: 'p1', name: 'Road Trip', count: 12 }]");
   h.run("openAlbumPage = (artist, album) => { window.__album = [artist, album]; }");
-  await h.run("gsQuery('road')");
-  assert.equal(h.run("!!gsPanel()"), true, "the panel opens once grouped hits arrive");
+  const inflight = h.run("gsQuery('road')");
+  assert.match(h.el("gs-pop").innerHTML, /gs-skel/, "the panel paints skeleton rows while the bundle is in flight");
+  await inflight;
+  await flush();
+  assert.equal(h.run("!!gsPanel()"), true, "the panel opens once the bundle arrives");
   assert.deepEqual(h.json("GS.items.map(i => i.act)"), ["album", "artist", "track", "playlist"], "hits group by source in order");
-  assert.match(h.el("gs-pop").innerHTML, /data-act="gs-pick" data-idx="2"/, "every row carries its flat pick index");
+  const html = h.el("gs-pop").innerHTML;
+  assert.match(html, /专辑 · 2/, "group titles carry the server-side hit total");
+  assert.match(html, /\/covers\/h1\/128/, "album rows ride their cover thumbnail through the existing cover channel");
+  assert.match(html, /<b>/, "the matched term is highlighted in the row name");
+  assert.match(html, /data-act="gs-seeall" data-cat="albums"/, "an overflowing album group offers the see-all exit");
+  assert.doesNotMatch(html, /data-cat="artists"/, "a group that fits on the page stays without an exit");
+  assert.equal(h.paths().filter(p => p === "/library/search").length, 1, "one request answers all three library groups");
+  assert.match(html, /data-act="gs-pick" data-idx="2"/, "every row carries its flat pick index");
+  // 输入法候选态的 Enter 归 IME：不能把首行当成已选。
+  h.run("onKey({ key: 'Enter', isComposing: true, target: { id: 'global-search' }, preventDefault() {} })");
+  assert.equal(h.run("GS.active"), -1, "an Enter still held by the IME must not pick rows");
   // 键盘：↓ 三次指到曲目行，Enter 直接在当前输出目标起播。
   h.run("onKey({ key: 'ArrowDown', target: { id: 'global-search' }, preventDefault() {} })");
   h.run("onKey({ key: 'ArrowDown', target: { id: 'global-search' }, preventDefault() {} })");
@@ -4138,33 +4153,38 @@ test("global search groups cross-source hits and drives them from the keyboard",
   await h.run("onKey({ key: 'Enter', target: { id: 'global-search' }, preventDefault() {} })");
   await flush();
   assert.deepEqual(h.json("window.__album || null"), ["The Beatles", "Abbey Road"], "without a highlight Enter runs the first row");
-  // Esc 收起；空白词直接关面板。
+  // Esc 收起。
   await h.run("gsQuery('road')");
   h.run("onKey({ key: 'Escape', target: { id: 'global-search' }, preventDefault() {} })");
   assert.equal(h.run("!!gsPanel()"), false, "Escape folds the panel back");
-  // 输入框走 250ms 防抖：提前触发定时器前不发检索。
-  h.run("onInput({ target: { id: 'global-search', value: 'road' } })");
-  const before = h.paths().filter(p => p === "/library/browse").length;
+  // 输入框走 250ms 防抖：触发前不发检索，触发后只有一个 bundle 请求。
+  h.run("onInput({ target: { id: 'global-search', value: 'road again' } })");
+  const before = h.paths().filter(p => p === "/library/search").length;
   const due = [...h.timeouts.entries()].find(([, task]) => task.ms === 250);
   assert.ok(due, "typing schedules exactly one debounced query");
   h.timeouts.delete(due[0]); h.now = due[1].at; due[1].fn(); await flush();
-  assert.equal(h.paths().filter(p => p === "/library/browse").length, before + 3, "the debounce fans out to album/artist/track lookups");
+  assert.equal(h.paths().filter(p => p === "/library/search").length, before + 1, "the debounce fires one bundle request, not three browse calls");
   assert.equal(h.run("!!gsPanel()"), true, "and the panel reopens with fresh hits");
   // 全空的命中集留一块空态面板，而不是把框改成没反应。
-  h.override = () => undefined;
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search")
+    ? { albums: { total: 0, items: [] }, artists: { total: 0, items: [] }, tracks: { total: 0, items: [] } } : undefined);
+  h.run("S.playlists = []");
   await h.run("gsQuery('zzz-none')");
   assert.match(h.el("gs-pop").innerHTML, /gs-empty/, "no hits renders the empty-state line");
   assert.equal(h.json("GS.items.length"), 0);
-  await h.run("gsQuery('')");
-  assert.equal(h.run("JSON.stringify([!!gsPanel(), GS.q])"), '[false,""]', "an empty term closes the panel");
 });
 
-test("global search picks route to their pages and navigation clears the box", async t => {
+test("global search picks route to their pages, see-all keeps the term and navigation clears the box", async t => {
   const h = harness(t); await h.live();
-  h.override = (method, route) => (method === "GET" && route.startsWith("/library/browse") ? { items: [] } : undefined);
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search") ? (route.includes("q=road") ? {
+    query: "road", limit: 8,
+    albums: { total: 9, items: [{ name: "Road to Nowhere", artist: "Talking Heads", album: "Road to Nowhere" }] },
+    artists: { total: 0, items: [] }, tracks: { total: 0, items: [] },
+  } : { albums: { total: 0, items: [] }, artists: { total: 0, items: [] }, tracks: { total: 0, items: [] } }) : undefined);
   h.run("S.playlists = []");
   h.run("openPlaylistPage = id => { window.__pl = id; }");
   h.run("openArtistAlbums = name => { window.__ar = name; }");
+  h.run("openLibraryTab = tab => { window.__tab = tab; }");
   await h.run("gsQuery('终端')");
   assert.deepEqual(h.json("GS.items.map(i => i.act)"), ["device", "device"], "terminals come from the live node list");
   // 播放清单行直达清单页。
@@ -4174,6 +4194,13 @@ test("global search picks route to their pages and navigation clears the box", a
   await h.run("gsPick(GS.items.findIndex(i => i.act === 'playlist'))");
   await flush();
   assert.equal(h.json("window.__pl || null"), "p1", "the playlist row opens its page");
+  // 「查看全部」进曲库分类：词跟着进框，S.search 同步。
+  await h.run("gsQuery('road')");
+  await h.run("gsSeeAll('albums')");
+  await flush();
+  assert.equal(h.json("window.__tab || null"), "albums", "see-all lands on the albums grid");
+  assert.equal(h.el("global-search").value, "road", "and the term travels with it");
+  assert.equal(h.run("S.search"), "road");
   // 设备行把词回填进顶栏，设备视图的本地过滤照常接手。
   await h.run("gsQuery('终端')");
   await h.run("gsPick(GS.items.findIndex(i => i.act === 'device'))");
@@ -4188,4 +4215,53 @@ test("global search picks route to their pages and navigation clears the box", a
   assert.equal(h.run("!!gsPanel()"), false, "navigating away folds the panel");
   assert.equal(h.el("global-search").value, "", "the box resets with the view");
   assert.equal(h.run("S.search"), "");
+});
+
+test("global search remembers recent terms, defers IME composition and answers Ctrl+K", async t => {
+  const h = harness(t); await h.live();
+  // The composition and focus listeners install on document inside boot().
+  h.run("boot()");
+  h.run("globalThis.localStorage = { m: new Map(), getItem(k) { return this.m.has(k) ? this.m.get(k) : null; }, setItem(k, v) { this.m.set(k, String(v)); }, removeItem(k) { this.m.delete(k); } }");
+  h.override = (method, route) => (method === "GET" && route.startsWith("/library/search") ? {
+    query: "abbey", limit: 8,
+    albums: { total: 1, items: [{ name: "Abbey Road", artist: "The Beatles", album: "Abbey Road" }] },
+    artists: { total: 0, items: [] }, tracks: { total: 0, items: [] },
+  } : undefined);
+  h.run("S.playlists = []");
+  // 空框无历史：不铺面板。
+  await h.run("gsQuery('')");
+  assert.equal(h.run("!!gsPanel()"), false, "no history means an empty box keeps the panel folded");
+  h.run("gsHistoryPush('abbey'); gsHistoryPush('beatles'); gsHistoryPush('abbey')");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY)).length"), 2, "the newest term replaces its duplicate");
+  await h.run("gsQuery('')");
+  assert.match(h.el("gs-pop").innerHTML, /最近搜索/, "an empty box echoes recent terms");
+  assert.match(h.el("gs-pop").innerHTML, /清空历史/, "and offers to wipe them");
+  // 历史行点击：回填输入框并真实检索。
+  await h.run("gsPick(0)");
+  await flush();
+  assert.equal(h.el("global-search").value, "abbey", "the first history row is the newest term");
+  assert.ok(h.paths().some(p => p === "/library/search"), "history rows run a real search");
+  h.run("for (let i = 0; i < 10; i++) gsHistoryPush('t' + i);");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY)).length"), 8, "history caps at eight terms");
+  assert.equal(h.json("JSON.parse(localStorage.getItem(GS_HISTORY_KEY))[0]"), "t9", "newest first");
+  // 输入法：合成期间不排查询，落词后补一次。
+  const sched = () => [...h.timeouts.entries()].filter(([, task]) => task.ms === 250).length;
+  h.document.dispatch("compositionstart", {});
+  assert.equal(h.run("GS.composing"), true, "composition start mutes the debouncer");
+  const n0 = sched();
+  h.run("gsSchedule('wei')");
+  assert.equal(sched(), n0, "no debounce timer while the IME holds the term");
+  h.document.dispatch("compositionend", { target: { id: "global-search", value: "威" } });
+  assert.equal(h.run("GS.composing"), false);
+  assert.equal(sched(), n0 + 1, "the committed word schedules the deferred query");
+  // Ctrl+K：聚焦输入框，空框带回历史面板。
+  h.run("gsClose()");
+  h.run("window.__box = document.querySelector('#global-search')");
+  h.el("global-search").value = "";
+  h.run("onKey({ key: 'k', ctrlKey: true, target: { closest: () => null }, preventDefault() {} })");
+  assert.equal(h.run("document.activeElement === window.__box"), true, "Ctrl+K focuses the search box");
+  assert.match(h.el("gs-pop").innerHTML, /最近搜索/, "and an empty box opens straight into the history");
+  h.run("gsHistoryClear()");
+  assert.equal(h.run("localStorage.getItem(GS_HISTORY_KEY) === null"), true, "clear-history drops the stored list");
+  assert.equal(h.run("!!gsPanel()"), false, "and folds the panel back");
 });

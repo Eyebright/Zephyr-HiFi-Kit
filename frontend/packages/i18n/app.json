@@ -11428,9 +11428,9 @@
       "key": "globalSearchPlaceholder",
       "quoted": true,
       "values": [
-        "全局搜索…（按 / 聚焦）",
-        "全域搜尋…（按 / 聚焦）",
-        "Global search… (press / to focus)"
+        "全局搜索…（按 / 或 Ctrl+K）",
+        "全域搜尋…（按 / 或 Ctrl+K）",
+        "Global search… (press / or Ctrl+K to focus)"
       ],
       "sep": ","
     },
@@ -11530,6 +11530,39 @@
         "未知曲目",
         "未知曲目",
         "Unknown title"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsSeeAll",
+      "quoted": true,
+      "values": [
+        "查看全部 →",
+        "查看全部 →",
+        "See all →"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsHistory",
+      "quoted": true,
+      "values": [
+        "最近搜索",
+        "最近搜尋",
+        "Recent searches"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "gsHistoryClear",
+      "quoted": true,
+      "values": [
+        "清空历史",
+        "清空歷史",
+        "Clear history"
       ],
       "sep": ","
     },
