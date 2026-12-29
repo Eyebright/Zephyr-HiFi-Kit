@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"hifihub/server/internal/agenttokens"
 	"hifihub/server/internal/alerts"
 	"hifihub/server/internal/aptsrc"
 	"hifihub/server/internal/audit"
@@ -25,7 +26,6 @@ import (
 	"hifihub/server/internal/domain"
 	"hifihub/server/internal/keys"
 	"hifihub/server/internal/library"
-	"hifihub/server/internal/agenttokens"
 	"hifihub/server/internal/license"
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/metrics"
@@ -337,6 +337,7 @@ func (a *API) routes() {
 	a.playScope("GET /api/v1/nodes/{id}/devices/{hw}/dsp", a.nodeDeviceDSP)
 	a.adminScope("PUT /api/v1/nodes/{id}/devices/{hw}/dsp", a.setNodeDeviceDSP)
 	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/dsd", a.setNodeDeviceDSDMode)
+	a.adminScope("PATCH /api/v1/nodes/{id}/devices/{hw}/mqa", a.setNodeDeviceMQASoftware)
 	a.playScope("GET /api/v1/dsp/presets", a.dspPresets)
 	// Saving a curve under a name is an operator's act, so it is admin-gated like the device write.
 	a.adminScope("POST /api/v1/dsp/presets", a.dspPresetSave)

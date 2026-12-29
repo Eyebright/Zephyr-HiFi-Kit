@@ -106,6 +106,7 @@
 .tc-dev-key { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .tc-dev-states { display: flex; flex-wrap: wrap; gap: 4px; }
 .tc-dev-dsd { margin-top: 4px; padding: 2px 6px; font-size: 11px; max-width: 110px; }
+.tc-dev-mqa { margin-top: 4px; margin-left: 4px; padding: 2px 6px; font-size: 11px; max-width: 110px; }
 .switch.sm .track { width: 30px; height: 17px; }
 .switch.sm .track::after { width: 11px; height: 11px; }
 .switch.sm input:checked + .track::after { left: 15px; }

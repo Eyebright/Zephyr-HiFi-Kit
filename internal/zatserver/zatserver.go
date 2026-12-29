@@ -138,14 +138,17 @@ type PlayStatus struct {
 	// ConfiguredDevice is the server-side DAC suggestion (node.dac_device).
 	ConfiguredDevice string `json:"configured_device"`
 	MQA              bool   `json:"mqa"`
-	BitPerfect       bool   `json:"bit_perfect"`
-	MQACapable       bool   `json:"mqa_capable"`
-	DoP              bool   `json:"dop"`
-	DSDRate          int    `json:"dsd_rate"`
-	DoPCapable       bool   `json:"dop_capable"`
-	Converted        bool   `json:"converted"`
-	OutputFallback   string `json:"output_fallback,omitempty"`
-	Local            bool   `json:"local,omitempty"`
+	// MQADegraded marks an MQA track played as core PCM by the device's
+	// software-processing opt-in: volume and EQ work, DAC unfold does not.
+	MQADegraded    bool   `json:"mqa_degraded,omitempty"`
+	BitPerfect     bool   `json:"bit_perfect"`
+	MQACapable     bool   `json:"mqa_capable"`
+	DoP            bool   `json:"dop"`
+	DSDRate        int    `json:"dsd_rate"`
+	DoPCapable     bool   `json:"dop_capable"`
+	Converted      bool   `json:"converted"`
+	OutputFallback string `json:"output_fallback,omitempty"`
+	Local          bool   `json:"local,omitempty"`
 }
 
 var (
@@ -488,12 +491,12 @@ type endpoint struct {
 	paceBlocked bool
 	// paceCeilMS raises the pacing ceiling above paceMaxMS for plays that pre-buffer
 	// deeply (a slow cloud link). Zero means the default cap. Set per play by resetPacing.
-	paceCeilMS  int
-	lastStatus  time.Time
-	sentSince   int64
-	trackID     string
-	title       string
-	meta        zat.TrackMeta
+	paceCeilMS int
+	lastStatus time.Time
+	sentSince  int64
+	trackID    string
+	title      string
+	meta       zat.TrackMeta
 	// caps is set at HELLO; STATUS may refresh capabilities and device names.
 	caps       zat.Caps
 	alsaDevice string
@@ -513,6 +516,7 @@ type endpoint struct {
 	underruns   int
 	volume      int // last server-set soft volume; STATUS does not carry it
 	mqa         bool
+	mqaDegraded bool // MQA track played as core PCM per device opt-in (mqa stays true)
 	dop         bool
 	dsdRate     int
 	converted   bool
@@ -1300,7 +1304,13 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		dec, dop, earlyConverted = nd, false, true
 	}
 	format := dec.Format()
-	if !dop && !track.MQA {
+	// Per-device opt-in: with MQA software processing allowed the track is served
+	// as its decoded core PCM — negotiated, EQ'd, volume-scaled like any other —
+	// and every strict-path rule below treats it as plain PCM. The DAC's unfold
+	// and auth cannot survive software gain or filtering, so the honest price of
+	// a live volume slider here is an unauthenticated, unfolded stream.
+	mqaDegraded := track.MQA && s.deviceMQASoftware(nodeID, target.HW)
+	if !dop && (!track.MQA || mqaDegraded) {
 		want := negotiatePCM(format, caps)
 		if want != format {
 			nd, isBit, cerr := convertedSource(sourcePath, dec, want, track.CueStart, track.CueEnd, track.DurationMS)
@@ -1332,7 +1342,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		deviceKey: target.DeviceKey, lockDevice: deviceKey != "", paused: paused, resumeCh: make(chan struct{}), seekWake: make(chan struct{}),
 		streamURL: remoteURL, remoteStream: remoteSource, releaseStream: revoke, latency: tl,
 		remotePrebufferMS: remotePrebufferMS, remotePaceCeilMS: remotePaceCeilMS,
-		resumeFallback:    resumeFallback && startMS > 0}
+		resumeFallback: resumeFallback && startMS > 0}
 	if dop {
 		total := dec.TotalSamples()
 		dur := 0
@@ -1351,14 +1361,15 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		DurationMS: track.DurationMS, Codec: track.Codec, Rate: format.Rate, Channels: format.Channels,
 		SourceRate: track.Rate, SourceBits: track.Bits, BitRate: track.EffectiveBitRate(),
 		CoverURL: coverPath(track),
-		MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
+		MQA:      track.MQA, DoP: dop, DSDRate: dsdRate,
 	}
 	device := target.HW
 	volume := s.deviceVolume(nodeID, device)
 	mqaCapable, dopCapable := caps.MQA, caps.DoP
 	// MQA and DoP need an untouched bit path: a capable agent, strict hw output,
 	// and no software volume. Refuse early instead of playing degraded audio.
-	if track.MQA || dop {
+	// (A degraded MQA session is plain PCM and skips this whole gate.)
+	if (track.MQA && !mqaDegraded) || dop {
 		if e.local != nil {
 			dec.Close()
 			return "", ErrLocalBitPerfect
@@ -1382,7 +1393,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			return "", fmt.Errorf("%w（当前 %s）", ErrDoPDevice, device)
 		}
 	}
-	ps.format, ps.channels, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, format.Channels, device, dec.TotalSamples(), format.Rate, track.MQA
+	// ps.mqa means "strict MQA passthrough": a degraded MQA play is plain PCM to
+	// every gate (SETUP wire flag, DSP bypass, volume lock, ack ladder), while
+	// e.mqa below still records the track as MQA for the console badge.
+	ps.format, ps.channels, ps.device, ps.totalSamples, ps.rate, ps.mqa = format.Format, format.Channels, device, dec.TotalSamples(), format.Rate, track.MQA && !mqaDegraded
 	ps.dop, ps.dsdRate, ps.converted = dop, dsdRate, earlyConverted
 	ps.bitstream = bitstreamTarget
 	// Superseding the previous stream and installing this one is a single step.
@@ -1421,7 +1435,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	e.meta = meta
 	e.state = zat.StateReady
 	e.volume = volume
-	if track.MQA || dop {
+	if ps.mqa || dop {
 		e.volume = 100 // strict sessions force unity gain on the terminal
 	}
 	e.playErr = "" // an earlier tail's failure must not shadow this attempt
@@ -1463,7 +1477,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
 			Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
 			ALSADevice: device, LockDevice: ps.lockDevice,
-			TotalSamples: dec.TotalSamples(), MQA: track.MQA, DoP: dop, DSDRate: dsdRate,
+			TotalSamples: dec.TotalSamples(), MQA: ps.mqa, DoP: dop, DSDRate: dsdRate,
 		}
 		// abort tears down a play that never reached the stream goroutine; it must
 		// close done so a concurrent StartPlay waiting on us can proceed. The POST
@@ -1503,13 +1517,13 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		// can overrun this wait; treating the silence as incapability drops DoP (or
 		// resamples PCM) for a track the DAC is perfectly able to play. Put one identical
 		// SETUP on the wire before entering the fallback ladder.
-		if !track.MQA && errors.Is(ackErr, errSetupTimeout) {
+		if !ps.mqa && errors.Is(ackErr, errSetupTimeout) {
 			ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
 			slog.Info("zat play setup retry", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
 		}
-		if ackErr == nil && ack.OK && (!(track.MQA || dop) || ack.BitPerfect) {
+		if ackErr == nil && ack.OK && (!(ps.mqa || dop) || ack.BitPerfect) {
 			ps.bitPerfect = ack.BitPerfect
-		} else if track.MQA {
+		} else if ps.mqa {
 			return abort(setupFailure(ack, ackErr))
 		} else {
 			firstFailure := setupFailure(ack, ackErr)
@@ -1564,7 +1578,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 				e.resetPacing(bytesPerMS, ps.remotePaceCeilMS)
 				setup = zat.Setup{
 					SessionID: sessionID, TrackID: trackID, Format: format.Format, Rate: format.Rate,
-						Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
+					Channels: format.Channels, PrebufferMS: ps.setupPrebufferMS(), BufferCeilMS: ps.setupBufferCeilMS(),
 					ALSADevice: device, LockDevice: ps.lockDevice,
 					TotalSamples: dec.TotalSamples(), MQA: false, DoP: false, DSDRate: dsdRate,
 				}
@@ -1634,7 +1648,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			}
 		}
 		_ = e.control(zat.TypeTrackMeta, meta)
-		if !(track.MQA || dop) && volume != 100 {
+		if !(ps.mqa || dop) && volume != 100 {
 			if err := e.control(zat.TypeVolume, zat.Volume{SessionID: sessionID, Volume: volume}); err != nil {
 				return abort(err)
 			}
@@ -1671,6 +1685,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		}
 		e.pts = startSamples
 		e.mqa = track.MQA
+		e.mqaDegraded = mqaDegraded
 		e.dop = dop
 		e.dsdRate = dsdRate
 		e.converted = ps.converted
@@ -1850,6 +1865,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.state = zat.StateStopped
 		e.play = nil
 		e.mqa = false
+		e.mqaDegraded = false
 		e.dop = false
 		e.dsdRate = 0
 		e.converted = false
@@ -2464,10 +2480,12 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.PlayError = e.playErr
 	st.Volume = e.volume
 	st.MQA = e.mqa
+	st.MQADegraded = e.mqaDegraded
 	// e.bitPerfect is the path verdict from the setup ack; a soft-volume
-	// turn-down multiplies samples on the agent, which voids it. MQA/DoP
-	// streams bypass the soft volume, so their verdict stands regardless.
-	st.BitPerfect = e.bitPerfect && (e.mqa || e.dop || e.volume == 100)
+	// turn-down multiplies samples on the agent, which voids it. Strict
+	// MQA/DoP streams bypass the soft volume, so their verdict stands
+	// regardless — a degraded MQA session is on the soft path and does not.
+	st.BitPerfect = e.bitPerfect && ((e.mqa && !e.mqaDegraded) || e.dop || e.volume == 100)
 	st.MQACapable = e.caps.MQA
 	st.DoP = e.dop
 	st.DSDRate = e.dsdRate

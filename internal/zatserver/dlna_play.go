@@ -78,8 +78,8 @@ type dlnaSession struct {
 	// path is the local file the backdrop decodes. The pull stream may hand the device the
 	// original bytes or a server-decoded WAV, but the curve follows the melody either way only if
 	// it can reach the source; a remote-only stream leaves it empty and the backdrop stays neutral.
-	path string
-	rate int
+	path  string
+	rate  int
 	total uint64
 	// baseSample and baseAt are the last confirmed position and the moment it was confirmed:
 	// between two polls the clock carries the position forward.
@@ -454,7 +454,8 @@ func coverPath(track library.Track) string {
 
 // dlnaDIDL builds the metadata document for a session from what the session itself decided, so
 // a re-push cannot describe the stream differently than the play did.
-func (s *Server) dlnaDIDL(ds *dlnaSession) string {	ds.mu.Lock()
+func (s *Server) dlnaDIDL(ds *dlnaSession) string {
+	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	return dlna.DIDL(dlna.Meta{
 		ID: ds.track.ID, Title: ds.track.Title, Artist: ds.track.Artist, Album: ds.track.Album,
@@ -504,7 +505,7 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 	e.state = state
 	e.pts = ds.position(time.Now())
 	e.volume = volume
-	e.mqa, e.dop, e.dsdRate, e.bitPerfect = false, false, 0, false
+	e.mqa, e.mqaDegraded, e.dop, e.dsdRate, e.bitPerfect = false, false, false, 0, false
 	e.converted = ds.pf.Container != "file"
 	e.outputRate = ds.rate
 	s.syncNodePlayingLocked(e)

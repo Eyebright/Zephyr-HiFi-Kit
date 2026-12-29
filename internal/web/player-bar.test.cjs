@@ -2797,6 +2797,22 @@ test("mode icon menu reflects and updates the per-terminal mode; codec badge onl
   assert.equal(badge.hidden, true, "MQA icon must stay hidden for non-MQA sources");
 });
 
+// 设备开了「MQA 软件处理」：徽标仍在但说明降级事实，音量滑杆不再锁死。
+test("degraded MQA badge tells the truth and leaves volume adjustable", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a")];
+  h.plays[deviceKey("a")] = h.play({ mqa: true, mqa_degraded: true });
+  await h.init();
+  const badge = h.el("pb-mqa");
+  assert.equal(badge.hidden, false);
+  assert.match(badge.innerHTML, /MQA/);
+  assert.match(badge.title, /软件处理/);
+  assert.equal(h.el("pb-volume").disabled, false, "degraded play must leave the volume slider open");
+  h.run("S.play['a::hw:1'] = { ...S.play['a::hw:1'], mqa_degraded: false }; paintPlayerBar()");
+  assert.doesNotMatch(badge.title, /软件处理/, "strict badge must not claim degradation");
+  assert.equal(h.el("pb-volume").disabled, true, "strict MQA locks the slider again");
+});
+
 test("plug fallback disclosure surfaces as a player bar badge with device tooltip", async t => {
   const h = harness(t);
   h.nodes = [h.node("a")];

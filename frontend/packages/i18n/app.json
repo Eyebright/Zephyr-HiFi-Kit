@@ -12149,6 +12149,17 @@
     },
     {
       "indent": "  ",
+      "key": "mqaDegradedBadge",
+      "quoted": true,
+      "values": [
+        "软件处理播放：MQA 以解码后的核心 PCM 输出，音量与 EQ 可用；硬件展开与认证链路已关闭",
+        "軟體處理播放：MQA 以解碼後的核心 PCM 輸出，音量與 EQ 可用；硬體展開與認證鏈路已關閉",
+        "Software-processed: MQA plays as its decoded core PCM with volume and EQ available; hardware unfold and the authenticated path are off"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "mqaVolumeLocked",
       "quoted": true,
       "values": [

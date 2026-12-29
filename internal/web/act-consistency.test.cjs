@@ -39,7 +39,7 @@
           experience.js, frontend/packages/library/browse.js,
           frontend/packages/favorites/engine.js (阶段 D2c, was favorites.js), settings.js; plus direct
           `CHG["k"] =` assigns (app.js album-track-sel, terminal-center.js
-          tc-dev-dsd / tc-task-filter).
+          tc-dev-dsd / tc-dev-mqa / tc-task-filter).
 
    Legal exceptions, explicitly whitelisted:
 

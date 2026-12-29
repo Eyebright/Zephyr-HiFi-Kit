@@ -233,6 +233,10 @@ func (s *Store) additiveMigrate() error {
 		{"node_devices", "reported_name", "TEXT NOT NULL DEFAULT ''"},
 		{"node_devices", "volume", "INTEGER NOT NULL DEFAULT 100"},
 		{"node_devices", "dsd_mode", "TEXT NOT NULL DEFAULT 'pcm'"},
+		// node_devices: MQA software-processing opt-in. With it on, MQA tracks play
+		// as their decoded core PCM (no bit-perfect path, no DAC unfold) so volume
+		// and EQ stay usable; off keeps the strict locked passthrough.
+		{"node_devices", "mqa_software", "INTEGER NOT NULL DEFAULT 0"},
 		// enabled_set marks the rows whose activation an operator chose by hand.
 		// The host's outputs are switched on by enumeration unless this says
 		// otherwise, which is what lets a row created before the host had a

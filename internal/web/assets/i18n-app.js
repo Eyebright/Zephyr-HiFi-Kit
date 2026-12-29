@@ -1116,6 +1116,7 @@ I18n.register("app", {
   "mqaBadge": ["MQA · 原样直通至 DAC","MQA · 原樣直通至 DAC","MQA · passthrough to DAC"],
   "mqaBitPerfect": ["位完美直通","位完美直通","Bit-perfect passthrough"],
   "mqaNotBitPerfect": ["未确认位完美","未確認位完美","Bit-perfect not confirmed"],
+  "mqaDegradedBadge": ["软件处理播放：MQA 以解码后的核心 PCM 输出，音量与 EQ 可用；硬件展开与认证链路已关闭","軟體處理播放：MQA 以解碼後的核心 PCM 輸出，音量與 EQ 可用；硬體展開與認證鏈路已關閉","Software-processed: MQA plays as its decoded core PCM with volume and EQ available; hardware unfold and the authenticated path are off"],
   "mqaVolumeLocked": ["MQA 位完美播放期间软件音量锁定为 100%，请在 DAC 上调节","MQA 位完美播放期間軟體音量鎖定為 100%，請在 DAC 上調整","Software volume is locked at 100% for bit-perfect MQA; adjust on the DAC"],
   "dopBadge": ["DSD · DoP 原样直通至 DAC","DSD · DoP 原樣直通至 DAC","DSD · DoP passthrough to DAC"],
   "dopBitPerfect": ["DSD 位完美直通","DSD 位完美直通","DSD bit-perfect passthrough"],

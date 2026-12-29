@@ -277,6 +277,19 @@ func TestNodeDeviceRegistry(t *testing.T) {
 			t.Fatalf("deactivate not persisted: %s", b)
 		}
 	}
+	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/mqa", map[string]any{"allow": true}); s != 200 {
+		t.Fatalf("mqa software on: %d %s", s, b)
+	}
+	s, b = doJSON(t, "GET", base+"/nodes/"+nid+"/devices", nil)
+	for _, d := range mustJSON(t, b)["devices"].([]any) {
+		m := d.(map[string]any)
+		if m["hw"] == "hw:2,0" && m["mqa_software"] != true {
+			t.Fatalf("mqa_software not persisted: %s", b)
+		}
+	}
+	if s, b := doJSON(t, "PATCH", base+"/nodes/"+nid+"/devices/hw:2,0/mqa", map[string]any{}); s != 400 {
+		t.Fatalf("mqa without allow expected 400, got %d %s", s, b)
+	}
 }
 
 // TestNodeDeviceListHidesNetworkOutputs pins the console's 输出设备 presentation rule: a node's

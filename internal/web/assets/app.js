@@ -1842,17 +1842,18 @@ function paintPlayerBar() {
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
   paintBarEq(key);
-  const mqa = !!(active && p.mqa), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = mqa || dop;
+  const mqa = !!(active && p.mqa), mqaSoft = !!(active && p.mqa_degraded), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = (mqa && !mqaSoft) || dop;
   const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
   const mqaBadge = $("#pb-mqa");
   if (mqaBadge) {
-    mqaBadge.hidden = !(strict || converted || fallbackTip);
+    mqaBadge.hidden = !(strict || mqaSoft || converted || fallbackTip);
     if (converted) mqaBadge.innerHTML = codecMark("pcm", "DSD→PCM");
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
     else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
     const convTip = converted ? [appT("dsdConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
-    mqaBadge.title = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge")) : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge")));
+    mqaBadge.title = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge"))
+      : (mqaSoft ? appT("mqaDegradedBadge") : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"))));
   }
   const rate = p.rate || (t && t.rate) || 0;
   const total = active ? Math.max(0, p.duration_ms || (t && t.duration_ms) || 0) : 0;
@@ -2125,7 +2126,7 @@ async function volumeMuteToggle(prefix) {
   const slider = $("#" + prefix + "-volume");
   const p = S.play[key] || {};
   if (PB.muteBusy) return;
-  if (slider && slider.disabled) { toast(appT(p.mqa || p.dop ? "volLockedToast" : "volMuteIdle"), "warn"); return; }
+  if (slider && slider.disabled) { toast(appT(((p.mqa && !p.mqa_degraded) || p.dop) ? "volLockedToast" : "volMuteIdle"), "warn"); return; }
   const current = Number(slider && slider.value !== "" ? slider.value : (p.volume == null ? 100 : p.volume));
   const target = requirePlaybackDevice(key); if (!target) return;
   const next = current > 0 ? 0 : (PB.mutePrev[key] || 50);
