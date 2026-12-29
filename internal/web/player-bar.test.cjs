@@ -4287,7 +4287,8 @@ test("global search v2 fetches one ranked bundle with skeletons, counts, covers 
   assert.deepEqual(h.json("GS.items.map(i => i.act)"), ["album", "artist", "track", "playlist"], "hits group by source in order");
   const html = h.el("gs-pop").innerHTML;
   assert.match(html, /专辑 · 2/, "group titles carry the server-side hit total");
-  assert.match(html, /\/covers\/h1\/128/, "album rows ride their cover thumbnail through the existing cover channel");
+  assert.match(html, /\/covers\/h1\/96/, "album rows ride their cover thumbnail through the existing cover channel");
+  assert.doesNotMatch(html, /\/covers\/[^/"']\/(?!96\/|256\/|384\/|640\/)\d+/, "every search row must ask a size the cover route serves, else the img breaks");
   assert.match(html, /<b>/, "the matched term is highlighted in the row name");
   assert.match(html, /data-act="gs-seeall" data-cat="albums"/, "an overflowing album group offers the see-all exit");
   assert.doesNotMatch(html, /data-cat="artists"/, "a group that fits on the page stays without an exit");

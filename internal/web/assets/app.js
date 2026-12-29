@@ -5313,7 +5313,7 @@ async function gsQuery(q) {
   if (bundle) {
     push("gsAlbums", "disc", bundle.albums, "albums", it => (it.name || it.value) && ({
       act: "album", label: it.name || it.value, artist: it.artist || "", album: it.album ?? it.value ?? "",
-      cover: it.cover_hash ? coverURL(it.cover_hash, 128) : "",
+      cover: it.cover_hash ? coverURL(it.cover_hash, 96) : "",
       sub: [it.year ? String(it.year) : "", it.track_count ? appT("m151", { count: it.track_count }) : ""].filter(Boolean).join(" · "),
     }));
     push("gsArtists", "person", bundle.artists, "artists", it => (it.name || it.value) && ({
@@ -5321,7 +5321,7 @@ async function gsQuery(q) {
     }));
     push("gsTracks", "music", bundle.tracks, "tracks", it => it.track && it.track.id && ({
       act: "track", label: it.track.title || appT("gsUnknownTrack"), id: it.track.id,
-      cover: it.cover_hash ? coverURL(it.cover_hash, 128) : "",
+      cover: it.cover_hash ? coverURL(it.cover_hash, 96) : "",
       sub: [it.track.album, it.track.artist].filter(Boolean).join(" · "),
     }));
   }
