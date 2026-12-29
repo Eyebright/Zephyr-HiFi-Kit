@@ -1436,7 +1436,7 @@ I18n.registerLocale("zh-CN", "features", {
     favReadTrackFailed: "无法读取收藏曲目",
     tcLocalAudioNode: "本机音频",
     tcLocalPlayback: "服务端本机播放",
-    tcLocalNote: "播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。本机没有终端代理：系统信息、网络诊断与软件包检查由服务端进程直接读取，系统变更不代执行。",
+    tcLocalNote: "播放走服务端本机的音频输出，可在下方选择设备，未选时使用系统默认；本机无终端代理。",
     tcAdvanced: "高级维护",
     tcWorkspace: "音频设备工作区",
     tcAdd: "SSH 添加终端",

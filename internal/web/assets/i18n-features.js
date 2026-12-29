@@ -230,7 +230,7 @@ I18n.register("features", {
   // named in the page language rather than in whatever Chinese text the row was created with.
   tcLocalAudioNode: ["本机音频", "本機音訊", "Local audio"],
   tcLocalPlayback: ["服务端本机播放", "伺服器本機播放", "Server-local playback"],
-  tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备；未选择时使用系统默认输出。本机没有终端代理：系统信息、网络诊断与软件包检查由服务端进程直接读取，系统变更不代执行。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置；未選擇時使用系統預設輸出。本機沒有終端代理：系統資訊、網路診斷與軟體套件檢查由伺服器程序直接讀取，系統變更不會代為執行。", "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent: system info, network diagnostics and the package check are read by the server process itself, and system changes are never applied on your behalf."],
+  tcLocalNote: ["播放走服务端本机的音频输出，可在下方选择设备，未选时使用系统默认；本机无终端代理。", "播放走伺服器本機的音訊輸出，可在下方選擇裝置，未選時使用系統預設；本機無終端代理。", "Playback runs through the server's own audio output; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent."],
   tcAdvanced: ["高级维护", "進階維護", "Advanced maintenance"],
   tcWorkspace: ["音频设备工作区", "音訊裝置工作區", "Audio devices workspace"],
   tcAdd: ["SSH 添加终端", "SSH 新增終端", "Add terminal via SSH"],

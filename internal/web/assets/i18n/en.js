@@ -1436,7 +1436,7 @@ I18n.registerLocale("en", "features", {
     favReadTrackFailed: "Could not load the favorite track",
     tcLocalAudioNode: "Local audio",
     tcLocalPlayback: "Server-local playback",
-    tcLocalNote: "Playback runs through the server's own audio outputs; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent: system info, network diagnostics and the package check are read by the server process itself, and system changes are never applied on your behalf.",
+    tcLocalNote: "Playback runs through the server's own audio output; pick a device below, or the system default when none is chosen. This machine runs no endpoint agent.",
     tcAdvanced: "Advanced maintenance",
     tcWorkspace: "Audio devices workspace",
     tcAdd: "Add terminal via SSH",
