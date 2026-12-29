@@ -12259,6 +12259,17 @@
     },
     {
       "indent": "  ",
+      "key": "sigPathModeStrict",
+      "quoted": true,
+      "values": [
+        "设备音量策略：严格（宁拒勿降）",
+        "裝置音量策略：嚴格（寧拒勿降）",
+        "Device volume policy: strict (refuse, never degrade)"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "mqaDegradedBadge",
       "quoted": true,
       "values": [

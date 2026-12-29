@@ -3917,11 +3917,20 @@
     },
     {
       "indent": "  ",
+      "key": "tcVolStrict",
+      "values": [
+        "严格（宁拒勿降）",
+        "嚴格（寧拒勿降）",
+        "Strict (refuse, never degrade)"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "tcVolModeHint",
       "values": [
-        "自动：优先使用 DAC 硬件音量，无硬件音量时滑杆触发软件链；软件：始终走软件处理链，位完美曲目会降级；固定：位完美曲目钉在 100 直通，滑杆不改变本串流，适合由后级或前级控制音量。",
-        "自動：優先使用 DAC 硬體音量，無硬體音量時滑桿觸發軟體鏈；軟體：始終走軟體處理鏈，位完美曲目會降級；固定：位完美曲目釘在 100 直通，滑桿不改變本串流，適合由後級或前級控制音量。",
-        "Auto: uses the DAC's hardware volume when it has one, otherwise the slider moves the stream onto the software chain. Software: always plays through the processed chain, so bit-perfect tracks are degraded. Fixed: pins bit-perfect tracks at 100 and leaves the stream untouched when the slider moves — set the gain on your downstream amp."
+        "自动：优先使用 DAC 硬件音量，无硬件音量时滑杆触发软件链；软件：始终走软件处理链，位完美曲目会降级；固定：位完美曲目钉在 100 直通，滑杆不改变本串流，适合由后级或前级控制音量；严格：宁可拒播提示也不静默降级，音量/EQ/转码任一干预都会拒绝该次播放。",
+        "自動：優先使用 DAC 硬體音量，無硬體音量時滑桿觸發軟體鏈；軟體：始終走軟體處理鏈，位完美曲目會降級；固定：位完美曲目釘在 100 直通，滑桿不改變本串流，適合由後級或前級控制音量；嚴格：寧可拒播提示也不靜默降級，音量／EQ／轉碼任一干預都會拒絕該次播放。",
+        "Auto: uses the DAC's hardware volume when it has one, otherwise the slider moves the stream onto the software chain. Software: always plays through the processed chain, so bit-perfect tracks are degraded. Fixed: pins bit-perfect tracks at 100 and leaves the stream untouched when the slider moves — set the gain on your downstream amp. Strict: refuses a play that could only run processed — volume, EQ or any conversion — instead of silently degrading it."
       ]
     },
     {

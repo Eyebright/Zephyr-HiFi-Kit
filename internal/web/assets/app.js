@@ -162,6 +162,7 @@ function signalPathTip(p, flags) {
   if (p.dsp_applied) steps.push(appT("sigPathDsp"));
   if (p.volume_mode === "fixed") steps.push(appT("sigPathModeFixed"));
   else if (p.volume_mode === "software") steps.push(appT("sigPathModeSoftware"));
+  else if (p.volume_mode === "strict") steps.push(appT("sigPathModeStrict"));
   if (!steps.length) return "";
   const verdict = p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaNotBitPerfect");
   return appT("sigPathTitle") + ": " + verdict + "\n" + steps.map(s => "· " + s).join("\n");

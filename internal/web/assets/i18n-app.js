@@ -1126,6 +1126,7 @@ I18n.register("app", {
   "sigPathDsp": ["EQ/重采样处理生效","EQ/重取樣處理生效","EQ/resampling in the path"],
   "sigPathModeFixed": ["设备音量策略：固定位完美","裝置音量策略：固定位完美","Device volume policy: fixed bit-perfect"],
   "sigPathModeSoftware": ["设备音量策略：软件音量","裝置音量策略：軟體音量","Device volume policy: software volume"],
+  "sigPathModeStrict": ["设备音量策略：严格（宁拒勿降）","裝置音量策略：嚴格（寧拒勿降）","Device volume policy: strict (refuse, never degrade)"],
   "mqaDegradedBadge": ["软件处理播放：MQA 以解码后的核心 PCM 输出，音量与 EQ 可用；硬件展开与认证链路已关闭","軟體處理播放：MQA 以解碼後的核心 PCM 輸出，音量與 EQ 可用；硬體展開與認證鏈路已關閉","Software-processed: MQA plays as its decoded core PCM with volume and EQ available; hardware unfold and the authenticated path are off"],
   "dopBadge": ["DSD · DoP 原样直通至 DAC","DSD · DoP 原樣直通至 DAC","DSD · DoP passthrough to DAC"],
   "dopBitPerfect": ["DSD 位完美直通","DSD 位完美直通","DSD bit-perfect passthrough"],

@@ -1081,9 +1081,9 @@
       "indent": "  ",
       "key": "volume_mode_invalid",
       "values": [
-        "音量模式须为 auto、software 或 fixed。",
-        "音量模式須為 auto、software 或 fixed。",
-        "Volume mode must be auto, software or fixed."
+        "音量模式须为 auto、software、fixed 或 strict。",
+        "音量模式須為 auto、software、fixed 或 strict。",
+        "Volume mode must be auto, software, fixed or strict."
       ]
     },
     {
