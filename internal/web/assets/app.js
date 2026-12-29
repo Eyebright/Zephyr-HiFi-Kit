@@ -1444,7 +1444,7 @@ const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
-  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null,
+  seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, muteBusy: "", pendingTransport: null,
   // 批次1乐观态：transit 记每台设备在途的传输写（pause/resume/start/prev/next/stop），
   // modeBusy 是队列模式写的单飞闸；写入确认或失败前，按钮锁定、轮询不回填真实态。
   transit: {}, modeBusy: null,
@@ -1479,6 +1479,32 @@ function transitPlay(key, p) {
 function paintTransit(key) {
   paintPlayerBar();
   if (key && PLY.deviceKey === key && $("#ply-body")) paintPlayerLive();
+}
+/* 批次2在途态原语：ACT 处理器拿得到触发元素（onClick 传 el），busyAct 给它挂
+   .busy（CSS 负责转环+屏蔽点击），异步收尾复原；拿不到元素的老调用面直接放行，
+   不改既有行为。行内按钮随后被整表重绘也没关系——finally 只会摸到游离节点。 */
+async function busyAct(el, fn) {
+  if (!el || !el.classList || el.classList.contains("busy")) return fn ? fn() : undefined;
+  const wasDisabled = el.disabled;
+  el.classList.add("busy"); el.disabled = true;
+  try { return await fn(); } finally { el.classList.remove("busy"); el.disabled = wasDisabled; }
+}
+/* 静音回显三件套：徽标、按下态、带恢复目标的提示。音量图标切换仍由各 paint 顺手做，
+   这里只统一 summary 侧的状态呈现（播放条 pb 与播放控制台 ply 共用）。 */
+function paintVolumeMutedState(prefix, muted, prev) {
+  const chip = $("#" + prefix + "-vol-mute");
+  if (chip) chip.hidden = !muted;
+  const btn = $("#" + prefix + "-vol-btn");
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", muted ? "true" : "false");
+  btn.classList.toggle("muted", !!muted);
+  const tip = muted ? appT("volMutedTitle") + (prev ? " · " + appT("volMutedPrev", { n: appN(prev) }) : "") : appT("m163");
+  if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+}
+/* 「清空」双击判定窗是否正处于第一下：浮岛渲染据此把按钮点亮成确认色。
+   （PLY_CLEAR_PENDING 是脚本作用域的 let，岛里够不着，只走这个访问器。） */
+function plyClearArmed(deviceKey) {
+  return !!deviceKey && PLY_CLEAR_PENDING === deviceKey && !queueClearAllMode(deviceKey);
 }
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
@@ -1596,7 +1622,7 @@ function devicePopoverHtml(prefix = "pb") {
   return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
 }
 function volumePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
+  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span><span class="pb-vol-mute" id="${prefix}-vol-mute" hidden>${appH("volMutedBadge")}</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
 function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
@@ -1848,17 +1874,13 @@ function paintPlayerBar() {
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
     // Muted means the icon says so: the same zero the slider shows becomes the speaker
-    // cross, and the summary tooltip switches to the unmute hint (双击 is the only way back).
+    // cross, and the summary side (badge/pressed/tooltip) is handled uniformly by the mute paint helper.
     const volIc = $("#pb-vol-ic");
     if (volIc) {
       const muted = active && !strict && Number(vol.value) === 0;
       const want = icon(muted ? "speakerMute" : "speaker", 16);
       if (volIc.innerHTML !== want) volIc.innerHTML = want;
-      const btn = $("#pb-vol-btn");
-      if (btn) {
-        const tip = muted ? appT("volMutedTitle") : appT("m163");
-        if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
-      }
+      paintVolumeMutedState("pb", muted, PB.mutePrev[key]);
     }
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length, playbackTargetStatus(key));
@@ -2097,18 +2119,32 @@ async function hotkeyMute() {
 }
 // 双击音量图标静音/取消静音：与拖动走同一 POST /volume 通道，M 快捷键也收敛到这里。
 // 静音前的音量记在设备键上（PB.mutePrev），恢复兜底 50 与快捷键历史口径一致；
-// 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不提供，不给锁死的路径开后门。
+// 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不开后门，但拒绝要给可见说法；
+// 点击即乐观翻转滑杆，「已静音」徽标与按下态由 paintVolumeMutedState 统一回显。
 async function volumeMuteToggle(prefix) {
   const key = prefix === "ply" ? PLY.deviceKey : PB.deviceKey;
   if (!key) return;
   const slider = $("#" + prefix + "-volume");
-  if (slider && slider.disabled) return;
   const p = S.play[key] || {};
+  if (PB.muteBusy) return;
+  if (slider && slider.disabled) { toast(appT(p.mqa || p.dop ? "volLockedToast" : "volMuteIdle"), "warn"); return; }
   const current = Number(slider && slider.value !== "" ? slider.value : (p.volume == null ? 100 : p.volume));
   const target = requirePlaybackDevice(key); if (!target) return;
+  const next = current > 0 ? 0 : (PB.mutePrev[key] || 50);
   if (current > 0) PB.mutePrev[key] = current;
-  try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: current > 0 ? 0 : (PB.mutePrev[key] || 50), device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  const wrap = $("#" + prefix + "-vol-wrap");
+  PB.muteBusy = prefix;
+  if (wrap) wrap.classList.add("busy");
+  PB.volPending++;
+  if (slider) { slider.value = String(next); const lab = $("#" + prefix + "-volume-value"); if (lab) lab.textContent = appN(next); }
+  if (prefix === "ply" && $("#ply-body")) paintPlayerLive(); else paintPlayerBar();
+  try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: next, device_key: key }); }
+  catch (e) { toast(e.message, "err"); if (slider) slider.blur(); }
+  finally {
+    PB.muteBusy = "";
+    if (wrap) wrap.classList.remove("busy");
+    PB.volPending = Math.max(0, PB.volPending - 1);
+  }
   await refreshPlayerBar();
 }
 function onVolumeButtonDoubleClick(e) {
@@ -2173,11 +2209,25 @@ async function queueRemove(deviceKey, idx) {
 async function queueClear(deviceKey) {
   closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const prevQueue = S.nodeQueue[deviceKey];
+  const prevPlay = S.play[deviceKey];
+  const count = (((prevQueue && prevQueue.tracks) || [])).length;
+  // 乐观塌陷：PUT 在途时先让队列与播放态 visibly 归零，慢链路不再「点了没反应」；
+  // 回执失败且 PUT 未成则整体回滚，轮询自会纠偏残留的半程状态。
+  S.nodeQueue[deviceKey] = { ...(prevQueue || {}), tracks: [], position: 0 };
+  S.play[deviceKey] = { ...(prevPlay || {}), playing: false, state: "idle" };
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive();
+  let putOk = false;
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: [], position: 0, device_key: deviceKey });
+    putOk = true;
     await api("POST", `/nodes/${enc(target.id)}/stop?device_key=${enc(deviceKey)}`);
-    toast(appT("m267"), "ok");
-  } catch (e) { toast(e.message, "err"); }
+    toast(appT("plyClearDone", { count: appN(count) }), "ok");
+  } catch (e) {
+    if (!putOk) { S.nodeQueue[deviceKey] = prevQueue; S.play[deviceKey] = prevPlay; }
+    toast(e.message, "err");
+  }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
@@ -2207,26 +2257,31 @@ function queueClearAllMode(deviceKey) {
   const q = S.nodeQueue[deviceKey];
   return (((q && q.tracks) || []).length) > 0 && !queueHasPending(deviceKey);
 }
-function plyClear(deviceKey) {
+function plyClear(deviceKey, el) {
   if (!deviceKey) return;
+  const repaint = () => { if (deviceKey === PB.deviceKey) paintPlayerBar(); if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive(); };
   const q = S.nodeQueue[deviceKey];
-  if (!(((q && q.tracks) || []).length)) return queueClearPending(deviceKey);
+  if (!(((q && q.tracks) || []).length)) return queueClearPending(deviceKey, el);
   if (queueClearAllMode(deviceKey)) {
     // 「清空全部」态：没有未播放尾段可丢，再挂 260ms 判定窗只会让第一下点击落空，
     // 直接整表清空（含当前曲目）。
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;
-    return queueClear(deviceKey);
+    return busyAct(el, () => queueClear(deviceKey));
   }
   if (PLY_CLEAR_PENDING === deviceKey) {
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;
-    return queueClear(deviceKey);
+    repaint();
+    return busyAct(el, () => queueClear(deviceKey));
   }
   clearTimeout(PLY_CLEAR_TIMER);
   PLY_CLEAR_PENDING = deviceKey;
+  // 判定窗必须让用户看得见：第一下立刻把按钮点亮成确认态并重绘，第二下才算整表清空。
+  repaint();
   PLY_CLEAR_TIMER = setTimeout(() => {
     PLY_CLEAR_PENDING = null;
+    repaint();
     queueClearPending(deviceKey);
   }, PLY_CLEAR_DBL_MS);
 }
@@ -2238,10 +2293,16 @@ async function queueClearPending(deviceKey) {
   const pos = queuePosition(q);
   if (pos >= ids.length - 1) { toast(appT("plyClearPendingEmpty"), "warn"); return; }
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  const tail = ids.length - (pos + 1);
+  // 乐观塌陷同 queueClear：回执前先丢掉尾段，失败再整体恢复。
+  const prevQueue = q;
+  S.nodeQueue[deviceKey] = { ...(q || {}), tracks: (q.tracks || []).slice(0, pos + 1), position: pos };
+  if (deviceKey === PB.deviceKey) paintPlayerBar();
+  if (deviceKey === PLY.deviceKey && $("#ply-body")) paintPlayerLive();
   try {
     S.nodeQueue[deviceKey] = await api("PUT", `/nodes/${enc(target.id)}/queue`, { track_ids: ids.slice(0, pos + 1), position: pos, device_key: deviceKey });
-    toast(appT("plyClearPendingDone"), "ok");
-  } catch (e) { toast(e.message, "err"); }
+    toast(appT("plyClearPendingDone", { count: appN(tail) }), "ok");
+  } catch (e) { S.nodeQueue[deviceKey] = prevQueue; toast(e.message, "err"); }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
@@ -4658,13 +4719,13 @@ const ACT = {
   "node-os": ds => openOsDrawer(ds.id),
   "node-net": ds => openNetDrawer(ds.id),
   "node-console": ds => openConsole(ds.id),
-  "node-auth": ds => nodeAuth(ds.id, false),
-  "node-revoke": ds => nodeAuth(ds.id, true),
+  "node-auth": (ds, el) => busyAct(el, () => nodeAuth(ds.id, false)),
+  "node-revoke": (ds, el) => busyAct(el, () => nodeAuth(ds.id, true)),
   "nd-filter": ds => { S.nodeFilter = ds.f; paintNodes(); },
   "nd-sort": ds => { const k = ds.key; if (S.nodeSort.key === k) S.nodeSort.dir *= -1; else { S.nodeSort.key = k; S.nodeSort.dir = 1; } paintNodeTable(); },
   "nd-clear-sel": () => { S.sel.clear(); paintNodes(); },
-  "bulk-auth": () => bulkAuth(false),
-  "bulk-revoke": () => bulkAuth(true),
+  "bulk-auth": (ds, el) => busyAct(el, () => bulkAuth(false)),
+  "bulk-revoke": (ds, el) => busyAct(el, () => bulkAuth(true)),
   "bulk-delete": () => bulkDelete(),
   "wz-open": () => { if (typeof openWizard === "function") openWizard(); else lazyBundle("terminal").then(() => openWizard()).catch(() => {}); },
   "wz-back": () => {
@@ -4875,11 +4936,11 @@ Object.assign(ACT, {
   // frontend/packages/control/player.js 的 Object.assign(ACT, …)；pb-device-pick 留在主干。
   "queue-prev": ds => queueMove(ds.id, "prev"),
   "queue-next": ds => queueMove(ds.id, "next"),
-  "queue-jump": ds => queueJump(ds.id, parseInt(ds.idx, 10)),
-  "queue-remove": ds => queueRemove(ds.id, parseInt(ds.idx, 10)),
-  "ply-clear": ds => plyClear(ds.id),
-  "queue-clear-all": ds => queueClear(ds.id),
-  "queue-clear-pending": ds => queueClearPending(ds.id),
+  "queue-jump": (ds, el) => busyAct(el, () => queueJump(ds.id, parseInt(ds.idx, 10))),
+  "queue-remove": (ds, el) => busyAct(el, () => queueRemove(ds.id, parseInt(ds.idx, 10))),
+  "ply-clear": (ds, el) => plyClear(ds.id, el),
+  "queue-clear-all": (ds, el) => busyAct(el, () => queueClear(ds.id)),
+  "queue-clear-pending": (ds, el) => busyAct(el, () => queueClearPending(ds.id)),
   "track-enqueue-go": () => trackEnqueueGo(),
   "track-next-go": () => trackEnqueueGo(true),
   "play-pause": ds => playPause(ds.id),

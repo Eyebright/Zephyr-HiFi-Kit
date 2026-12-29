@@ -334,17 +334,13 @@ function paintPlayerLive() {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
     }
-    // 与播放条同一口径：音量归零即换静音图标并把浮层提示改成取消静音。
+    // 与播放条同一口径：音量归零即换静音图标，徽标/按下态/恢复提示走统一辅助。
     const volIc = $("#ply-vol-ic");
     if (volIc) {
       const muted = active && !vol.disabled && Number(vol.value) === 0;
       const want = icon(muted ? "speakerMute" : "speaker", 16);
       if (volIc.innerHTML !== want) volIc.innerHTML = want;
-      const btn = $("#ply-vol-btn");
-      if (btn) {
-        const tip = muted ? appT("volMutedTitle") : appT("m163");
-        if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
-      }
+      paintVolumeMutedState("ply", muted, PB.mutePrev[deviceKey]);
     }
   }
   const pp = $("#ply-pp");
@@ -383,11 +379,16 @@ function paintPlayerLive() {
   const clearBtn = $("#ply-clear");
   if (clearBtn) {
     const clearAll = queueClearAllMode(deviceKey);
-    const clearHtml = `${icon("trash", 12)} ${appH(clearAll ? "plyClearAll" : "m872")}`;
+    const clearArmed = plyClearArmed(deviceKey);
+    const clearEmpty = !((((S.nodeQueue[deviceKey] || {}).tracks) || [])).length;
+    const clearHtml = `${icon("trash", 12)} ${appH(clearArmed ? "plyClearConfirm" : clearAll ? "plyClearAll" : "m872")}`;
     if (clearBtn.innerHTML !== clearHtml) clearBtn.innerHTML = clearHtml;
-    const clearTip = appH(clearAll ? "plyClearAllTitle" : "plyClearTitle");
+    const clearTip = appH(clearEmpty ? "plyClearEmptyTip" : clearArmed ? "plyClearConfirm" : clearAll ? "plyClearAllTitle" : "plyClearTitle");
     if (clearBtn.title !== clearTip) { clearBtn.title = clearTip; clearBtn.setAttribute("aria-label", clearTip); }
     clearBtn.classList.toggle("danger", clearAll);
+    // 判定窗第一下与「清空全部」态都点染成琥珀确认色；空队列直接禁点并给出原因。
+    clearBtn.classList.toggle("arm", clearArmed);
+    clearBtn.disabled = clearEmpty;
   }
   PLY.qData = { q, connected };
   const queueHost = $("#ply-qlist");

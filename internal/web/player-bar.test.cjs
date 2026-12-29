@@ -1358,6 +1358,86 @@ test("batch1 keyboard and console slider writes hold their value until the serve
   assert.equal(slider.classList.contains("pending"), false);
 });
 
+test("batch2 mute flips at once, badges the summary and refuses locked paths with a reason", async t => {
+  const h = harness(t); await h.live();
+  const mute = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return mute.promise; };
+  const work = h.run("volumeMuteToggle('pb')"); await flush();
+  // 在途期间滑杆、徽标、按下态、转环全部就位，旧音量的轮询不许把它打回。
+  assert.equal(h.el("pb-volume").value, "0");
+  assert.equal(h.el("pb-vol-mute").hidden, false);
+  assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), true);
+  assert.equal(h.run("PB.mutePrev['a::hw:1']"), 60);
+  const posts = h.posts().length;
+  await h.run("volumeMuteToggle('pb')");
+  assert.equal(h.posts().length, posts, "re-entry while the write is in flight is swallowed");
+  h.plays[deviceKey("a")] = h.play({ volume: 60 }); await h.tick();
+  assert.equal(h.el("pb-volume").value, "0");
+  assert.equal(h.el("pb-vol-mute").hidden, false);
+  mute.reject(new Error("volume off"));
+  await work;
+  assert.ok(h.actions.some(a => a[0] === "volume off" && a[1] === "err"));
+  assert.equal(h.el("pb-vol-wrap").classList.contains("busy"), false);
+  assert.equal(h.el("pb-volume").value, "60");
+  assert.equal(h.el("pb-vol-mute").hidden, true);
+  assert.equal(h.el("pb-vol-btn").getAttribute("aria-pressed"), "false");
+  // MQA 锁定：滑杆本就禁用，静音必须给可见的拒绝说法而不是吞掉点击。
+  h.override = null;
+  h.plays[deviceKey("a")] = h.play({ mqa: true }); await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("volumeMuteToggle('pb')");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('volLockedToast')"), "warn"]);
+  assert.equal(h.posts().length, 0);
+});
+
+test("batch2 the clear button arms visibly then collapses the queue before the reply", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 }; await h.tick();
+  const put = deferred();
+  h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return put.promise; };
+  h.calls.length = 0; h.actions.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' }, $('#ply-clear'))");
+  // 第一下只挂判定窗：零流量，但按钮点亮确认色、文案改成「再点一下」。
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "the first click only arms the arbiter");
+  assert.equal(h.el("ply-clear").classList.contains("arm"), true);
+  assert.ok(String(h.el("ply-clear").innerHTML).includes(h.run("appT('plyClearConfirm')")));
+  const second = h.run("ACT['ply-clear']({ id: '" + key + "' }, $('#ply-clear'))"); await flush();
+  // 第二下：PUT 还在途，队列与播放态已经乐观塌陷，按钮挂上转环。
+  assert.equal(h.run("plyClearArmed('" + key + "')"), false);
+  assert.deepEqual(h.json("S.nodeQueue['" + key + "'].tracks"), [], "the collapse lands before the server replies");
+  assert.equal(h.el("ply-clear").classList.contains("busy"), true);
+  put.resolve({ tracks: [], position: 0 }); await second;
+  assert.equal(h.el("ply-clear").classList.contains("busy"), false);
+  assert.deepEqual(h.calls.filter(c => c.method === "PUT" || c.route.split("?")[0].endsWith("/stop")).map(c => [c.method, c.route, c.body]), [
+    ["PUT", "/nodes/a/queue", { track_ids: [], position: 0, device_key: key }],
+    ["POST", deviceRoute("a", "stop"), {}]
+  ]);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearDone', { count: '4' })"), "ok"], "the receipt names how many tracks went");
+  // 空队列：按钮禁用并给出原因，不再让人点了只收一个警告。
+  h.queues[key] = { tracks: [], position: 0 }; await h.tick();
+  assert.equal(h.el("ply-clear").disabled, true);
+  assert.equal(h.el("ply-clear").title, h.run("appT('plyClearEmptyTip')"));
+});
+
+test("batch2 optimistic queue collapses roll back whole when the write is rejected", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: ["song-a", "song-b", "song-c"].map(id => ({ track_id: id })), position: 0 }; await h.tick();
+  h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return Promise.reject(new Error("queue busy")); };
+  h.actions.length = 0;
+  await h.run("queueClearPending('" + key + "')");
+  assert.deepEqual(h.json("S.nodeQueue['" + key + "'].tracks.map(t => t.track_id)"), ["song-a", "song-b", "song-c"], "the dropped tail returns on failure");
+  assert.deepEqual(h.actions.at(-1), ["queue busy", "err"]);
+  const wasPlaying = h.json("S.play['" + key + "'].playing");
+  await h.run("queueClear('" + key + "')");
+  assert.equal(h.json("S.nodeQueue['" + key + "'].tracks.length"), 3, "the full clear restores the rows too");
+  assert.equal(h.json("S.play['" + key + "'].playing"), wasPlaying, "and the play state with them");
+  assert.ok(h.el("ply-clear") && !h.el("ply-clear").classList.contains("arm"));
+});
+
 test("only the playback console opts into the fullscreen modal shell", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);
@@ -2380,7 +2460,7 @@ test("the clear button keeps the played rows and the cursor, and only its trigge
   assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 0, "the current track keeps playing");
   assert.deepEqual(queueIds(h), ["song-a", "song-b"]);
   assert.equal(h.run("queuePosition(S.nodeQueue['" + key + "'])"), 1, "the cursor still points at the playing row");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone')"), "ok"]);
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearPendingDone', { count: '2' })"), "ok"], "the tail drop names how many rows it removed");
   h.calls.length = 0; h.actions.length = 0;
   await h.run("queueClearPending('a::hw:1')");
   assert.equal(h.calls.length, 0, "a cursor already on the last row never rewrites the table");
