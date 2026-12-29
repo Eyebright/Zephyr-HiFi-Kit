@@ -1323,7 +1323,9 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			dec.Close()
 			return "", ErrDoPCapability
 		}
-		if track.MQA && !strings.HasPrefix(device, "hw:") {
+		// hw: (ALSA exclusive) and usb: (raw usbfs claim) are the two untouched
+		// bit paths; the endpoint only advertises MQA per user-confirmed DAC.
+		if track.MQA && !strings.HasPrefix(device, "hw:") && !strings.HasPrefix(device, "usb:") {
 			dec.Close()
 			return "", fmt.Errorf("%w（当前 %s）", ErrMQADevice, device)
 		}

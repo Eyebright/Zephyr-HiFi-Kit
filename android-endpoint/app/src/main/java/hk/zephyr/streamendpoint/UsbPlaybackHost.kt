@@ -245,6 +245,7 @@ class UsbPlaybackHost private constructor(context: Context) {
                 .put("rates", JSONArray(rates.sorted()))
                 .put("max_channels", maxChannels)
                 .put("dop", dop)
+                .put("mqa", mqaConfirmed(target.device))
         }.filter { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
         advertised = output
         Log.i(TAG, "published ${output.size} usb outputs: " +
@@ -277,11 +278,26 @@ class UsbPlaybackHost private constructor(context: Context) {
         prefs.edit().putStringSet(key, rates).apply()
     }
 
-    private fun dopKey(device: UsbDevice): String? {
+    private fun dopKey(device: UsbDevice): String? = serialKey(device, "dop")
+
+    // MQA hardware unfolding is per device, not per carrier rate: the core
+    // stream stays a plain 16-bit PCM shape, so one confirmation covers it.
+    fun mqaConfirmed(device: UsbDevice): Boolean =
+        serialKey(device, "mqa")?.let {
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(it, false)
+        } == true
+
+    fun setMqaConfirmed(device: UsbDevice, confirmed: Boolean) {
+        val key = serialKey(device, "mqa") ?: return
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(key, confirmed).apply()
+    }
+
+    private fun serialKey(device: UsbDevice, prefix: String): String? {
         val serial = device.serialNumber?.takeIf { it.isNotBlank() } ?: return null
         val digest = MessageDigest.getInstance("SHA-256").digest(serial.toByteArray(Charsets.UTF_8))
         val identity = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return "dop:${device.vendorId}:${device.productId}:$identity"
+        return "$prefix:${device.vendorId}:${device.productId}:$identity"
     }
 
     private fun deviceIdentity(device: UsbDevice): String =

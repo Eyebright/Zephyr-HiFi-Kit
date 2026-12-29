@@ -10,6 +10,7 @@ type Device struct {
 	Rates       []int        `json:"rates"`
 	MaxChannels int          `json:"max_channels"`
 	DoP         bool         `json:"dop"`
+	MQA         bool         `json:"mqa"`
 }
 
 // Request asks the Android USB host to claim and configure one output.
