@@ -167,7 +167,7 @@ func (c *Client) capabilities() zat.Caps {
 	if c.usb != nil {
 		for _, d := range c.usb.Devices() {
 			caps.ALSADevices = append(caps.ALSADevices, d.ID)
-			caps.ALSADeviceInfo = append(caps.ALSADeviceInfo, zat.ALSADevice{HW: d.ID, Name: d.Name})
+			caps.ALSADeviceInfo = append(caps.ALSADeviceInfo, zat.ALSADevice{HW: d.ID, Name: d.Name, HwVolume: d.HwVolume})
 			caps.Formats = appendUniqueFormats(caps.Formats, d.Formats)
 			caps.Rates = appendUniqueRates(caps.Rates, d.Rates)
 			if d.MaxChannels > caps.MaxChannels {

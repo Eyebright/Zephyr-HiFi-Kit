@@ -1502,6 +1502,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	tailErr := make(chan error, 1)
 	runTail := func() (string, error) {
 		reqCtx := context.Background()
+		hwVolumeMissing := false
 		// Give the superseded stream its STOP frame on the wire before this
 		// session puts its first SETUP there, bounded so a wedged agent cannot
 		// stall the new play behind the old one forever.
@@ -1565,6 +1566,14 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		if !ps.mqa && errors.Is(ackErr, errSetupTimeout) {
 			ack, ackErr = s.awaitSetup(e, ps, setup, reqCtx)
 			slog.Info("zat play setup retry", "node", nodeID, "track", trackID, "ok", ack.OK, "bit_perfect", ack.BitPerfect, "err", ackErr)
+		}
+		if ackErr == nil && ack.OK && ps.hwVolume && (ps.mqa || dop) && !ack.HwVolume {
+			// The caps promised a writable master the endpoint could not arm.
+			// The session installs bit-perfect at unity, the VOLUME frame below
+			// is skipped, and the settled degrade restart moves it onto the
+			// software chain, exactly like a mid-play volume change would.
+			ps.hwVolume = false
+			hwVolumeMissing = volume != 100
 		}
 		if ackErr == nil && ack.OK && (!(ps.mqa || dop) || ack.BitPerfect) {
 			ps.bitPerfect = ack.BitPerfect
@@ -1742,6 +1751,11 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		s.syncNodePlayingLocked(e)
 		e.mu.Unlock()
+		if hwVolumeMissing {
+			e.mu.Lock()
+			s.scheduleSoftwareDegrade(e, target)
+			e.mu.Unlock()
+		}
 
 		go s.stream(e, ps, dec, track, startSamples)
 		return sessionID, nil
@@ -2166,7 +2180,18 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		if e.play == ps {
 			e.outputRate = ack.Opened.Rate
-			e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
+			if ps.hwVolume && (ps.mqa || ps.dop) && !ack.HwVolume {
+				// The master volume this session relied on is not armed after
+				// the reopen: drop the claim and renegotiate onto the software
+				// chain while the console is below unity.
+				ps.hwVolume = false
+				e.hwVolume = false
+				if e.volume != 100 {
+					s.scheduleSoftwareDegrade(e, playbackTarget{NodeID: e.nodeID, DeviceKey: ps.deviceKey, HW: ps.device})
+				}
+			} else {
+				e.hwVolume = ps.hwVolume && (ps.mqa || ps.dop)
+			}
 		}
 		e.mu.Unlock()
 	case <-ps.ctx.Done():

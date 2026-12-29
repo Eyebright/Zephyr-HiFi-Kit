@@ -103,6 +103,7 @@ type openResult struct {
 	err          error
 	opened       zat.OpenedParams
 	bitPerfect   bool
+	hwVolume     bool
 	detail       string
 	bufferFrames int
 }
@@ -724,6 +725,13 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 		if bf, ok := np.(interface{ BufferFrames() int }); ok {
 			res.bufferFrames = bf.BufferFrames()
 		}
+		// A strict session on a DAC with a proven master volume reports the
+		// capability instead of forcing the server's software degrade.
+		if setup.MQA || setup.DoP {
+			if hv, ok := np.(interface{ HardwareVolume() bool }); ok && hv.HardwareVolume() {
+				res.hwVolume = true
+			}
+		}
 	}
 	return np, outputDevice, res
 }
@@ -1050,7 +1058,7 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	}
 	ack := zat.SetupAck{
 		SessionID: su.SessionID, OK: res.err == nil, BufferFrames: bufFrames, BitPerfect: res.bitPerfect,
-		Opened: res.opened,
+		HwVolume: res.hwVolume, Opened: res.opened,
 	}
 	if res.err != nil {
 		ack.Detail = res.err.Error()
@@ -1310,11 +1318,24 @@ func (s *session) setVolume(v int) {
 		v = 100
 	}
 	s.mu.Lock()
-	if s.setup.MQA || s.setup.DoP {
+	strict := s.setup.MQA || s.setup.DoP
+	target := v
+	if strict {
 		v = 100 // bit-perfect passthrough must not be scaled in software
 	}
 	s.volume = v
+	live := s.livePlayer
 	s.mu.Unlock()
+	if strict {
+		// A DAC whose master volume was armed at open takes the position as a
+		// SET_CUR instead: the console moves the hardware, not a gain stage.
+		if hvp, ok := live.(interface {
+			HardwareVolume() bool
+			SetHardwareVolume(int) error
+		}); ok && hvp.HardwareVolume() {
+			_ = hvp.SetHardwareVolume(target)
+		}
+	}
 	s.publish()
 }
 

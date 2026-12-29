@@ -49,6 +49,10 @@ type ctrlOpts struct {
 	deviceUpdates <-chan []zat.ALSADevice
 	// setupAckDetail rides on an OK SetupAck, e.g. the T3① plug-fallback token.
 	setupAckDetail string
+	// ackHwVolume is the SETUP_ACK's answer to the caps' hw_volume promise.
+	// Default true mirrors a terminal whose GET_RANGE probe armed fine; false
+	// is the probe refusing after claim, which the server must degrade around.
+	ackHwVolume *bool
 }
 
 // runCtrlEndpoint authenticates and stays connected across sessions, auto-ACKing
@@ -159,8 +163,13 @@ func runCtrlEndpointOpts(t *testing.T, addr, nodeID, secret string, opts ctrlOpt
 			if opts.openedRate > 0 {
 				openedRate = opts.openedRate
 			}
+			ackHw := opts.bitPerfect
+			if opts.ackHwVolume != nil {
+				ackHw = *opts.ackHwVolume
+			}
 			sa := zat.SetupAck{SessionID: su.SessionID, OK: ok, Detail: detail, BitPerfect: opts.bitPerfect,
-				Opened: zat.OpenedParams{Format: su.Format, Rate: openedRate, Channels: su.Channels}, BufferFrames: 1024}
+				HwVolume: ackHw,
+				Opened:   zat.OpenedParams{Format: su.Format, Rate: openedRate, Channels: su.Channels}, BufferFrames: 1024}
 			sf, _ := zat.ControlFrame(zat.TypeSetupAck, 2, sa)
 			wmu.Lock()
 			_ = zat.WriteFrame(conn, sf)
@@ -669,6 +678,55 @@ func TestHWVolumeStrictSession(t *testing.T) {
 	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
 		return st.MQA && st.Volume == 60 && st.BitPerfect && !st.MQADegraded
 	}, "strict survives hardware volume change")
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, events, zat.TypeStop, 5*time.Second)
+}
+
+// TestHWVolumeAckFallback covers the honest-ack path: the caps advertised a
+// writable master the endpoint could not arm (SETUP_ACK answers hw_volume
+// false). The strict session must install at unity without the VOLUME frame and
+// then renegotiate onto the software chain, so the console's 40 actually
+// applies instead of being silently dropped.
+func TestHWVolumeAckFallback(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-mqa-hwvol-fail", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	noHw := false
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC", HwVolume: true}}}, bitPerfect: true, ackHwVolume: &noHw, persistent: true}, ready, events)
+	<-ready
+	if err := h.srv.SetVolume(nodeID, 40); err != nil {
+		t.Fatalf("SetVolume before play: %v", err)
+	}
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if !su.setup.MQA {
+		t.Fatalf("SETUP did not request MQA: %+v", su.setup)
+	}
+	// The frame the caps promised is withheld: the terminal cannot honour it.
+	expectNoEvent(t, events, zat.TypeVolume, 300*time.Millisecond)
+	// The settled degrade restarts the play on the software chain.
+	su2 := waitEvent(t, events, zat.TypeSetup, 5*time.Second)
+	if su2.setup.MQA {
+		t.Fatalf("degrade restart still requests the strict path: %+v", su2.setup)
+	}
+	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
+		return st.MQA && st.MQADegraded && st.Volume == 40 && !st.BitPerfect
+	}, "degraded after failed hw volume arm")
 	if err := h.srv.Stop(nodeID); err != nil {
 		t.Fatal(err)
 	}

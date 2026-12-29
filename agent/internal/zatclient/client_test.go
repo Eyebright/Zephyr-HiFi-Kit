@@ -1819,3 +1819,98 @@ func TestDeviceReportTracksHotplug(t *testing.T) {
 		t.Fatalf("fallback refresh missing: %v", hws)
 	}
 }
+
+// hwVolumePlayer is a strict-path player that also owns a DAC master volume,
+// mirroring what usbplayer.Player reports after a successful GET_RANGE probe.
+type hwVolumePlayer struct {
+	testPlayer
+	hvMu  sync.Mutex
+	hvSet []int
+}
+
+func (p *hwVolumePlayer) HardwareVolume() bool { return true }
+
+func (p *hwVolumePlayer) SetHardwareVolume(v int) error {
+	p.hvMu.Lock()
+	p.hvSet = append(p.hvSet, v)
+	p.hvMu.Unlock()
+	return nil
+}
+
+func (p *hwVolumePlayer) hardwarePositions() []int {
+	p.hvMu.Lock()
+	defer p.hvMu.Unlock()
+	return append([]int(nil), p.hvSet...)
+}
+
+func TestMQAHardwareVolumePath(t *testing.T) {
+	fp := &hwVolumePlayer{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" },
+		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "hw:0,0", Name: "DAC"}, {HW: "null"}} })
+	c.WithPlayerFactory(func() player.Player { return fp })
+	done := runClient(c)
+
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{SessionID: "", ServerVersion: "zat/0.1", PrebufferMS: 0})
+
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-hw", TrackID: "trk-hw", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "hw:0,0", TotalSamples: 1000, MQA: true})
+	var ack zat.SetupAck
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = src.conn.SetReadDeadline(time.Now().Add(1200 * time.Millisecond))
+		fr, err := zat.ReadFrame(src.conn)
+		if err != nil {
+			t.Fatalf("setup ack: %v", err)
+		}
+		if fr.Type == zat.TypeSetupAck {
+			_ = json.Unmarshal(fr.Payload, &ack)
+			break
+		}
+	}
+	if !ack.OK || !ack.BitPerfect || !ack.HwVolume {
+		t.Fatalf("MQA hardware-volume setup ack = %+v", ack)
+	}
+
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-hw"})
+	src.send(zat.TypeVolume, zat.Volume{SessionID: "s-hw", Volume: 20})
+	src.send(zat.TypeVolume, zat.Volume{SessionID: "s-hw", Volume: 60})
+	pcm := rampPCM(1000, 2, 2)
+	src.sendAudio(0, pcm)
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(fp.hardwarePositions()) >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		_, writes, _, _ := fp.snapshot()
+		if writes > 0 && len(fp.hardwarePositions()) >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	positions := fp.hardwarePositions()
+	if len(positions) != 2 || positions[0] != 20 || positions[1] != 60 {
+		t.Fatalf("hardware volume positions = %v", positions)
+	}
+	if vol := c.Snapshot().Volume; vol != 100 {
+		t.Fatalf("hardware-volume session still scaled soft gain: volume = %d", vol)
+	}
+	got, _, _, _ := fp.snapshot()
+	if !bytes.Equal(got, pcm) {
+		t.Fatalf("bit-perfect bytes were altered: got %d bytes, want %d", len(got), len(pcm))
+	}
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-hw"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not finish")
+	}
+}

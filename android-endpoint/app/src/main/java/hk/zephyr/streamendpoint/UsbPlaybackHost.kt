@@ -40,7 +40,8 @@ class UsbPlaybackHost private constructor(context: Context) {
 
     private data class FormatOption(val alt: Int, val bits: Int, val subslot: Int, val channels: Int, val rates: List<Int>)
     private data class StreamOption(val interfaceNumber: Int, val endpoint: JSONObject, val formats: List<FormatOption>,
-                                    val rates: List<Int>, val rangeHex: String = "")
+                                    val rates: List<Int>, val rangeHex: String = "",
+                                    val volume: JSONObject? = null)
     private data class Target(val device: UsbDevice, val deviceHex: String, val configHex: String,
                               val probe: JSONObject, val streams: List<StreamOption>)
     private data class Active(val identity: String, val connection: UsbDeviceConnection, val iface: UsbInterface,
@@ -189,7 +190,7 @@ class UsbPlaybackHost private constructor(context: Context) {
                             }
                         }
                         StreamOption(raw.optInt("interface"), raw.optJSONObject("endpoint") ?: JSONObject(),
-                            formats, rates, rangeHex)
+                            formats, rates, rangeHex, raw.optJSONObject("volume"))
                     }.filter { it.formats.isNotEmpty() && it.rates.isNotEmpty() }
                 } finally {
                     if (claimed && acIntf != null) runCatching { conn.releaseInterface(acIntf) }
@@ -212,7 +213,18 @@ class UsbPlaybackHost private constructor(context: Context) {
             val rates = linkedSetOf<Int>()
             var maxChannels = 0
             var dop = false
+            // The Go player probes and drives the UAC2 master volume itself over
+            // the raw fd; Kotlin only forwards which feature unit to talk to.
+            var volumeUnit = 0
+            var volumeIface = 0
             val streams = target.streams.filter { supportedEndpoint(it.endpoint) }
+            for (stream in streams) {
+                val volume = stream.volume
+                if (volumeUnit == 0 && volume != null && volume.optBoolean("masterVolume")) {
+                    volumeUnit = volume.optInt("unitId", 0)
+                    volumeIface = volume.optInt("interface", 0)
+                }
+            }
             if (streams.isEmpty() && target.streams.isNotEmpty()) {
                 Log.w(TAG, "${target.device.deviceName}: ${target.streams.size} streams, none async-with-feedback")
             }
@@ -246,6 +258,13 @@ class UsbPlaybackHost private constructor(context: Context) {
                 .put("max_channels", maxChannels)
                 .put("dop", dop)
                 .put("mqa", mqaConfirmed(target.device))
+                .also {
+                    if (volumeUnit != 0) {
+                        it.put("hw_volume", true)
+                            .put("volume_unit", volumeUnit)
+                            .put("volume_iface", volumeIface)
+                    }
+                }
         }.filter { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
         advertised = output
         Log.i(TAG, "published ${output.size} usb outputs: " +
