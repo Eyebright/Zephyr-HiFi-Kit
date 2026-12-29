@@ -892,6 +892,8 @@ I18n.registerLocale("en", "app", {
     plyClearTitle: "Click to clear unplayed tracks, double-click to clear the queue",
     plyClearPendingDone: "Unplayed tracks cleared",
     plyClearPendingEmpty: "No unplayed tracks left",
+    plyClearAll: "Clear all",
+    plyClearAllTitle: "No unplayed tracks left — click to clear the whole queue, including the current track",
     volMutedTitle: "Muted — double-click the volume icon to unmute",
     m873: "Search tracks / artists / albums…",
     m875: "Choose tracks from the queue below or push from the music library",

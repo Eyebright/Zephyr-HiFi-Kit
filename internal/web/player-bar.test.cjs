@@ -4002,11 +4002,46 @@ test("the clear arbiter converges a double click into exactly one full clear", a
   assert.deepEqual(h.calls.filter(queueWriteCall).map(c => c.body.track_ids), [[]], "the second click clears the whole table exactly once, without dropping the tail first");
   assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 1, "the full clear still stops playback");
   assert.equal(h.run("PLY_CLEAR_PENDING"), null, "the window disarms once it has fired");
-  // 另一台设备的点击不受未散窗口影响：判定窗按 deviceKey 分别持有。
-  h.run("ACT['ply-clear']({ id: 'b::hw:1' })");
-  assert.equal(h.run("PLY_CLEAR_PENDING"), 'b::hw:1', "another device arms its own window");
+  // 另一台设备带未播放尾段时不受未散窗口影响：判定窗按 deviceKey 分别持有。
+  const bkey = "b::hw:1";
+  h.run("S.nodeQueue['" + bkey + "'] = { tracks: [{ track_id: 't1' }, { track_id: 't2' }], position: 0 }");
+  h.run("ACT['ply-clear']({ id: '" + bkey + "' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), bkey, "another device arms its own window");
+  // 整表清空后的 a 只剩空队列：一次点击只给空提示，不解 b 的窗；a 恢复尾段后才重新武装。
   h.run("ACT['ply-clear']({ id: '" + key + "' })");
-  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and the original key arms again on its own");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), bkey, "an empty queue does not steal another device's window");
+  h.run("S.nodeQueue['" + key + "'] = { tracks: [{ track_id: 's1' }, { track_id: 's2' }, { track_id: 's3' }], position: 1 }");
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  assert.equal(h.run("PLY_CLEAR_PENDING"), key, "and a device with a fresh tail arms again on its own");
+});
+
+test("a queue with no unplayed tail clears the whole table on the first click", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = ids => ids.map(id => ({ track_id: id }));
+  h.override = (method, route, body) => {
+    if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: rows(body.track_ids), position: body.position }; return h.queues[key]; }
+    if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = h.play({ playing: false, state: "idle", track_id: "" }); return {}; }
+  };
+  // 光标已停在最后一行：没有未播放尾段可丢，按钮变成「清空全部」，第一下就整表清空。
+  h.queues[key] = { tracks: rows(["s1", "s2"]), position: 1 }; await h.tick();
+  assert.equal(h.el("ply-clear").innerHTML.includes("清空全部"), true, "the button labels the full clear when no tail is left");
+  assert.equal(h.el("ply-clear").classList.contains("danger"), true, "the full-clear state carries the destructive marking");
+  assert.equal(h.el("ply-clear").title.includes("含当前曲目"), true, "the tooltip says the current track goes too");
+  h.calls.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  await h.tick();
+  assert.equal(h.run("PLY_CLEAR_PENDING"), null, "no decision window is armed for the full clear");
+  assert.deepEqual(h.calls.filter(queueWriteCall).map(c => c.body.track_ids), [[]], "one click writes the empty table exactly once");
+  assert.equal(h.calls.filter(c => c.route.split("?")[0].endsWith("/stop")).length, 1, "the full clear stops playback");
+  // 队列空了之后按钮回到普通文案，再点击只剩空队列提示，不写表也不停播。
+  await h.tick();
+  assert.equal(h.el("ply-clear").innerHTML.includes("清空全部"), false, "an empty queue is not labelled as a full clear");
+  assert.equal(h.el("ply-clear").classList.contains("danger"), false, "the destructive marking drops with the tail state");
+  h.calls.length = 0;
+  h.run("ACT['ply-clear']({ id: '" + key + "' })");
+  await h.tick();
+  assert.equal(h.calls.filter(queueWriteCall).length, 0, "clearing an empty queue writes nothing");
 });
 
 test("two clicks on one queue row jump exactly once, and a blocked jump says why", async t => {

@@ -2140,8 +2140,30 @@ async function queueClear(deviceKey) {
 // 替他们做了一个本不打算做的动作。
 let PLY_CLEAR_PENDING = null, PLY_CLEAR_TIMER = 0;
 const PLY_CLEAR_DBL_MS = 260;
+// 队列里是否还有光标之后的未播放尾段。按钮文案与点击语义都由它分档：有尾段时
+// 「清空」保持单点清尾/双击整清的原样，尾段空了就直接显示「清空全部」。
+function queueHasPending(deviceKey) {
+  const q = S.nodeQueue[deviceKey];
+  const ids = ((q && q.tracks) || []).map(t => t.track_id);
+  return ids.length > 0 && queuePosition(q) < ids.length - 1;
+}
+// 「清空全部」态：队列非空且已无未播放尾段，此时按钮改名、点击语义一并升档。
+// 空队列不算（它没有可清之物，点了只给空提示）。
+function queueClearAllMode(deviceKey) {
+  const q = S.nodeQueue[deviceKey];
+  return (((q && q.tracks) || []).length) > 0 && !queueHasPending(deviceKey);
+}
 function plyClear(deviceKey) {
   if (!deviceKey) return;
+  const q = S.nodeQueue[deviceKey];
+  if (!(((q && q.tracks) || []).length)) return queueClearPending(deviceKey);
+  if (queueClearAllMode(deviceKey)) {
+    // 「清空全部」态：没有未播放尾段可丢，再挂 260ms 判定窗只会让第一下点击落空，
+    // 直接整表清空（含当前曲目）。
+    clearTimeout(PLY_CLEAR_TIMER);
+    PLY_CLEAR_PENDING = null;
+    return queueClear(deviceKey);
+  }
   if (PLY_CLEAR_PENDING === deviceKey) {
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;

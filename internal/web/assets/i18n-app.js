@@ -893,6 +893,8 @@ I18n.register("app", {
   "plyClearTitle": ["单击清空未播放的曲目，双击清空整个队列","單擊清空未播放的曲目，雙擊清空整個佇列","Click to clear unplayed tracks, double-click to clear the queue"],
   "plyClearPendingDone": ["未播放的曲目已清空","未播放的曲目已清空","Unplayed tracks cleared"],
   "plyClearPendingEmpty": ["没有未播放的曲目","尚無未播放的曲目","No unplayed tracks left"],
+  "plyClearAll": ["清空全部","清空全部","Clear all"],
+  "plyClearAllTitle": ["已无未播放曲目，点击清空整个队列（含当前曲目）","已無未播放曲目，點擊清空整個佇列（含目前曲目）","No unplayed tracks left — click to clear the whole queue, including the current track"],
   "volMutedTitle": ["已静音，双击音量图标取消静音","已靜音，雙擊音量圖示取消靜音","Muted — double-click the volume icon to unmute"],
   "m873": ["搜索曲目 / 艺术家 / 专辑…","搜尋曲目 / 藝術家 / 專輯…","Search tracks / artists / albums…"],
   "m875": ["从下方队列选择曲目，或到音乐库推送","從下方佇列選擇曲目，或到音樂庫推送","Choose tracks from the queue below or push from the music library"],

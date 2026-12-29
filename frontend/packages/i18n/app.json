@@ -9706,6 +9706,28 @@
     },
     {
       "indent": "  ",
+      "key": "plyClearAll",
+      "quoted": true,
+      "values": [
+        "清空全部",
+        "清空全部",
+        "Clear all"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "plyClearAllTitle",
+      "quoted": true,
+      "values": [
+        "已无未播放曲目，点击清空整个队列（含当前曲目）",
+        "已無未播放曲目，點擊清空整個佇列（含目前曲目）",
+        "No unplayed tracks left — click to clear the whole queue, including the current track"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "volMutedTitle",
       "quoted": true,
       "values": [

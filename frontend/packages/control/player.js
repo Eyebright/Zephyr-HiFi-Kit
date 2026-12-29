@@ -104,6 +104,9 @@ async function openPlayer(deviceKey) {
 }
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
+  // 未播放尾段为空时按钮直接呈现「清空全部」（含当前曲目，标红提示）；paintPlayerLive
+  // 每次队列变化会重画，开屏这一下只是让首帧就是对的。
+  const clearAll = queueClearAllMode(deviceKey);
   return `<div class="ply">
     <canvas id="ply-fx" class="ply-fx" aria-hidden="true"></canvas>
     <div class="ply-main">
@@ -130,7 +133,7 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <button class="btn xs ghost" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</button>
+      <button class="btn xs ghost${clearAll ? " danger" : ""}" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}" aria-label="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}">${icon("trash", 12)} ${appH(clearAll ? "plyClearAll" : "m872")}</button>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -368,6 +371,18 @@ function paintPlayerLive() {
   const addGo = $("#ply-add-go"); if (addGo) addGo.disabled = !connected || PLY.addBusy || !PLY.addSel.size;
   $$("#ply-add-playlists [data-act='ply-add-playlist']").forEach(b => { b.disabled = !connected || PLY.addBusy; });
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(hasTrack ? (p.track_id || "") : "");
+  // The clear button mirrors the queue: while rows wait behind the cursor it offers
+  // 「清空」(one click drops the tail), and once the tail is gone it becomes the red
+  // 「清空全部」whose single click takes the whole queue, current track included.
+  const clearBtn = $("#ply-clear");
+  if (clearBtn) {
+    const clearAll = queueClearAllMode(deviceKey);
+    const clearHtml = `${icon("trash", 12)} ${appH(clearAll ? "plyClearAll" : "m872")}`;
+    if (clearBtn.innerHTML !== clearHtml) clearBtn.innerHTML = clearHtml;
+    const clearTip = appH(clearAll ? "plyClearAllTitle" : "plyClearTitle");
+    if (clearBtn.title !== clearTip) { clearBtn.title = clearTip; clearBtn.setAttribute("aria-label", clearTip); }
+    clearBtn.classList.toggle("danger", clearAll);
+  }
   PLY.qData = { q, connected };
   const queueHost = $("#ply-qlist");
   const curKey = ((tracks[pos] && tracks[pos].track_id) || p.track_id || "") + "#" + pos;
