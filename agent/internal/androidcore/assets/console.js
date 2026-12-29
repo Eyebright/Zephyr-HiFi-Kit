@@ -94,7 +94,8 @@ const STRINGS = {
     prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
     replayCurrent: "重新播放当前曲目",
     usbExclusive: "USB 独占 · {device}", aaudioDevice: "AAudio · {device}",
-    volumeLocked: "位完美播放（MQA/DSD），音量锁定为 100%",
+    volumeHwOwner: "位完美直通，增益由 DAC 硬件音量承载（当前 {volume}%）",
+    volumePinned: "位完美直通，软件增益钉在 100%；此路径忽略滑杆",
     lyricsReadFailedShort: "读取失败", lyricsReadFailedTitle: "无法读取歌词",
     lyricsReadFailedFooter: "歌词读取失败不影响音频播放", loading: "读取中",
     lyricsLoadingTitle: "正在读取歌词",
@@ -155,7 +156,8 @@ const STRINGS = {
     prevTrackWithTitle: "上一首：{title}", nextTrackWithTitle: "下一首：{title}",
     replayCurrent: "重新播放目前曲目",
     usbExclusive: "USB 獨佔 · {device}", aaudioDevice: "AAudio · {device}",
-    volumeLocked: "位元完美播放（MQA/DSD），音量鎖定為 100%",
+    volumeHwOwner: "位元完美直通，增益由 DAC 硬體音量承載（目前 {volume}%）",
+    volumePinned: "位元完美直通，軟體增益釘在 100%；此路徑忽略滑桿",
     lyricsReadFailedShort: "讀取失敗", lyricsReadFailedTitle: "無法讀取歌詞",
     lyricsReadFailedFooter: "歌詞讀取失敗不影響音訊播放", loading: "讀取中",
     lyricsLoadingTitle: "正在讀取歌詞",
@@ -216,7 +218,8 @@ const STRINGS = {
     prevTrackWithTitle: "Previous: {title}", nextTrackWithTitle: "Next: {title}",
     replayCurrent: "Replay current track",
     usbExclusive: "USB exclusive · {device}", aaudioDevice: "AAudio · {device}",
-    volumeLocked: "Bit-perfect playback (MQA/DSD); volume is locked at 100%",
+    volumeHwOwner: "Bit-perfect passthrough; the DAC's hardware volume owns the gain (now {volume}%)",
+    volumePinned: "Bit-perfect passthrough; the software gain is pinned at 100% and the slider is ignored",
     lyricsReadFailedShort: "Read failed", lyricsReadFailedTitle: "Unable to load lyrics",
     lyricsReadFailedFooter: "Lyrics failures do not affect audio playback", loading: "Loading",
     lyricsLoadingTitle: "Loading lyrics",
@@ -681,9 +684,14 @@ function renderPlayback() {
   $("next").title = pos < tracks.length - 1 && tracks[pos + 1] ? t("nextTrackWithTitle", { title: tracks[pos + 1].title || tracks[pos + 1].track_id }) : t("nextTrack");
 
   const volume = $("volume");
-  const volumeLocked = !!(p.mqa || p.dop);
-  volume.disabled = !connected || volumeLocked;
-  volume.title = volumeLocked ? t("volumeLocked") : "";
+  const strictPath = !!(p.mqa || p.dop);
+  // Same semantics as the web console: the slider never locks. A strict path
+  // routes the position to the DAC's master volume when it owns one, and pins
+  // the gain at unity when it does not — the hint says which.
+  volume.disabled = !connected;
+  volume.title = strictPath
+    ? (p.hw_volume ? t("volumeHwOwner", { volume: p.volume != null ? p.volume : 100 }) : t("volumePinned"))
+    : "";
   if (!model.volumeBusy) {
     volume.value = String(p.volume != null ? p.volume : 100);
     $("volume-value").textContent = `${p.volume != null ? p.volume : 100}%`;

@@ -18,7 +18,7 @@ description: 通过 hifihub-player MCP 控制 Zephyr HiFi Kit 音乐播放。当
 2. **找曲目**：`search_library`（`category=tracks` 搜单曲、`albums` 搜专辑；专辑结果再带 `album` 过滤取曲目）。播放需要 `track_id`，一律来自检索结果，不得编造。
 3. **播放**：单曲立即播用 `play_track`；整专辑/歌单用 `queue_set`（`play_if_idle=true`）；追加用 `queue_enqueue`。
 4. **控制**：`pause`/`resume`/`stop`/`seek`（毫秒）/`set_volume`（0-100）/`queue_next`/`queue_prev`/`queue_jump`/`queue_mode`。操作后用 `player_status` 复核状态再回复用户。
-5. **设备与 EQ**：换设备用 `select_device`（hw 必须来自 `list_devices` 且已激活）；EQ 先 `eq_get` 读现状，修改后 `eq_set` 写回完整配置对象（保留未改字段）。位完美（MQA/DoP）播放中 EQ 被旁路、音量锁定 100，遇到相关报错直接转述原因。
+5. **设备与 EQ**：换设备用 `select_device`（hw 必须来自 `list_devices` 且已激活）；EQ 先 `eq_get` 读现状，修改后 `eq_set` 写回完整配置对象（保留未改字段）。位完美（MQA/DoP）直通不经软件链：音量按设备策略走 DAC 硬件音量或钉 100（值留待软件播放），严格模式（strict）设备开启 EQ 会被拒绝，遇到相关报错直接转述原因。
 
 ## 安全边界
 

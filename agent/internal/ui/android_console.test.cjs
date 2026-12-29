@@ -246,17 +246,27 @@ test("playback marks agent-side resampling as SRC", () => {
   assert.ok(badges.includes("SRC"));
 });
 
-// P1-5③: the locked volume slider must say why it is locked.
-test("bit-perfect playback explains the locked volume slider", () => {
+// P3.3: the hard lock is gone — the slider stays live on a strict path and the
+// title says who owns the gain (the DAC, or nobody until the next soft play).
+test("strict playback keeps the volume slider live and names the gain owner", () => {
   const zh = renderPlaybackHarness({
     connected: true, state: "playing", track_id: "t", title: "MQA", mqa: true, volume: 100
   });
-  assert.equal(zh.nodes.get("volume").disabled, true);
-  assert.match(zh.nodes.get("volume").title, /位完美播放（MQA\/DSD）/);
+  assert.equal(zh.nodes.get("volume").disabled, false);
+  assert.match(zh.nodes.get("volume").title, /钉在 100%/);
+  const zhHw = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", title: "MQA", mqa: true, hw_volume: true, volume: 40
+  });
+  assert.equal(zhHw.nodes.get("volume").disabled, false);
+  assert.match(zhHw.nodes.get("volume").title, /硬件音量承载（当前 40%）/);
   const en = renderPlaybackHarness({
     connected: true, state: "playing", track_id: "t", dop: true, volume: 100
   }, "en");
-  assert.match(en.nodes.get("volume").title, /Bit-perfect playback \(MQA\/DSD\)/);
+  assert.match(en.nodes.get("volume").title, /pinned at 100%/);
+  const enHw = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", dop: true, hw_volume: true, volume: 55
+  }, "en");
+  assert.match(enHw.nodes.get("volume").title, /hardware volume owns the gain \(now 55%\)/);
   const plain = renderPlaybackHarness({
     connected: true, state: "playing", track_id: "t", volume: 60
   });

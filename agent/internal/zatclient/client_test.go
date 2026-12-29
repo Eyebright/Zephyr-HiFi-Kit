@@ -1902,8 +1902,11 @@ func TestMQAHardwareVolumePath(t *testing.T) {
 	if len(positions) != 2 || positions[0] != 20 || positions[1] != 60 {
 		t.Fatalf("hardware volume positions = %v", positions)
 	}
-	if vol := c.Snapshot().Volume; vol != 100 {
-		t.Fatalf("hardware-volume session still scaled soft gain: volume = %d", vol)
+	// P3.3: the snapshot reports the loudness the listener hears — the hardware
+	// position — while the soft scale stays pinned (byte check below).
+	snap := c.Snapshot()
+	if snap.Volume != 60 || !snap.HwVolume {
+		t.Fatalf("hardware-volume session should report the DAC position: %+v", snap)
 	}
 	got, _, _, _ := fp.snapshot()
 	if !bytes.Equal(got, pcm) {

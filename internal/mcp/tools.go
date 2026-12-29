@@ -106,7 +106,7 @@ var Tools = []Tool{
 		func(a map[string]any) (string, string, url.Values, any) {
 			return "POST", nodePath(a, "/seek"), nil, map[string]any{"position_ms": int(num(a, "position_ms")), "device_key": str(a, "device_key")}
 		}},
-	{"set_volume", "设置音量 0-100（位完美直通时终端锁定 100）", obj(map[string]any{"node_id": sProp("终端 node_id"), "volume": nProp("0-100"), "device_key": sProp(DeviceKeyDoc)}, "node_id", "volume"), true,
+	{"set_volume", "设置音量 0-100（位完美直通时增益由设备策略承载：硬件音量或钉 100，值留待软件播放）", obj(map[string]any{"node_id": sProp("终端 node_id"), "volume": nProp("0-100"), "device_key": sProp(DeviceKeyDoc)}, "node_id", "volume"), true,
 		func(a map[string]any) (string, string, url.Values, any) {
 			return "POST", nodePath(a, "/volume"), nil, map[string]any{"volume": int(num(a, "volume")), "device_key": str(a, "device_key")}
 		}},

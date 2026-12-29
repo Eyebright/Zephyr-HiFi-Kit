@@ -55,6 +55,9 @@ type Snapshot struct {
 	DoP        bool   `json:"dop,omitempty"`
 	DSDRate    int    `json:"dsd_rate,omitempty"`
 	BitPerfect bool   `json:"bit_perfect,omitempty"`
+	// HwVolume marks that the live strict session drives the DAC's own master
+	// volume; Volume then carries that hardware position, not a soft gain.
+	HwVolume bool `json:"hw_volume,omitempty"`
 }
 
 // Client maintains one outbound ZAT connection with automatic reconnect.

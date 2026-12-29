@@ -130,6 +130,13 @@ type session struct {
 	device      string
 	pts         uint64
 	volume      int
+	// A strict session on a DAC with an armed UAC2 master volume moves the
+	// hardware instead of a gain stage: hwVolume marks that owner and
+	// hwPosition remembers the last position sent, so the shell's slider can
+	// follow the loudness the listener actually hears (the software scale stays
+	// pinned at unity for the bits).
+	hwVolume  bool
+	hwPosition int
 	// Gain ramp: a mid-stream volume change slides the software scale from the
 	// value the next chunk would have used to the new target over
 	// volumeRampWindow, instead of stepping it and clicking the cone.
@@ -361,17 +368,26 @@ func (s *session) snapshotLocked() Snapshot {
 	} else if s.actualRate > 0 {
 		outputRate = s.actualRate
 	}
-	return Snapshot{
+	snap := Snapshot{
 		Connected: true, State: string(s.state), SessionID: s.sessionID,
 		TrackID: trackID, Title: s.meta.Title, Artist: s.meta.Artist, Album: s.meta.Album,
 		DurationMS: s.meta.DurationMS, Codec: s.meta.Codec, Rate: rate, OutputRate: outputRate,
 		Channels:   s.setup.Channels,
 		SourceRate: s.meta.SourceRate, SourceBits: s.meta.SourceBits, BitRate: s.meta.BitRate,
-		PTS: s.pts, BufferMS: s.bufferMSLocked(), Volume: s.volume, ALSADevice: s.device,
+		PTS: s.pts, BufferMS: s.bufferMSLocked(), ALSADevice: s.device,
 		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, Cover: s.meta.CoverURL,
 		MQA: s.setup.MQA, DoP: s.setup.DoP,
 		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect && (s.setup.MQA || s.setup.DoP || s.volume >= 100),
+		HwVolume: s.hwVolume,
 	}
+	if snap.HwVolume {
+		// The DAC owns the loudness: the shell shows the hardware position,
+		// not the pinned unity of the untouched software scale.
+		snap.Volume = s.hwPosition
+	} else {
+		snap.Volume = s.volume
+	}
+	return snap
 }
 
 func (s *session) publish() {
@@ -1052,6 +1068,7 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	if su.MQA || su.DoP {
 		s.volume = 100
 	}
+	s.hwVolume, s.hwPosition = false, 100
 	// A fresh session starts at its settled gain: a ramp parked mid-slide by
 	// the old track must not bleed into the first chunks of the new one.
 	s.rampOn, s.rampFrom, s.rampStart = false, 0, time.Time{}
@@ -1086,6 +1103,10 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	}
 	s.mu.Lock()
 	s.bitPerfect = res.bitPerfect
+	// The open probe says whether this handle took ownership of the DAC's
+	// master volume; only a strict passthrough hands it the loudness slider.
+	s.hwVolume = res.hwVolume && (su.MQA || su.DoP)
+	s.hwPosition = 100
 	s.mu.Unlock()
 	_ = s.write(zat.TypeSetupAck, ack)
 	s.publish()
@@ -1353,6 +1374,7 @@ func (s *session) setVolume(v int) {
 	}
 	s.volume = v
 	live := s.livePlayer
+	hw := s.hwVolume
 	s.mu.Unlock()
 	if strict {
 		// A DAC whose master volume was armed at open takes the position as a
@@ -1361,7 +1383,23 @@ func (s *session) setVolume(v int) {
 			HardwareVolume() bool
 			SetHardwareVolume(int) error
 		}); ok && hvp.HardwareVolume() {
-			_ = hvp.SetHardwareVolume(target)
+			if err := hvp.SetHardwareVolume(target); err == nil {
+				s.mu.Lock()
+				if s.hwVolume {
+					s.hwPosition = target
+				} else {
+					// First accepted position on a handle that only now proves
+					// the control: claim the ownership the open probe deferred.
+					s.hwVolume, s.hwPosition = true, target
+				}
+				s.mu.Unlock()
+			}
+		} else if hw {
+			// The handle lost its hardware control since the probe (unplug into
+			// a plain DAC); the slider falls back to reporting the pinned unity.
+			s.mu.Lock()
+			s.hwVolume, s.hwPosition = false, 100
+			s.mu.Unlock()
 		}
 	}
 	s.publish()
