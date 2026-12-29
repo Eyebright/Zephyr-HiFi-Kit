@@ -687,7 +687,9 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-add-row.sel { border-color: rgba(var(--amber-rgb),.5); background: rgba(var(--amber-rgb),.07); }
 .ply-add-row input { accent-color: var(--amber); flex: none; }
 .ply-eq { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30; max-height: min(70vh, 620px); overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 18px 48px rgba(var(--shadow-rgb),.55); }
-.ply-eq-close { display: inline-flex; }
+/* 关闭钮恒定贴右：常规下有 .spacer 顶着；一旦标题过长触发 sec-head 换行，或全屏弹窗
+   把 .spacer 收起（display:none），没有 margin-left:auto 它就会跟着左缘落位。 */
+.ply-eq-close { display: inline-flex; margin-left: auto; }
 .eq-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
 .eq-row .field { flex: 1 1 160px; margin: 0; }
 .eq-curve-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 11px; }

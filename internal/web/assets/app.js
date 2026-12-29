@@ -2072,6 +2072,7 @@ async function queueMove(deviceKey, dir) {
   } catch (e) { toast(e.message, "err"); }
   finally { transitClear(deviceKey, dir); }
   await queueAfter(deviceKey);
+  await settlePlaying(deviceKey);
 }
 
 /* ---------- keyboard shortcuts ---------- */
@@ -2188,6 +2189,7 @@ async function queueJump(deviceKey, idx) {
   try { await api("POST", `/nodes/${enc(target.id)}/queue/jump?device_key=${enc(deviceKey)}`, { index: idx }); toast(appT("m265"), "ok"); }
   catch (e) { toast(e.message, "err"); }
   await queueAfter(deviceKey);
+  await settlePlaying(deviceKey);
 }
 async function queueRemove(deviceKey, idx) {
   const q = S.nodeQueue[deviceKey];
@@ -3690,17 +3692,32 @@ async function playPause(deviceKey) {
   } catch (e) { toast(e.message, "err"); }
   finally { transitClear(deviceKey); }
   await syncPlayUI();
+  await settlePlaying(deviceKey);
 }
 async function syncPlayUI() {
   await refreshPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) paintPlayerLive();
 }
+/* 传输写后的补刷轮：服务端安装步只同步置到 Ready，SETUP 回执跑在异步尾巴上，
+   紧跟的那轮 /play 往往还看不到 Playing；播放态轮询一拍 1 秒，起播图标会被拖慢近一整拍。
+   这里在"确认还没播上"时短间隔补两轮（约 1 秒封顶），拿到 Playing/paused 等终态即收手。 */
+async function settlePlaying(deviceKey) {
+  for (const ms of [350, 650]) {
+    const p = S.play[deviceKey];
+    if (!p || !p.connected || p.playing || p.state === "paused" || p.state === "idle") return;
+    await new Promise(r => setTimeout(r, ms));
+    await refreshPlayerBar().catch(() => null);
+  }
+}
 async function queueAfter(deviceKey) {
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
+  // 队列回读与播放态回读互不依赖，并行发出省一个来回；谁先回来谁先刷，
+  // 两轮绘制各自的守卫都在 refreshPlayerBar/paint 内部，收敛顺序不受影响。
+  const play = refreshPlayerBar();
   try { S.nodeQueue[deviceKey] = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(deviceKey)}`); } catch (e) { /* keep last */ }
   if (deviceKey === PB.deviceKey) paintPlayerBar();
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
-  await refreshPlayerBar();
+  await play;
 }
 
 /* ================= PLAYER CONSOLE ================= */
