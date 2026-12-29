@@ -892,6 +892,7 @@ I18n.registerLocale("zh-CN", "app", {
     plyClearTitle: "单击清空未播放的曲目，双击清空整个队列",
     plyClearPendingDone: "未播放的曲目已清空",
     plyClearPendingEmpty: "没有未播放的曲目",
+    volMutedTitle: "已静音，双击音量图标取消静音",
     m873: "搜索曲目 / 艺术家 / 专辑…",
     m875: "从下方队列选择曲目，或到音乐库推送",
     m878: "队列为空",

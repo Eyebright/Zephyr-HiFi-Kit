@@ -327,6 +327,18 @@ function paintPlayerLive() {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
     }
+    // 与播放条同一口径：音量归零即换静音图标并把浮层提示改成取消静音。
+    const volIc = $("#ply-vol-ic");
+    if (volIc) {
+      const muted = active && !vol.disabled && Number(vol.value) === 0;
+      const want = icon(muted ? "speakerMute" : "speaker", 16);
+      if (volIc.innerHTML !== want) volIc.innerHTML = want;
+      const btn = $("#ply-vol-btn");
+      if (btn) {
+        const tip = muted ? appT("volMutedTitle") : appT("m163");
+        if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+      }
+    }
   }
   const pp = $("#ply-pp");
   if (pp) {

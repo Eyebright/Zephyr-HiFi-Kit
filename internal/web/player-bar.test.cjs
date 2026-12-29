@@ -3216,6 +3216,36 @@ test("mute remembers volume separately for each device", async t => {
   ]);
 });
 
+test("double-clicking the volume icon mutes and restores the previous level", async t => {
+  const h = harness(t); await h.live(); h.run("boot()"); await h.run("refreshPlayerBar()");
+  const key = deviceKey("a");
+  h.override = (method, route, body) => {
+    if (method === "POST" && route === "/nodes/a/volume") { h.plays[key] = h.play({ volume: body.volume, mqa: !!h.plays[key].mqa }); return {}; }
+  };
+  h.plays[key] = h.play({ volume: 70 }); await h.tick();
+  const muted = () => h.el("pb-vol-ic").innerHTML.includes("10.5 5.5");
+  assert.equal(muted(), false, "a live 70% slider shows the plain speaker");
+  assert.equal(h.el("pb-vol-btn").title, "音量");
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 0 && c.body.device_key === key),
+    "the first double-click posts a mute through the volume channel");
+  assert.equal(muted(), true, "the icon carries the muted state once the level is zero");
+  assert.equal(h.el("pb-vol-btn").title.includes("双击音量图标取消静音"), true, "the icon tooltip flips to the unmute hint");
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.ok(h.posts().some(c => c.route === "/nodes/a/volume" && c.body.volume === 70),
+    "the second double-click restores the pre-mute level, not the fallback");
+  // 音量被 MQA 锁定（滑杆 disabled）时静音不提供，双击不产生任何写。
+  h.plays[key] = h.play({ volume: 70, mqa: true }); await h.tick();
+  h.calls.length = 0;
+  h.document.dispatch("dblclick", { target: h.el("pb-vol-btn") });
+  await h.tick();
+  assert.equal(h.posts().filter(c => c.route === "/nodes/a/volume").length, 0, "a locked volume ignores the mute gesture");
+});
+
 test("keyboard shortcuts route seek volume mute and queue to the selected device", async t => {
   const h = harness(t); await h.live();
   await h.run("selectPlayerBar('b::hw:1')");

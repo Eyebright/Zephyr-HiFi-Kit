@@ -111,6 +111,7 @@ const ICONS = {
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
   speaker: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M12 7h.01"/>',
+  speakerMute: '<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3.5"/><path d="M10.5 5.5l3 3M13.5 5.5l-3 3"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   grip: '<circle cx="9" cy="6" r="1.1"/><circle cx="9" cy="12" r="1.1"/><circle cx="9" cy="18" r="1.1"/><circle cx="15" cy="6" r="1.1"/><circle cx="15" cy="12" r="1.1"/><circle cx="15" cy="18" r="1.1"/>',
@@ -1563,7 +1564,7 @@ function devicePopoverHtml(prefix = "pb") {
   return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
 }
 function volumePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" title="${appH("m163")}">${icon("speaker", 16)}<span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
+  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
 function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
@@ -1807,6 +1808,19 @@ function paintPlayerBar() {
     vol.title = strict ? appT(dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
+    // Muted means the icon says so: the same zero the slider shows becomes the speaker
+    // cross, and the summary tooltip switches to the unmute hint (双击 is the only way back).
+    const volIc = $("#pb-vol-ic");
+    if (volIc) {
+      const muted = active && !strict && Number(vol.value) === 0;
+      const want = icon(muted ? "speakerMute" : "speaker", 16);
+      if (volIc.innerHTML !== want) volIc.innerHTML = want;
+      const btn = $("#pb-vol-btn");
+      if (btn) {
+        const tip = muted ? appT("volMutedTitle") : appT("m163");
+        if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+      }
+    }
   }
   paintDeviceMenu("pb", key, !PB.loaded || PB.devicesError || !PB.devices.length, playbackTargetStatus(key));
 }
@@ -2025,14 +2039,30 @@ async function hotkeyVolume(delta) {
   await refreshPlayerBar();
 }
 async function hotkeyMute() {
-  const key = PB.deviceKey; if (!key) return;
+  await volumeMuteToggle("pb");
+}
+// 双击音量图标静音/取消静音：与拖动走同一 POST /volume 通道，M 快捷键也收敛到这里。
+// 静音前的音量记在设备键上（PB.mutePrev），恢复兜底 50 与快捷键历史口径一致；
+// 音量被 MQA/DoP 锁定时滑杆本就 disabled，静音同样不提供，不给锁死的路径开后门。
+async function volumeMuteToggle(prefix) {
+  const key = prefix === "ply" ? PLY.deviceKey : PB.deviceKey;
+  if (!key) return;
+  const slider = $("#" + prefix + "-volume");
+  if (slider && slider.disabled) return;
   const p = S.play[key] || {};
-  const current = Number(p.volume == null ? 100 : p.volume);
-  if (current > 0) PB.mutePrev[key] = current;
+  const current = Number(slider && slider.value !== "" ? slider.value : (p.volume == null ? 100 : p.volume));
   const target = requirePlaybackDevice(key); if (!target) return;
+  if (current > 0) PB.mutePrev[key] = current;
   try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: current > 0 ? 0 : (PB.mutePrev[key] || 50), device_key: key }); }
   catch (e) { toast(e.message, "err"); }
   await refreshPlayerBar();
+}
+function onVolumeButtonDoubleClick(e) {
+  const btn = e.target && e.target.closest ? e.target.closest("#pb-vol-btn, #ply-vol-btn") : null;
+  if (!btn) return;
+  // 双击落在 <summary> 上会先展开再收起浮层，净效果是关闭，可接受；这里只补静音判定。
+  if (btn.id === "ply-vol-btn") { volumeMuteToggle("ply"); return; }
+  volumeMuteToggle("pb");
 }
 function openHotkeys() {
   const rows = [["Space", appT("hkPlayPause")], ["← / →", appT("hkPrevNext")], ["Ctrl + ← / →", appT("hkSeek")], ["↑ / ↓", appT("hkVolume")], ["M", appT("hkMute")], ["F", appT("hkFavorite")], ["/", appT("hkSearch")], ["?", appT("hkHelp")], ["Esc", appT("hkClose")]];
@@ -5029,6 +5059,7 @@ function boot() {
   document.addEventListener("wheel", onEqWheel, { passive: false });
   document.addEventListener("contextmenu", onEqContextMenu);
   document.addEventListener("dblclick", onEqCurveDoubleClick);
+  document.addEventListener("dblclick", onVolumeButtonDoubleClick);
   document.addEventListener("pointerup", () => { PB.dragging = PB.volDrag = false; });
   document.addEventListener("pointercancel", e => {
     if (e.target.matches("#pb-seek, #pb-volume")) { PB.dragging = PB.volDrag = false; PB.seekContext = null; e.target.blur(); paintPlayerBar(); }

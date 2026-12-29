@@ -9706,6 +9706,17 @@
     },
     {
       "indent": "  ",
+      "key": "volMutedTitle",
+      "quoted": true,
+      "values": [
+        "已静音，双击音量图标取消静音",
+        "已靜音，雙擊音量圖示取消靜音",
+        "Muted — double-click the volume icon to unmute"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "m873",
       "quoted": true,
       "values": [
