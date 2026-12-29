@@ -475,22 +475,34 @@ func TestApplyVolume(t *testing.T) {
 	for i := 0; i+2 <= len(pcm); i += 2 {
 		src := int16(binary.LittleEndian.Uint16(pcm[i:]))
 		got := int16(binary.LittleEndian.Uint16(half[i:]))
-		if int(got) != int(src)/2 {
-			t.Fatalf("S16 sample %d: got %d want %d", i/2, got, int(src)/2)
+		// float64 scale with round-to-nearest: within half an LSB of the exact
+		// product, and symmetric about silence (the old truncation biased
+		// negative samples toward zero).
+		want := float64(src) * 0.5
+		if d := float64(got) - want; d < -0.5 || d > 0.5 {
+			t.Fatalf("S16 sample %d: got %d want round(%.1f)", i/2, got, want)
 		}
 	}
-	// T3②: dithered 16-bit output stays within ±1 LSB of the exact scale and
-	// genuinely decorrelates the truncation over a long ramp.
+	// T3②: undithered output hugs the exact scale within 0.5 LSB, and dithered
+	// output stays within 1.5 LSB (±1 LSB TPDF plus the single rounding) while
+	// genuinely decorrelating the quantisation over a long ramp.
 	long := rampPCM(2000, 2, 2)
 	exact := applyVolume(long, zat.S16LE, 50, false)
 	dithered := applyVolume(long, zat.S16LE, 50, true)
 	differs := false
 	for i := 0; i+2 <= len(long); i += 2 {
-		gap := int(int16(binary.LittleEndian.Uint16(dithered[i:]))) - int(int16(binary.LittleEndian.Uint16(exact[i:])))
-		if gap < -1 || gap > 1 {
-			t.Fatalf("dithered sample %d deviates by %d", i/2, gap)
+		want := float64(int16(binary.LittleEndian.Uint16(long[i:]))) * 0.5
+		for _, s := range []struct {
+			name string
+			buf  []byte
+			lim  float64
+		}{{"exact", exact, 0.5}, {"dithered", dithered, 1.5}} {
+			got := float64(int16(binary.LittleEndian.Uint16(s.buf[i:])))
+			if d := got - want; d < -s.lim - 1e-9 || d > s.lim + 1e-9 {
+				t.Fatalf("%s sample %d deviates by %.2f from the exact scale", s.name, i/2, d)
+			}
 		}
-		if gap != 0 {
+		if int16(binary.LittleEndian.Uint16(dithered[i:])) != int16(binary.LittleEndian.Uint16(exact[i:])) {
 			differs = true
 		}
 	}
@@ -1532,15 +1544,17 @@ func TestVolumeAppliedToRender(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	got, _, _, _ := fp.snapshot()
-	// The soft-volume render path dithers (session is not bit-perfect), so the
-	// scaled reference is only ±1 LSB exact per sample.
+	// The soft-volume render path dithers (session is not bit-perfect): every
+	// sample must stay within 1.5 LSB of the exact half-scale product
+	// (±1 LSB TPDF plus the single round-to-nearest).
 	if len(got) < len(want) {
 		t.Fatalf("rendered %d bytes, want at least %d", len(got), len(want))
 	}
 	for i := 0; i+2 <= len(want); i += 2 {
-		gap := int(int16(binary.LittleEndian.Uint16(got[i:]))) - int(int16(binary.LittleEndian.Uint16(want[i:])))
-		if gap < -1 || gap > 1 {
-			t.Fatalf("rendered sample %d deviates by %d from volume-scaled reference", i/2, gap)
+		scale := float64(int16(binary.LittleEndian.Uint16(pcm[i:]))) * 0.5
+		gap := float64(int16(binary.LittleEndian.Uint16(got[i:]))) - scale
+		if gap < -1.5 || gap > 1.5 {
+			t.Fatalf("rendered sample %d deviates by %.2f from half-scale", i/2, gap)
 		}
 	}
 	if c.Snapshot().Volume != 50 {

@@ -1318,10 +1318,14 @@ func (s *session) setVolume(v int) {
 	s.publish()
 }
 
-// applyVolume scales interleaved little-endian PCM by volume/100 (soft volume,
-// PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
-// dither adds ±1 LSB TPDF noise on 16-bit output so the integer truncation
-// does not quantise quiet material into audible staircase distortion; the
+// applyVolume scales interleaved little-endian PCM by the soft-volume gain
+// (PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
+// The scale runs in float64 and lands on the output word with round-to-nearest:
+// the old integer multiply-truncate pulled negative samples toward zero and
+// threw the remainder away, which biased quiet material downward. dither adds
+// ±1 LSB TPDF noise before that single rounding, on 16-bit output only — the
+// last quantisation step — because wider words leave enough resolution that
+// rounding alone stays inaudible (the librespot converter's convention). The
 // caller leaves it off for bit-perfect paths, which must stay exact.
 func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte {
 	if volume >= 100 {
@@ -1335,38 +1339,41 @@ func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte 
 	if volume <= 0 {
 		return out
 	}
+	gain := float64(volume) / 100
 	for i := 0; i+bps <= len(pcm); i += bps {
-		var v int32
 		switch bps {
 		case 2:
-			v = int32(int16(binary.LittleEndian.Uint16(pcm[i:])))
+			s := float64(int16(binary.LittleEndian.Uint16(pcm[i:]))) * gain
+			if dither {
+				s += float64(tpdfLSB())
+			}
+			binary.LittleEndian.PutUint16(out[i:], uint16(int16(roundClamp(s, math.MaxInt16))))
 		case 3:
-			v = int32(pcm[i]) | int32(pcm[i+1])<<8 | int32(pcm[i+2])<<16
+			v := int32(pcm[i]) | int32(pcm[i+1])<<8 | int32(pcm[i+2])<<16
 			if v&0x800000 != 0 {
 				v |= ^0xFFFFFF
 			}
+			r := roundClamp(float64(v)*gain, 0x7FFFFF)
+			out[i], out[i+1], out[i+2] = byte(r), byte(r>>8), byte(r>>16)
 		case 4:
-			v = int32(binary.LittleEndian.Uint32(pcm[i:]))
-		}
-		v = int32(int64(v) * int64(volume) / 100)
-		if dither && bps == 2 {
-			v += tpdfLSB()
-			if v > math.MaxInt16 {
-				v = math.MaxInt16
-			} else if v < math.MinInt16 {
-				v = math.MinInt16
-			}
-		}
-		switch bps {
-		case 2:
-			binary.LittleEndian.PutUint16(out[i:], uint16(int16(v)))
-		case 3:
-			out[i], out[i+1], out[i+2] = byte(v), byte(v>>8), byte(v>>16)
-		case 4:
-			binary.LittleEndian.PutUint32(out[i:], uint32(v))
+			v := int32(binary.LittleEndian.Uint32(pcm[i:]))
+			binary.LittleEndian.PutUint32(out[i:], uint32(roundClamp(float64(v)*gain, math.MaxInt32)))
 		}
 	}
 	return out
+}
+
+// roundClamp rounds to nearest (halves away from zero, so the map is symmetric
+// about silence) and keeps the value inside the signed range of the word.
+func roundClamp(v float64, max int32) int32 {
+	r := math.Round(v)
+	if r > float64(max) {
+		return max
+	}
+	if r < -float64(max)-1 {
+		return -max - 1
+	}
+	return int32(r)
 }
 
 // ditherState feeds splitmix64: cheap, decorrelated across concurrent
