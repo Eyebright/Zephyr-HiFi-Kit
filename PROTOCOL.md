@@ -406,8 +406,11 @@ IDLE ──HELLO──> AUTHENTICATED ──SETUP──> READY ──PLAY──>
 - **underrun**：ALSA 返回 `-EPIPE` → `snd_pcm_prepare` 恢复，`underruns++`，
   上报 `ERROR(code=underrun, fatal=false)`；服务端可补发缺失 PTS 区间。
 - **overrun**：终端缓冲超上限 → 丢弃最旧帧并上报（v0.1 简单策略）。
-- **音量**：v0.1 软音量（对 PCM 样本缩放，S24/S32 注意溢出与抖动）；
-  硬音量（ALSA mixer）留 v0.2。
+- **音量**：`VOLUME.volume` 为 0..100 位置；软音量按 MPD 指数曲线
+  `(e^(v/25)-1)/(e^4-1)` 映射为增益后对 PCM 样本缩放（S24/S32 注意溢出，
+  仅 S16 输出加 TPDF 抖动）。严格直通（MQA/DoP）不动样本位：DAC 有可写
+  UAC2 主音量时该位置改由 `SET_CUR` 承载（v0.2 硬音量），否则软件增益钉
+  100、位置留待软件播放。
 
 ---
 

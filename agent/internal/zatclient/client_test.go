@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"reflect"
 	"sync"
@@ -478,7 +479,7 @@ func TestApplyVolume(t *testing.T) {
 		// float64 scale with round-to-nearest: within half an LSB of the exact
 		// product, and symmetric about silence (the old truncation biased
 		// negative samples toward zero).
-		want := float64(src) * 0.5
+		want := float64(src) * percentToGain(50)
 		if d := float64(got) - want; d < -0.5 || d > 0.5 {
 			t.Fatalf("S16 sample %d: got %d want round(%.1f)", i/2, got, want)
 		}
@@ -491,7 +492,7 @@ func TestApplyVolume(t *testing.T) {
 	dithered := applyVolume(long, zat.S16LE, 50, true)
 	differs := false
 	for i := 0; i+2 <= len(long); i += 2 {
-		want := float64(int16(binary.LittleEndian.Uint16(long[i:]))) * 0.5
+		want := float64(int16(binary.LittleEndian.Uint16(long[i:]))) * percentToGain(50)
 		for _, s := range []struct {
 			name string
 			buf  []byte
@@ -518,6 +519,42 @@ func TestApplyVolume(t *testing.T) {
 		}
 		if alt := applyVolume(p, f, 50, true); !bytes.Equal(alt, out) {
 			t.Fatalf("%s must ignore the dither flag", f)
+		}
+	}
+}
+
+// TestPercentToGainCurve pins the MPD-style exponential loudness mapping: the
+// endpoints, monotonicity, and reference positions (the Android endpoint's dB
+// readout mirrors this formula, so the numbers are a cross-shell contract).
+func TestPercentToGainCurve(t *testing.T) {
+	if g := percentToGain(100); g != 1 {
+		t.Fatalf("position 100 must be exact unity, got %v", g)
+	}
+	if g := percentToGain(0); g != 0 {
+		t.Fatalf("position 0 must be silence, got %v", g)
+	}
+	if g := percentToGain(-5); g != 0 {
+		t.Fatalf("negative positions clamp to silence, got %v", g)
+	}
+	if g := percentToGain(140); g != 1 {
+		t.Fatalf("positions above 100 clamp to unity, got %v", g)
+	}
+	refs := []struct{ pct, want float64 }{
+		{25, 0.032059},
+		{50, 0.119203},
+		{75, 0.356088},
+	}
+	for _, r := range refs {
+		if g := percentToGain(r.pct); math.Abs(g-r.want) > 1e-5 {
+			t.Fatalf("percentToGain(%v) = %v, want %v", r.pct, g, r.want)
+		}
+	}
+	prev := -1.0
+	for i := 0; i <= 100; i++ {
+		if g := percentToGain(float64(i)); g <= prev && i > 0 {
+			t.Fatalf("curve must rise monotonically: %v at %d follows %v", g, i, prev)
+		} else {
+			prev = g
 		}
 	}
 }
@@ -1554,10 +1591,10 @@ func TestVolumeAppliedToRender(t *testing.T) {
 		t.Fatalf("rendered %d bytes, want at least %d", len(got), len(want))
 	}
 	for i := 0; i+2 <= len(want); i += 2 {
-		scale := float64(int16(binary.LittleEndian.Uint16(pcm[i:]))) * 0.5
+		scale := float64(int16(binary.LittleEndian.Uint16(pcm[i:]))) * percentToGain(50)
 		gap := float64(int16(binary.LittleEndian.Uint16(got[i:]))) - scale
 		if gap < -1.5 || gap > 1.5 {
-			t.Fatalf("rendered sample %d deviates by %.2f from half-scale", i/2, gap)
+			t.Fatalf("rendered sample %d deviates by %.2f from the settled curve", i/2, gap)
 		}
 	}
 	if c.Snapshot().Volume != 50 {
@@ -2008,10 +2045,10 @@ func TestVolumeRampsToTarget(t *testing.T) {
 	}
 	settled := got[len(c1):]
 	for i := 0; i+2 <= len(c2); i += 2 {
-		scale := float64(int16(binary.LittleEndian.Uint16(c2[i:]))) * 0.5
+		scale := float64(int16(binary.LittleEndian.Uint16(c2[i:]))) * percentToGain(50)
 		gap := float64(int16(binary.LittleEndian.Uint16(settled[i:]))) - scale
 		if gap < -1.5 || gap > 1.5 {
-			t.Fatalf("settled sample %d deviates by %.2f from half-scale", i/2, gap)
+			t.Fatalf("settled sample %d deviates by %.2f from the curve scale", i/2, gap)
 		}
 	}
 	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})

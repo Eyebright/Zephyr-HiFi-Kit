@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import kotlin.math.exp
 import kotlin.math.ln
 
 /**
@@ -692,10 +693,19 @@ class MainActivity : AppCompatActivity() {
         return if (rate % 1000 == 0) "%d kHz".format(rate / 1000) else "%.1f kHz".format(k)
     }
 
+    // Mirrors zatclient's percentToGain (MPD exponential, PROTOCOL.md §8): the
+    // dB figure quotes the gain the render chain actually applies to a 0..100
+    // position, so the two shells never disagree about one slider stop.
+    private fun percentToGain(pct: Int): Double {
+        if (pct >= 100) return 1.0
+        if (pct <= 0) return 0.0
+        return (exp(pct / 25.0) - 1.0) / (exp(4.0) - 1.0)
+    }
+
     private fun dbLabel(volume: Int): String = when {
         volume >= 100 -> "0 dB"
         volume <= 0 -> "−∞ dB"
-        else -> "%.1f dB".format(20.0 * ln(volume / 100.0) / ln(10.0))
+        else -> "%.1f dB".format(20.0 * ln(percentToGain(volume)) / ln(10.0))
     }
 
     private fun fmtTime(ms: Long): String {

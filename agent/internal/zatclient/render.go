@@ -637,7 +637,7 @@ func (s *session) renderLoop() {
 			pcm := chunk.pcm
 			if !isMQA && !isDoP {
 				if ramping {
-					pcm = applyVolumeGain(chunk.pcm, format, pct/100, !bp)
+					pcm = applyVolumeGain(chunk.pcm, format, percentToGain(pct), !bp)
 				} else {
 					pcm = applyVolume(chunk.pcm, format, vol, !bp)
 				}
@@ -1426,8 +1426,26 @@ func (s *session) rampedPercentLocked(now time.Time) (float64, bool) {
 	return s.rampFrom + (float64(s.volume)-s.rampFrom)*f, true
 }
 
+// percentToGain maps the console's 0..100 position onto a loudness-uniform
+// amplitude curve: the MPD exponential (exp(v/25)-1, normalised so 100 lands
+// exactly on unity). A linear slider wastes most of its travel on the loudest
+// few dB and jumps audibly in the last notches; the curve moves equal distances
+// in perceived level. The Android endpoint's dB readout mirrors this formula so
+// both shells quote the same loudness for the same position.
+func percentToGain(pct float64) float64 {
+	if pct >= 100 {
+		return 1
+	}
+	if pct <= 0 {
+		return 0
+	}
+	// e⁴−1 ≈ 53.598 normalises position 100 onto exact unity.
+	return (math.Exp(pct/25) - 1) / (math.Exp(4) - 1)
+}
+
 // applyVolume scales interleaved little-endian PCM by the soft-volume gain
-// (PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
+// (PROTOCOL.md §8). The 0..100 position lands on percentToGain's exponential
+// curve; unity (100) returns the input unchanged and 0 returns silence.
 // The scale runs in float64 and lands on the output word with round-to-nearest:
 // the old integer multiply-truncate pulled negative samples toward zero and
 // threw the remainder away, which biased quiet material downward. dither adds
@@ -1439,12 +1457,13 @@ func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte 
 	if volume >= 100 {
 		return pcm
 	}
-	return applyVolumeGain(pcm, format, float64(volume)/100, dither)
+	return applyVolumeGain(pcm, format, percentToGain(float64(volume)), dither)
 }
 
-// applyVolumeGain is applyVolume with the gain as a continuous factor: the
-// ramp passes the interpolated position directly instead of quantising it to
-// one percent per chunk. Unity and silence keep the callers' shortcuts.
+// applyVolumeGain is applyVolume with the gain as a continuous factor already
+// mapped through percentToGain: the ramp interpolates in position space and
+// maps per chunk instead of quantising to one percent per step. Unity and
+// silence keep the callers' shortcuts.
 func applyVolumeGain(pcm []byte, format zat.Format, gain float64, dither bool) []byte {
 	if gain >= 1 {
 		return pcm
