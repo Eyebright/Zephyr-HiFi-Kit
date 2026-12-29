@@ -2017,6 +2017,7 @@ I18n.registerLocale("zh-TW", "errors", {
     node_not_found: "終端不存在。",
     library_unavailable: "媒體庫未啟用或無法使用。",
     albums_category_required: "專輯鍵查詢僅支援 category=albums。",
+    q_required: "搜尋詞不能為空。",
     invalid_json: "請求主體須為 JSON。",
     cover_size_invalid: "封面尺寸僅支援 96、256、384 或 640。",
     cover_hash_invalid: "封面識別碼無效，須為64位十六進位內容雜湊。",

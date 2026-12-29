@@ -2017,6 +2017,7 @@ I18n.registerLocale("en", "errors", {
     node_not_found: "The endpoint was not found.",
     library_unavailable: "The media library is not enabled or is unavailable.",
     albums_category_required: "The album-keys query only supports category=albums.",
+    q_required: "The search term cannot be empty.",
     invalid_json: "The request body must be valid JSON.",
     cover_size_invalid: "Cover sizes are limited to 96, 256, 384 or 640.",
     cover_hash_invalid: "The cover identifier is invalid; it must be a 64-character hexadecimal content hash.",

@@ -2017,6 +2017,7 @@ I18n.registerLocale("zh-CN", "errors", {
     node_not_found: "终端不存在。",
     library_unavailable: "媒体库未启用或不可用。",
     albums_category_required: "专辑键查询仅支持 category=albums。",
+    q_required: "搜索词不能为空。",
     invalid_json: "请求体须为 JSON。",
     cover_size_invalid: "封面尺寸仅支持 96、256、384 或 640。",
     cover_hash_invalid: "封面标识无效，须为64位十六进制内容哈希。",
