@@ -2410,7 +2410,10 @@ func (s *Server) StatusDevice(nodeID, deviceKey string) (PlayStatus, error) {
 	st.PlayError = e.playErr
 	st.Volume = e.volume
 	st.MQA = e.mqa
-	st.BitPerfect = e.bitPerfect
+	// e.bitPerfect is the path verdict from the setup ack; a soft-volume
+	// turn-down multiplies samples on the agent, which voids it. MQA/DoP
+	// streams bypass the soft volume, so their verdict stands regardless.
+	st.BitPerfect = e.bitPerfect && (e.mqa || e.dop || e.volume == 100)
 	st.MQACapable = e.caps.MQA
 	st.DoP = e.dop
 	st.DSDRate = e.dsdRate

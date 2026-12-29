@@ -430,7 +430,11 @@ class UsbPlaybackHost private constructor(context: Context) {
         .put("channels", active.channels)
         .put("subslot", active.subslot)
         .put("frames_per_second", active.framesPerSecond)
-        .put("bit_perfect", active.bitPerfect)
+        // An exclusive usbfs claim feeds the DAC's isochronous endpoint directly:
+        // no system mixer, no resampler, whatever its format. The raw path is
+        // bit-perfect for plain PCM as much as for DoP; bitPerfect above still
+        // marks the DoP bitstream for the reuse check.
+        .put("bit_perfect", true)
         .put("interface", active.ifaceNumber)
         .put("alt", active.alt)
         .put("detail", if (active.bitPerfect) "USB DoP exclusive" else "USB PCM exclusive")
