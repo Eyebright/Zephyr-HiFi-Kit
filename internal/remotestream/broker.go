@@ -149,6 +149,16 @@ func WithThroughput(fn func(trackID string, bytes int64, spent time.Duration)) O
 	}
 }
 
+// WithReadAhead lets the proxy fetch ahead of the decoder: every served request keeps up
+// to bank bytes of the object prefetched in memory across a few concurrent range reads.
+// A host running cloud drives (Baidu's burst-then-throttle above all) should set it;
+// zero (the default) keeps the strict on-demand behaviour.
+func WithReadAhead(bank int64) Option {
+	return func(b *Broker) {
+		b.bank = bank
+	}
+}
+
 // session is one authorised stream. The token is the map key and the only thing the URL
 // carries; the id is what the HMAC was taken over, and the track is what the token is
 // bound to.
@@ -168,6 +178,9 @@ type Broker struct {
 	idle   time.Duration
 	// throughput is the optional metering callback; see WithThroughput.
 	throughput func(trackID string, bytes int64, spent time.Duration)
+	// bank is the read-ahead budget in bytes; zero means the proxy streams strictly
+	// on demand. See WithReadAhead.
+	bank int64
 
 	mu       sync.Mutex
 	lnt      net.Listener

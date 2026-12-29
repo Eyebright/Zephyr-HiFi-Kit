@@ -48,10 +48,11 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.upstreamError(w, err)
 		return
 	}
-	defer obj.Close()
 	// Meter the upstream reads for the host's link-speed estimate: one wrapper, one report
-	// per request. The report fires before the deferred Close (LIFO), and only for reads
-	// big enough that the duration means something — a 4-byte footer read is noise.
+	// per request, only for reads big enough that the duration means something — a 4-byte
+	// footer read is noise. The deferred Close runs first (LIFO) so a read-ahead bank has
+	// joined its workers before the upstream is released; the counters it reports are pure
+	// fields and stay readable after the close.
 	if b.throughput != nil {
 		metered := &meteredObject{ReaderAtCloser: obj}
 		obj = metered
@@ -61,6 +62,14 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	// The read-ahead bank sits above the meter, so cached hits never fake throughput and
+	// every upstream byte — the decoder's or a worker's — lands in the estimate.
+	if bank := b.bank; bank > 0 && size > 0 {
+		if rd := newAhead(obj, size, bank); rd != nil {
+			obj = rd
+		}
+	}
+	defer obj.Close()
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}

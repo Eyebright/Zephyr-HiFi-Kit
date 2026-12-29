@@ -502,6 +502,12 @@ const (
 	// connection, an upstream connection and a read buffer. A queue that wants more than
 	// this is a queue against a NAS that should not be hammered anyway.
 	remoteStreamMaxSessions = 8
+	// remoteStreamReadAhead is the per-request prefetch bank in bytes. Baidu answers a
+	// cloud play with a burst and then throttles below the track bitrate; keeping ~20
+	// seconds of the object in server memory (fetched over several concurrent ranges)
+	// converts the burst into slack that rides out the crawl, and stops the upstream
+	// socket idling whenever the terminal's own buffer is momentarily full.
+	remoteStreamReadAhead = 8 << 20
 )
 
 // remoteBroker returns the service's stream proxy, starting it on first use. A server that
@@ -522,6 +528,7 @@ func (s *Service) remoteBroker(dial remotestream.DealerFunc) (*remotestream.Brok
 	b, err := remotestream.New(dial,
 		remotestream.WithMaxSessions(remoteStreamMaxSessions),
 		remotestream.WithIdleTimeout(remoteStreamSessionTTL),
+		remotestream.WithReadAhead(remoteStreamReadAhead),
 		remotestream.WithThroughput(s.recordRemoteThroughput))
 	if err != nil {
 		return nil, err
