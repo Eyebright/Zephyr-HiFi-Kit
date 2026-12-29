@@ -354,6 +354,17 @@ select.inp option { background: var(--card); color: var(--text); }
 .w-sub { font-size: 11.5px; color: var(--faint); }
 .spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* 批次1（传输乐观态）：写入在途的传输键压暗原图标并叠一圈转环，未确认的滑杆整体淡化。 */
+.btn.busy { position: relative; pointer-events: none; }
+.btn.busy > .ic { opacity: .25; }
+.btn.busy::after, .pop.busy > summary::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 13px; height: 13px; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite;
+}
+.pop.busy > summary { position: relative; }
+.pop.busy > summary .ic { opacity: .25; }
+input[type="range"].pending { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .btn.busy::after, .pop.busy > summary::after { animation-duration: 2s; } }
 .console-frame { width: 100%; height: 62vh; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--device-screen); }
 .tl { display: flex; flex-direction: column; }
 .tl-item { display: flex; gap: 12px; position: relative; padding-bottom: 16px; }

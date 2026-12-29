@@ -70,7 +70,7 @@ const ADD_PAGE_SIZE = 200;
    此处按自由标识符使用（约束 2）。 */
 
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.seekPending = 0; PLY.volPending = 0; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
@@ -253,7 +253,7 @@ function bufferMeterHtml(p, active) {
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
-  const p = S.play[deviceKey] || {};
+  const p = transitPlay(deviceKey, S.play[deviceKey] || {});
   const q = S.nodeQueue[deviceKey] || {};
   const tracks = q.tracks || [];
   const pos = q.position || 0;
@@ -263,6 +263,8 @@ function paintPlayerLive() {
   const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
+  // 与播放条共享一套传输乐观态：在途写锁住传输排并挂转环，滑杆写未确认前冻结轮询回填。
+  const tOp = transitOp(deviceKey), tLock = !!tOp;
   const hasTrack = !!(p.track_id || p.title);
   const title = p.title || t.title || "";
   const artist = p.artist || t.artist || "";
@@ -316,17 +318,19 @@ function paintPlayerLive() {
   const seek = $("#ply-seek");
   if (seek) {
     seek.disabled = !(connected && active && rate > 0 && total > 0);
+    seek.classList.toggle("pending", PLY.seekPending > 0);
     seek.max = String(Math.round(total));
-    if (!PLY.dragging && document.activeElement !== seek) seek.value = String(Math.round(elapsed));
+    if (!PLY.dragging && !PLY.seekPending && document.activeElement !== seek) seek.value = String(Math.round(elapsed));
     if (!PLY.dragging) { const el = $("#ply-el"); if (el) el.textContent = fmtDur(elapsed); }
     const tt = $("#ply-total"); if (tt) tt.textContent = fmtDur(total);
   }
   const vol = $("#ply-volume");
   if (vol) {
     vol.disabled = !connected || !active || !!(p.mqa || p.dop);
+    vol.classList.toggle("pending", PLY.volPending > 0);
     vol.title = (p.mqa || p.dop) ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     const v = p.volume != null ? p.volume : 100;
-    if (!PLY.volDrag && document.activeElement !== vol) {
+    if (!PLY.volDrag && !PLY.volPending && document.activeElement !== vol) {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
     }
@@ -346,7 +350,7 @@ function paintPlayerLive() {
   const pp = $("#ply-pp");
   if (pp) {
     const label = playing ? appT("m183") : paused ? appT("m159") : appT("m868");
-    pp.disabled = !connected || (!active && !tracks.length);
+    pp.disabled = !connected || (!active && !tracks.length) || tLock;
     pp.innerHTML = icon(playing ? "pause" : "play", 20);
     pp.title = label;
     pp.setAttribute("aria-label", label);
@@ -354,9 +358,11 @@ function paintPlayerLive() {
   const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
   const mode = q.mode || "sequence";
   const wraps = mode === "loop_all" || mode === "shuffle";
-  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0);
-  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
-  if (stop) stop.disabled = !hasTrack && !p.session_id;
+  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0) || tLock;
+  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1) || tLock;
+  if (stop) stop.disabled = (!hasTrack && !p.session_id) || tLock;
+  const busyId = { prev: "ply-prev", next: "ply-next", start: "ply-pp", pause: "ply-pp", resume: "ply-pp", stop: "ply-stop" }[tOp] || "";
+  for (const b of [prev, next, stop, pp]) if (b) b.classList.toggle("busy", b.id === busyId);
   paintModePopover("ply", mode, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
@@ -1206,16 +1212,21 @@ Object.assign(CHG, {
     PLY.dragging = false;
     const deviceKey = PLY.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target) return;
+    // 与播放条滑杆同一乐观口径：写窗口内轮询不回跳，失败后下一次绘制落回真值。
+    PLY.seekPending++; paintPlayerLive();
     try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: Number(el.value), device_key: deviceKey }); }
     catch (e) { toast(e.message, "err"); }
+    finally { PLY.seekPending = Math.max(0, PLY.seekPending - 1); }
     refreshPlayerBar();
   },
   "ply-volume": async el => {
     PLY.volDrag = false;
     const deviceKey = PLY.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target) return;
+    PLY.volPending++; paintPlayerLive();
     try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: Number(el.value), device_key: deviceKey }); }
     catch (e) { toast(e.message, "err"); }
+    finally { PLY.volPending = Math.max(0, PLY.volPending - 1); }
     refreshPlayerBar();
   },
   "ply-add-sel": (el, ds) => {

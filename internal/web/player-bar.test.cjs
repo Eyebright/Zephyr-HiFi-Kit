@@ -1278,6 +1278,86 @@ test("transport pause/resume and previous/next actions use the dock's selected t
   const before = h.posts().length; await h.run("playPause(PB.deviceKey)"); assert.equal(h.posts().length, before);
 });
 
+test("batch1 transport writes echo optimistically, lock the row and roll back on failure", async t => {
+  const h = harness(t); await h.live();
+  const pause = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === deviceRoute("a", "pause")) return pause.promise; };
+  const work = h.run("playPause(PB.deviceKey)"); await flush();
+  assert.equal(h.run("transitOp(PB.deviceKey)"), "pause");
+  assert.equal(h.el("pb-pause").disabled, true); assert.equal(h.el("pb-prev").disabled, true); assert.equal(h.el("pb-next").disabled, true);
+  assert.equal(h.el("pb-pause").classList.contains("busy"), true);
+  // 服务器还没答，图标先行回显暂停态；在途的一秒轮询带着旧的 playing 也不许把它打回。
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+  h.plays[deviceKey("a")] = h.play(); await h.tick();
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+  const postsBefore = h.posts().length;
+  await h.run("ACT['queue-next']($('#pb-next').dataset)");
+  assert.equal(h.posts().length, postsBefore, "the locked row must swallow re-clicks");
+  pause.reject(new Error("pause rejected"));
+  await work;
+  assert.deepEqual(h.actions.at(-1), ["pause rejected", "err"]);
+  assert.equal(h.el("pb-pause").classList.contains("busy"), false);
+  assert.equal(h.el("pb-pause").disabled, false);
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "暂停");
+  // 下一曲：在途的键挂转环，确认后整排解锁并补拉队列。
+  const next = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === deviceRoute("a", "queue/next")) return next.promise; };
+  const move = h.run("queueMove(PB.deviceKey, 'next')"); await flush();
+  assert.equal(h.el("pb-next").classList.contains("busy"), true);
+  assert.equal(h.el("pb-pause").disabled, true);
+  next.resolve({});
+  await move;
+  assert.equal(h.el("pb-next").classList.contains("busy"), false);
+  assert.ok(h.countPath("/nodes/a/queue") >= 1);
+});
+
+test("batch1 queue mode repaints the summary at once and rolls back when the write fails", async t => {
+  const h = harness(t); await h.live();
+  const mode = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/queue/mode") return mode.promise; };
+  const work = h.run("ACT['pb-mode-set']({ mode: 'loop_all' })"); await flush();
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "loop_all");
+  assert.equal(h.el("pb-mode").classList.contains("busy"), true);
+  assert.equal(h.el("pb-mode-btn").getAttribute("aria-label"), h.run("appT('queueMode') + '：' + appT('queueModeLoopAll')"));
+  await h.run("ACT['pb-mode-set']({ mode: 'shuffle' })");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "loop_all", "a second pick is rejected while one write is in flight");
+  assert.equal(h.countPath("/nodes/a/queue/mode"), 1);
+  mode.reject(new Error("queue locked"));
+  await work;
+  assert.deepEqual(h.actions.at(-1), ["queue locked", "err"]);
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].mode"), "sequence");
+  assert.equal(h.el("pb-mode").classList.contains("busy"), false);
+  assert.equal(h.el("pb-mode-btn").getAttribute("aria-label"), h.run("appT('queueMode') + '：' + appT('queueModeSequence')"));
+});
+
+test("batch1 keyboard and console slider writes hold their value until the server confirms", async t => {
+  const h = harness(t); await h.live();
+  const vol = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/volume") return vol.promise; };
+  const work = h.run("hotkeyVolume(10)"); await flush();
+  assert.equal(h.el("pb-volume").value, "70");
+  assert.equal(h.el("pb-volume").classList.contains("pending"), true);
+  assert.equal(h.el("pb-volume-value").textContent, h.run("appN(70)"));
+  // 写窗口内轮询带着旧音量也不许回跳。
+  h.plays[deviceKey("a")] = h.play({ volume: 60 }); await h.tick();
+  assert.equal(h.el("pb-volume").value, "70");
+  vol.resolve({}); await work;
+  assert.equal(h.el("pb-volume").classList.contains("pending"), false);
+  // 控制台侧 seek：PLY.seekPending 挂账后绘制不再用旧 pts 覆盖把手。
+  await h.run("openPlayer('a::hw:1')");
+  const seek = deferred();
+  h.override = (method, route) => { if (method === "POST" && route === "/nodes/a/seek") return seek.promise; };
+  const slider = h.el("ply-seek"); slider.value = "120000";
+  const work2 = h.run("CHG['ply-seek']($('#ply-seek'))"); await flush();
+  assert.equal(h.run("PLY.seekPending"), 1);
+  assert.equal(slider.classList.contains("pending"), true);
+  await h.tick();
+  assert.equal(h.el("ply-seek").value, "120000");
+  seek.resolve({}); await work2; await h.run("refreshPlayerBar()");
+  assert.equal(h.run("PLY.seekPending"), 0);
+  assert.equal(slider.classList.contains("pending"), false);
+});
+
 test("only the playback console opts into the fullscreen modal shell", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);

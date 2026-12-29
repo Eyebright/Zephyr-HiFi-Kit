@@ -1445,11 +1445,41 @@ const PB = {
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
   seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, pendingTransport: null,
+  // 批次1乐观态：transit 记每台设备在途的传输写（pause/resume/start/prev/next/stop），
+  // modeBusy 是队列模式写的单飞闸；写入确认或失败前，按钮锁定、轮询不回填真实态。
+  transit: {}, modeBusy: null,
   // Last play_error toasted per device: the console toasts a new failure once,
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
 };
 const DEVICE_EVENTS = { last: "", timer: 0, busy: false, pending: false, bound: false };
+/* ---- 批次1：传输乐观态 ----
+   传输键按下即先行回显并锁住整排（在途重点击与秒级轮询都不会把按钮打回），
+   写失败解锁后下一次绘制自然落回服务器真态；超时兜底防断链请求把键锁死。 */
+const TRANSIT_MS = 5000;
+function transitSet(key, op) { if (key) PB.transit[key] = { op, at: Date.now() }; }
+function transitClear(key, op) {
+  const t = PB.transit[key];
+  if (t && (!op || t.op === op)) delete PB.transit[key];
+}
+function transitOp(key) {
+  const t = key ? PB.transit[key] : null;
+  if (!t) return "";
+  if (Date.now() - t.at > TRANSIT_MS) { delete PB.transit[key]; return ""; }
+  return t.op;
+}
+// 在途操作临时覆写状态快照的播放态字段，播放条与控制台两端绘制口径一致。
+function transitPlay(key, p) {
+  const op = transitOp(key);
+  if (op === "pause") return { ...p, playing: false, state: "paused" };
+  if (op === "resume") return { ...p, playing: true, state: "playing" };
+  if (op === "stop") return { ...p, playing: false, state: "idle" };
+  return p;
+}
+function paintTransit(key) {
+  paintPlayerBar();
+  if (key && PLY.deviceKey === key && $("#ply-body")) paintPlayerLive();
+}
 function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
   // Track windows are library snapshots: mounts, scans and node churn all
@@ -1653,7 +1683,7 @@ function selectPlayerBar(deviceKey) {
   PB.chosen = true;
   const changed = deviceKey !== PB.deviceKey;
   if (changed) {
-    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false;
+    PB.deviceKey = deviceKey; PB.seq++; PB.busy = null; PB.fresh = false; PB.transit = {};
     PB.trackID = ""; PB.track = null;
     PB.dragging = PB.volDrag = false; PB.seekContext = null;
     PB.seekPending = PB.volPending = 0;
@@ -1745,7 +1775,7 @@ function playerBarConnected() {
 }
 function paintPlayerBar() {
   const root = $("#player-bar"); if (!root) return;
-  const key = PB.deviceKey, device = availablePlaybackDevice(key), p = S.play[key] || {};
+  const key = PB.deviceKey, device = availablePlaybackDevice(key), p = transitPlay(key, S.play[key] || {});
   root.dataset.needDevice = device ? "0" : "1";
   const connected = playerBarConnected(), active = connected && (p.playing || p.state === "paused");
   const t = active && p.track_id ? trackIndex().get(p.track_id) || (PB.trackID === p.track_id ? PB.track : null) : null;
@@ -1775,9 +1805,14 @@ function paintPlayerBar() {
   const button = (sel, disabled) => { const b = $(sel); if (b) { b.disabled = disabled; b.dataset.id = key; } return b; };
   const mode = (q && q.mode) || "sequence";
   const wraps = mode === "loop_all" || mode === "shuffle";
-  button("#pb-prev", !connected || !tracks.length);
-  button("#pb-next", !connected || !tracks.length || (!wraps && pos >= tracks.length - 1));
-  const pp = button("#pb-pause", !connected || (!active && !tracks.length));
+  // 在途写锁住整排传输键（含控制台侧），并把转环挂到触发它的那颗键上。
+  const op = transitOp(key);
+  const lock = !!op;
+  button("#pb-prev", !connected || !tracks.length || lock);
+  button("#pb-next", !connected || !tracks.length || (!wraps && pos >= tracks.length - 1) || lock);
+  const pp = button("#pb-pause", !connected || (!active && !tracks.length) || lock);
+  const busySel = { prev: "#pb-prev", next: "#pb-next", start: "#pb-pause", pause: "#pb-pause", resume: "#pb-pause" }[op] || "";
+  for (const sel of ["#pb-prev", "#pb-next", "#pb-pause"]) { const b = $(sel); if (b) b.classList.toggle("busy", sel === busySel); }
   const ppLabel = active && p.playing ? appT("m183") : active && p.state === "paused" ? appT("m159") : appT("m868");
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
@@ -1801,12 +1836,14 @@ function paintPlayerBar() {
   const seek = $("#pb-seek"), vol = $("#pb-volume");
   if (seek) {
     seek.disabled = !active || !rate || !total;
+    seek.classList.toggle("pending", PB.seekPending > 0);
     if (!PB.dragging && !PB.seekPending && document.activeElement !== seek) { seek.max = String(Math.round(total)); seek.value = String(Math.round(elapsed)); set("#pb-elapsed", fmtDur(elapsed)); }
     seek.setAttribute("aria-valuetext", fmtDur(Number(seek.value)) + " / " + fmtDur(total));
     set("#pb-total", fmtDur(total));
   }
   if (vol) {
     vol.disabled = !active || strict;
+    vol.classList.toggle("pending", PB.volPending > 0);
     vol.title = strict ? appT(dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     if (!PB.volDrag && !PB.volPending && document.activeElement !== vol) { vol.value = String(clamp(p.volume == null ? 100 : Number(p.volume), 0, 100)); set("#pb-volume-value", appN(Number(vol.value))); }
     vol.setAttribute("aria-valuetext", appN(Number(vol.value) / 100, { style: "percent" }));
@@ -2005,10 +2042,13 @@ const CMD_ZH = { get "os-check"() { return appT("m256"); }, get "os-upgrade"() {
 /* ---- shared server-side playback queue actions ---- */
 async function queueMove(deviceKey, dir) {
   const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice(dir); return; }
+  if (transitOp(deviceKey)) return;
+  transitSet(deviceKey, dir); paintTransit(deviceKey);
   try {
     await api("POST", `/nodes/${enc(target.id)}/queue/${dir}?device_key=${enc(deviceKey)}`);
     toast(dir === "next" ? appT("m263") : appT("m264"), "ok");
   } catch (e) { toast(e.message, "err"); }
+  finally { transitClear(deviceKey, dir); }
   await queueAfter(deviceKey);
 }
 
@@ -2025,8 +2065,15 @@ async function hotkeySeek(deltaSec) {
   let elapsed = rate && p.pts ? p.pts / rate * 1000 : 0;
   if (total && elapsed > total) elapsed = total;
   const targetMS = Math.max(0, Math.round(elapsed + deltaSec * 1000));
-  try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: total ? Math.min(targetMS, total) : targetMS, device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  const position = total ? Math.min(targetMS, total) : targetMS;
+  // 与拖动滑杆同一乐观口径：先落位、写确认前冻结轮询回填。
+  const slider = $("#pb-seek");
+  PB.seekPending++;
+  if (slider && !slider.disabled) { slider.value = String(position); const el = $("#pb-elapsed"); if (el) el.textContent = fmtDur(position); }
+  paintPlayerBar();
+  try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: position, device_key: key }); }
+  catch (e) { toast(e.message, "err"); if (slider) slider.blur(); }
+  finally { PB.seekPending = Math.max(0, PB.seekPending - 1); }
   await refreshPlayerBar();
 }
 async function hotkeyVolume(delta) {
@@ -2036,8 +2083,13 @@ async function hotkeyVolume(delta) {
   const next = clamp(current + delta, 0, 100);
   if (next === current) return;
   const target = requirePlaybackDevice(key); if (!target) return;
+  const vol = slider && !slider.disabled ? slider : null;
+  PB.volPending++;
+  if (vol) { vol.value = String(next); const lab = $("#pb-volume-value"); if (lab) lab.textContent = appN(next); }
+  paintPlayerBar();
   try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: next, device_key: key }); }
-  catch (e) { toast(e.message, "err"); }
+  catch (e) { toast(e.message, "err"); if (vol) vol.blur(); }
+  finally { PB.volPending = Math.max(0, PB.volPending - 1); }
   await refreshPlayerBar();
 }
 async function hotkeyMute() {
@@ -3526,24 +3578,31 @@ async function plDelete(id) {
 async function playStop(deviceKey) {
   const key = String(deviceKey || ""), id = playbackNodeID(key), cut = key.indexOf("::");
   if (cut <= 0 || cut + 2 >= key.length) { toast(appT("m970"), "warn"); return; }
+  if (transitOp(key)) return;
+  transitSet(key, "stop"); paintTransit(key);
   try { await api("POST", `/nodes/${enc(id)}/stop?device_key=${enc(key)}`); toast(appT("m863"), "ok"); }
   catch (e) { toast(e.message, "err"); }
+  finally { transitClear(key, "stop"); }
   await syncPlayUI();
 }
 async function playPause(deviceKey) {
   const target = requirePlaybackDevice(deviceKey); if (!target) { guidePlaybackDevice("play"); return; }
+  if (transitOp(deviceKey)) return;
   const p = S.play[deviceKey] || {};
+  const begin = op => { transitSet(deviceKey, op); paintTransit(deviceKey); };
   try {
-    if (p.playing) { await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
-    else if (p.state === "paused") { await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
+    if (p.playing) { begin("pause"); await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
+    else if (p.state === "paused") { begin("resume"); await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
     else {
       const q = S.nodeQueue[deviceKey], tracks = (q && q.tracks) || [];
       if (!p.connected || !tracks.length) return;
+      begin("start");
       const pos = Math.max(0, Math.min(Number(q.position) || 0, tracks.length - 1));
       await api("POST", `/nodes/${enc(target.id)}/queue/jump?device_key=${enc(deviceKey)}`, { index: pos });
       toast(appT("m819"), "ok");
     }
   } catch (e) { toast(e.message, "err"); }
+  finally { transitClear(deviceKey); }
   await syncPlayUI();
 }
 async function syncPlayUI() {
@@ -3564,7 +3623,7 @@ async function queueAfter(deviceKey) {
 // 宿主段、EQ 面板簇与 ACT/CHG 的 pb 系键共享（设备事件流守卫），newAddWindow 在 PLY
 // 初始化时顶层求值；岛侧按自由标识符引用（classic 顶层 const 是全局词法绑定）。
 function newAddWindow() { return { items: [], total: 0, loaded: false, busy: false, error: false, q: "", seq: 0 }; }
-const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
+const PLY = { deviceKey: "", nodeId: "", dragging: false, volDrag: false, seekPending: 0, volPending: 0, addOpen: false, addTab: "tracks", addBusy: false, addSel: new Set(), addWin: newAddWindow(), addTimer: 0, handoffOpen: false, handoffBusy: false, eqOpen: false, eq: null, eqSaveTimer: 0, eqBusy: false, eqRaf: 0, qFull: false, qRange: { from: 0, to: 0 }, qRowH: 0, qCur: "", qData: null, qRaf: 0, qHtml: "", fx: null };
 /* 阶段 C (方案 §4.4)：播放器背景板的滚动瀑布引擎（由终端实时频谱驱动）住在
  * frontend/packages/core/spectrum.js。下面的别名是控制台对外的稳定表面——播放屏、
  * experience.js 与各 harness 仍旧调老名字，重绑 plyFxStart 也照样经此到达 openPlayer。
@@ -4831,7 +4890,16 @@ Object.assign(ACT, {
     const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
     const deviceKey = inConsole ? PLY.deviceKey : PB.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target || !ds.mode) return;
+    if (PB.modeBusy) return;
     const def = PB_MODES.find(x => x[0] === ds.mode) || PB_MODES[0];
+    const wrap = $("#" + (inConsole ? "ply" : "pb") + "-mode");
+    const prevMode = ((S.nodeQueue[deviceKey] || {}).mode) || "sequence";
+    // 乐观回显：模式图标与勾选项先落位，写失败再滚回原模式。
+    PB.modeBusy = deviceKey;
+    if (wrap) wrap.classList.add("busy");
+    if (prevMode !== ds.mode && S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
+    paintPlayerBar();
+    if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     try {
       const r = await api("POST", `/nodes/${enc(target.id)}/queue/mode`, { mode: ds.mode, device_key: deviceKey });
       if (r && Array.isArray(r.tracks)) S.nodeQueue[deviceKey] = r;
@@ -4841,7 +4909,15 @@ Object.assign(ACT, {
       closeSleepPopovers();
       await refreshPlayerBar();
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
-    } catch (e) { toast(e.message, "err"); paintPlayerBar(); }
+    } catch (e) {
+      toast(e.message, "err");
+      if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = prevMode;
+      paintPlayerBar();
+      if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
+    } finally {
+      PB.modeBusy = null;
+      if (wrap) wrap.classList.remove("busy");
+    }
   },
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
