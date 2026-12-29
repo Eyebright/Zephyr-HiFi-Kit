@@ -12127,6 +12127,28 @@
     },
     {
       "indent": "  ",
+      "key": "queueGoneToast",
+      "quoted": true,
+      "values": [
+        "队列还没载入，稍后再试",
+        "佇列還沒載入，稍後再試",
+        "Queue not loaded yet, try again shortly"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "queueRowGoneToast",
+      "quoted": true,
+      "values": [
+        "曲目已不在队列",
+        "樂曲已不在佇列",
+        "Track is no longer in the queue"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "mqaBadge",
       "quoted": true,
       "values": [

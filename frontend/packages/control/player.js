@@ -416,7 +416,7 @@ function sleepRemain(stopAt) {
 
 function sleepPopoverHtml(prefix, deviceKey) {
   const keyAttr = deviceKey ? ` data-id="${esc(deviceKey)}"` : "";
-  return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
+  return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" aria-expanded="false" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
     <div class="pop-menu pb-sleep-menu" role="menu">
       <div class="pb-sleep-head" id="${prefix}-sleep-remain">${appH("m953")}</div>
       ${[15, 30, 60, 120].map(m => `<button class="pop-item" role="menuitem" data-act="sleep-set" data-min="${m}"${keyAttr}>${appH(SLEEP_LABELS[m])}</button>`).join("")}

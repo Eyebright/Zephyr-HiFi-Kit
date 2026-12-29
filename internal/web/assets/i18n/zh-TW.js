@@ -1112,6 +1112,8 @@ I18n.registerLocale("zh-TW", "app", {
     queueModeLoopOne: "單曲循環",
     queueModeShuffle: "隨機播放",
     queueModeChanged: "播放模式：{mode}",
+    queueGoneToast: "佇列還沒載入，稍後再試",
+    queueRowGoneToast: "樂曲已不在佇列",
     mqaBadge: "MQA · 原樣直通至 DAC",
     mqaBitPerfect: "位完美直通",
     mqaNotBitPerfect: "未確認位完美",

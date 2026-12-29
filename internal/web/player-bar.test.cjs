@@ -1475,6 +1475,30 @@ test("batch3 the equalizer reset warns when nothing is loaded and asks before fl
   assert.equal(h.run("PLY.eq.cfg.preamp"), 0, "the confirmed reset flattens the curve");
 });
 
+test("batch4 disclosure buttons announce their open state and stale queue removals say so", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const shell = h.run("playerBarShell()");
+  for (const summary of ["pb-mode-btn", "pb-term", "pb-vol-btn", "pb-sleep"]) {
+    assert.match(shell, new RegExp('<summary id="' + summary + '"[^>]*aria-expanded="false"'), summary + " starts collapsed for assistive tech");
+  }
+  const wrap = h.el("pb-vol-wrap"), sum = h.el("pb-vol-btn");
+  wrap.open = true;
+  h.document.dispatch("toggle", { target: wrap });
+  assert.equal(sum.getAttribute("aria-expanded"), "true", "the shared toggle listener mirrors the native open state");
+  wrap.open = false;
+  h.document.dispatch("toggle", { target: wrap });
+  assert.equal(sum.getAttribute("aria-expanded"), "false");
+  h.actions.length = 0;
+  await h.run("queueRemove('missing::dev', 0)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueGoneToast')"), "warn"], "removing from a queue that never loaded says why");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("queueRemove('" + key + "', 5)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('queueRowGoneToast')"), "warn"], "a vanished row refuses out loud");
+  assert.equal(h.calls.length, 0, "and it never fires the doomed write");
+});
+
 test("only the playback console opts into the fullscreen modal shell", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   assert.equal(h.document.querySelector(".modal-backdrop").classList.contains("fullscreen-modal"), true);

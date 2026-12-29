@@ -1112,6 +1112,8 @@ I18n.registerLocale("en", "app", {
     queueModeLoopOne: "Repeat one",
     queueModeShuffle: "Shuffle",
     queueModeChanged: "Playback mode: {mode}",
+    queueGoneToast: "Queue not loaded yet, try again shortly",
+    queueRowGoneToast: "Track is no longer in the queue",
     mqaBadge: "MQA · passthrough to DAC",
     mqaBitPerfect: "Bit-perfect passthrough",
     mqaNotBitPerfect: "Bit-perfect not confirmed",

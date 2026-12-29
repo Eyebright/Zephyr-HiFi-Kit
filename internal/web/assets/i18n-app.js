@@ -1114,6 +1114,8 @@ I18n.register("app", {
   "queueModeLoopOne": ["单曲循环","單曲循環","Repeat one"],
   "queueModeShuffle": ["随机播放","隨機播放","Shuffle"],
   "queueModeChanged": ["播放模式：{mode}","播放模式：{mode}","Playback mode: {mode}"],
+  "queueGoneToast": ["队列还没载入，稍后再试","佇列還沒載入，稍後再試","Queue not loaded yet, try again shortly"],
+  "queueRowGoneToast": ["曲目已不在队列","樂曲已不在佇列","Track is no longer in the queue"],
   "mqaBadge": ["MQA · 原样直通至 DAC","MQA · 原樣直通至 DAC","MQA · passthrough to DAC"],
   "mqaBitPerfect": ["位完美直通","位完美直通","Bit-perfect passthrough"],
   "mqaNotBitPerfect": ["未确认位完美","未確認位完美","Bit-perfect not confirmed"],

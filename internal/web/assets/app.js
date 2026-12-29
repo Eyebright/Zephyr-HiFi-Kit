@@ -1420,7 +1420,7 @@ function paintOvPlaylists() {
 // Keep focused controls mounted while live playback fields update.
 const PB_MODES = [["sequence", "modeSequence", "queueModeSequence"], ["loop_all", "modeLoopAll", "queueModeLoopAll"], ["loop_one", "modeLoopOne", "queueModeLoopOne"], ["shuffle", "modeShuffle", "queueModeShuffle"]];
 function pbModeShell(prefix = "pb") {
-  return `<details class="pop pb-mode" id="${prefix}-mode" data-disabled="1"><summary id="${prefix}-mode-btn" aria-label="${appH("queueMode")}" title="${appH("queueMode")}">${icon("modeSequence", 18)}</summary><div class="pop-menu" role="menu">${PB_MODES.map(([m, ic, k]) => `<button class="pop-item" role="menuitemradio" aria-checked="false" data-act="pb-mode-set" data-mode="${m}">${icon(ic, 16)}<span>${appT(k)}</span><span class="pop-check">${icon("check", 13)}</span></button>`).join("")}</div></details>`;
+  return `<details class="pop pb-mode" id="${prefix}-mode" data-disabled="1"><summary id="${prefix}-mode-btn" aria-label="${appH("queueMode")}" aria-expanded="false" title="${appH("queueMode")}">${icon("modeSequence", 18)}</summary><div class="pop-menu" role="menu">${PB_MODES.map(([m, ic, k]) => `<button class="pop-item" role="menuitemradio" aria-checked="false" data-act="pb-mode-set" data-mode="${m}">${icon(ic, 16)}<span>${appT(k)}</span><span class="pop-check">${icon("check", 13)}</span></button>`).join("")}</div></details>`;
 }
 function paintModePopover(prefix, mode, enabled) {
   const modeDef = PB_MODES.find(x => x[0] === mode) || PB_MODES[0];
@@ -1619,10 +1619,10 @@ function takePlaybackIntent(deviceKey, changed) {
   return pending.act;
 }
 function devicePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
+  return `<details class="pop pb-term" id="${prefix}-term-wrap" data-disabled="1"><summary id="${prefix}-term" aria-label="${appH("m164")}" aria-expanded="false" title="${appH("m164")}">${icon("speaker", 14)}<span class="pb-term-name truncate" id="${prefix}-node-label">—</span></summary><div class="pop-menu pb-term-menu" role="menu" id="${prefix}-term-menu"></div></details>`;
 }
 function volumePopoverHtml(prefix = "pb") {
-  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span><span class="pb-vol-mute" id="${prefix}-vol-mute" hidden>${appH("volMutedBadge")}</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
+  return `<details class="pop pb-vol" id="${prefix}-vol-wrap"><summary id="${prefix}-vol-btn" aria-label="${appH("m163")}" aria-pressed="false" aria-expanded="false" title="${appH("m163")}"><span class="pb-vol-ic" id="${prefix}-vol-ic">${icon("speaker", 16)}</span><span class="pb-vol-val mono" id="${prefix}-volume-value">100</span><span class="pb-vol-mute" id="${prefix}-vol-mute" hidden>${appH("volMutedBadge")}</span></summary><div class="pop-menu pb-vol-menu"><input id="${prefix}-volume" type="range" min="0" max="100" step="1" value="100" data-change="${prefix}-volume" aria-label="${appH("m163")}" disabled></div></details>`;
 }
 function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
   const menu = document.getElementById(`${prefix}-term-menu`), wrap = document.getElementById(`${prefix}-term-wrap`);
@@ -2190,10 +2190,11 @@ async function queueJump(deviceKey, idx) {
   await queueAfter(deviceKey);
 }
 async function queueRemove(deviceKey, idx) {
-  const q = S.nodeQueue[deviceKey]; if (!q) return;
+  const q = S.nodeQueue[deviceKey];
+  if (!q) { toast(appT("queueGoneToast"), "warn"); return; }
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const ids = (q.tracks || []).map(t => t.track_id);
-  if (idx < 0 || idx >= ids.length) return;
+  if (idx < 0 || idx >= ids.length) { toast(appT("queueRowGoneToast"), "warn"); return; }
   // Single-row verb: the server re-clamps the cursor, folds shuffle rows and
   // steps the current track itself, so the panel no longer rewrites the table.
   try {
@@ -4509,7 +4510,7 @@ function eqPanelHtml() {
       <label class="field"><span>${appH("eqMode")}</span><select class="inp" data-change="ply-eq-mode" aria-label="${appH("eqMode")}"${lock}><option value="graphic" ${!peq ? "selected" : ""}>${appH("eqGraphic")}</option><option value="peq" ${peq ? "selected" : ""}>${appH("eqPeq")}</option></select></label>
       <label class="field eq-preamp"><span>${appH("eqPreamp")} <span id="ply-eq-preamp-val" class="mono">${appFixed(cfg.preamp, 1)}</span> dB</span><input type="range" min="-12" max="6" step="0.5" value="${cfg.preamp}" data-change="ply-eq-preamp" aria-label="${appH("eqPreamp")}"${lock}></label>
     </div>
-    ${peq ? `${eqCurveHtml()}<details class="peq-form"><summary>${appH("eqPeqForm")}</summary><div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button></details>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
+    ${peq ? `${eqCurveHtml()}<details class="peq-form"><summary aria-expanded="false">${appH("eqPeqForm")}</summary><div class="peq-list">${peqRows || `<div class="f-hint">${appH("eqPeqEmpty")}</div>`}</div><button class="btn xs ghost mt8" data-act="ply-peq-add"${lock}>${icon("plus", 12)} ${appH("eqPeqAdd")}</button></details>` : `${eqCurveHtml()}<div class="eq-bands">${bands}</div>`}
     ${eqPresetCards()}
     ${manage ? `<div class="eq-preset-foot"><label class="field"><span>${appH("eqPresetName")}</span><input class="inp" id="ply-eq-preset-name" maxlength="40" placeholder="${appH("eqPresetPlaceholder")}"></label><button class="btn xs ghost" data-act="ply-eq-preset-save">${appH("eqPresetSave")}</button></div>` : ""}`;
 }
@@ -4629,7 +4630,11 @@ function eqSyncControls() {
 // switching to fixed positioning when opened.
 document.addEventListener("toggle", e => {
   const d = e.target;
-  if (!d || !d.classList || !d.classList.contains("pop")) return;
+  if (!d || d.tagName !== "DETAILS") return;
+  // 原生 details 不向辅助技术暴露开合态，摘要钮统一同步 aria-expanded。
+  const head = Array.from(d.children || []).find(el => el.tagName === "SUMMARY");
+  if (head) head.setAttribute("aria-expanded", d.open ? "true" : "false");
+  if (!d.classList || !d.classList.contains("pop")) return;
   const menu = d.querySelector(".pop-menu"), sum = d.querySelector("summary");
   if (!menu || !sum) return;
   if (d.open) {
