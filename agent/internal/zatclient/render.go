@@ -22,7 +22,16 @@ import (
 
 const (
 	pcmQueueChunks = 8 // bounded PCM queue: full queue backpressures the source
-	statusEvery    = 500 * time.Millisecond
+	// pcmQueueAssumedChunkBytes is the chunk granularity used when a SETUP asks
+	// for a deeper buffer: decoded frames stream in well under MaxAudioPCM at
+	// playback pace, so counting slots at 16 KiB each buys the byte reservoir the
+	// source intends to bank without the memory of a 64 KiB worst case per slot.
+	pcmQueueAssumedChunkBytes = 16 * 1024
+	// pcmQueueChunksMax bounds the widened queue on the smallest endpoints:
+	// 256 slots x 64 KiB worst case, and in practice the source's own pacing
+	// ceiling stops the fill far below that.
+	pcmQueueChunksMax = 256
+	statusEvery       = 500 * time.Millisecond
 	// prebufferPollEvery is how often the render loop re-checks the first-write
 	// gate while it is waiting for the queue to reach PrebufferMS.
 	prebufferPollEvery = 20 * time.Millisecond
@@ -166,6 +175,32 @@ func newSession(c *Client, conn net.Conn, nodeID string) *session {
 }
 
 func (s *session) start() { go s.renderLoop() }
+
+// queueChan reads the live PCM queue handle under the session lock: handleSetup
+// may swap in a wider channel when a SETUP advertises a deeper buffer ceiling.
+func (s *session) queueChan() chan audioChunk {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pcmCh
+}
+
+// pcmQueueChunksFor sizes the PCM queue for a buffer ceiling of ceilMS at
+// bytesPerMS: one slot per assumed chunk, floored at the historical depth and
+// capped at the memory budget of the smallest endpoints. Zero on either input
+// (an older source, or a stream without byte accounting) keeps the default.
+func pcmQueueChunksFor(ceilMS, bytesPerMS int) int {
+	if ceilMS <= 0 || bytesPerMS <= 0 {
+		return pcmQueueChunks
+	}
+	need := (ceilMS*bytesPerMS + pcmQueueAssumedChunkBytes - 1) / pcmQueueAssumedChunkBytes
+	if need < pcmQueueChunks {
+		return pcmQueueChunks
+	}
+	if need > pcmQueueChunksMax {
+		return pcmQueueChunksMax
+	}
+	return need
+}
 
 func (s *session) close() {
 	s.closeOnce.Do(func() {
@@ -366,12 +401,13 @@ func (s *session) renderLoop() {
 		s.mu.Lock()
 		paused, heldOn := s.paused, s.held
 		ready := s.prebufferReadyLocked()
+		queue := s.pcmCh
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
 		var pollCh <-chan time.Time
 		if !paused && !heldOn {
 			if ready {
-				pcmCh = s.pcmCh
+				pcmCh = queue
 			} else {
 				pollCh = prebufferPoll.C
 			}
@@ -403,9 +439,10 @@ func (s *session) renderLoop() {
 					if rp, ok := p.(player.ReactivatePlayer); ok {
 						if err := rp.Reactivate(); err == nil {
 							held = nil
+							q := s.queueChan()
 							for {
 								select {
-								case <-s.pcmCh:
+								case <-q:
 									continue
 								default:
 								}
@@ -429,9 +466,10 @@ func (s *session) renderLoop() {
 					s.retirePlayer(p)
 					p = nil
 				}
+				q := s.queueChan()
 				for {
 					select {
-					case <-s.pcmCh:
+					case <-q:
 						continue
 					default:
 					}
@@ -952,6 +990,15 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 		s.prebufferMS = su.PrebufferMS
 	}
 	s.prebufferLatched = false
+	// A deeply paced stream can only bank what the queue can physically hold, so
+	// grow the channel to the ceiling the source advertises before any audio for
+	// this SETUP can arrive. Swapping here is race-free: the read loop is the
+	// only pusher and runs this handler, the render loop re-reads the handle
+	// under mu each iteration, and a stale handle with parked chunks is simply
+	// dropped (position state was reset above).
+	if want := pcmQueueChunksFor(su.BufferCeilMS, s.bytesPerMS); want > cap(s.pcmCh) {
+		s.pcmCh = make(chan audioChunk, want)
+	}
 	if su.MQA || su.DoP {
 		s.volume = 100
 	}
