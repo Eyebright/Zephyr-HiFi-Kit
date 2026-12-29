@@ -1398,6 +1398,7 @@ test("batch2 the clear button arms visibly then collapses the queue before the r
   h.queues[key] = { tracks: rows(["song-a", "song-b", "song-c", "song-d"]), position: 1 }; await h.tick();
   const put = deferred();
   h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return put.promise; };
+  h.run("window.__cd = 0; confirmDlg = async () => { window.__cd++; return true; }");
   h.calls.length = 0; h.actions.length = 0;
   h.run("ACT['ply-clear']({ id: '" + key + "' }, $('#ply-clear'))");
   // 第一下只挂判定窗：零流量，但按钮点亮确认色、文案改成「再点一下」。
@@ -1416,6 +1417,7 @@ test("batch2 the clear button arms visibly then collapses the queue before the r
     ["POST", deviceRoute("a", "stop"), {}]
   ]);
   assert.deepEqual(h.actions.at(-1), [h.run("appT('plyClearDone', { count: '4' })"), "ok"], "the receipt names how many tracks went");
+  assert.equal(h.run("window.__cd"), 0, "the arbiter window is the confirmation; no dialog on top of it");
   // 空队列：按钮禁用并给出原因，不再让人点了只收一个警告。
   h.queues[key] = { tracks: [], position: 0 }; await h.tick();
   assert.equal(h.el("ply-clear").disabled, true);
@@ -1424,6 +1426,7 @@ test("batch2 the clear button arms visibly then collapses the queue before the r
 
 test("batch2 optimistic queue collapses roll back whole when the write is rejected", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   h.queues[key] = { tracks: ["song-a", "song-b", "song-c"].map(id => ({ track_id: id })), position: 0 }; await h.tick();
   h.override = (method, route) => { if (method === "PUT" && route === "/nodes/a/queue") return Promise.reject(new Error("queue busy")); };
@@ -1436,6 +1439,40 @@ test("batch2 optimistic queue collapses roll back whole when the write is reject
   assert.equal(h.json("S.nodeQueue['" + key + "'].tracks.length"), 3, "the full clear restores the rows too");
   assert.equal(h.json("S.play['" + key + "'].playing"), wasPlaying, "and the play state with them");
   assert.ok(h.el("ply-clear") && !h.el("ply-clear").classList.contains("arm"));
+});
+
+test("batch3 the clear-all state confirms with the row count instead of wiping at once", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: ["song-a", "song-b"].map(id => ({ track_id: id })), position: 1 }; await h.tick();
+  h.run("window.__seen = []; confirmDlg = async o => { window.__seen.push(o); return window.__yes === true; }");
+  h.run("window.__yes = false");
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['ply-clear']({ id: '" + key + "' }, null)");
+  assert.equal(h.run("window.__seen.length"), 1, "the one-shot clear asks first");
+  assert.equal(h.run("window.__seen[0].message"), h.run("appT('plyClearAllConfirm', { count: '2' })"), "and it says how many rows go");
+  assert.equal(h.calls.filter(c => c.method === "PUT").length, 0, "a refused dialog never clears the queue");
+  assert.equal(h.actions.length, 0);
+  h.run("window.__yes = true");
+  await h.run("ACT['ply-clear']({ id: '" + key + "' }, null)");
+  assert.deepEqual(h.calls.filter(c => c.method === "PUT" || c.route.split("?")[0].endsWith("/stop")).map(c => c.route.split("?")[0]),
+    ["/nodes/a/queue", "/nodes/a/stop"], "the confirmed click clears the table and stops playback");
+});
+
+test("batch3 the equalizer reset warns when nothing is loaded and asks before flattening", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.actions.length = 0;
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('eqResetNoEq')"), "warn"], "no silent return when the EQ never arrived");
+  h.run("PLY.eq = { cfg: { enabled: true, preset: 'custom', preamp: 4, bands: [2,2,2,2,2,2,2,2,2,2], mode: 'basic', peq: [] } }");
+  h.run("window.__asked = 0; window.__yes = false; confirmDlg = async () => { window.__asked++; return window.__yes === true; }");
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.equal(h.run("window.__asked"), 1);
+  assert.equal(h.run("PLY.eq.cfg.preamp"), 4, "a refused reset keeps the tuning intact");
+  h.run("window.__yes = true");
+  await h.run("ACT['ply-eq-reset']({}, null)");
+  assert.equal(h.run("PLY.eq.cfg.preset"), "flat");
+  assert.equal(h.run("PLY.eq.cfg.preamp"), 0, "the confirmed reset flattens the curve");
 });
 
 test("only the playback console opts into the fullscreen modal shell", async t => {
@@ -2405,6 +2442,7 @@ test("an idle console plays the current queue entry and an empty queue keeps tra
 
 test("clearing a queue empties it and stops the current playing or paused track", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   const idle = () => h.play({ playing: false, state: "idle", track_id: "", session_id: "", title: "", artist: "", album: "" });
   h.override = (method, route) => {
@@ -2412,7 +2450,8 @@ test("clearing a queue empties it and stops the current playing or paused track"
     if (method === "POST" && route === deviceRoute("a", "stop")) { h.plays[key] = idle(); return {}; }
   };
   for (const state of ["playing", "paused"]) {
-    h.plays[key] = h.play({ playing: state === "playing", state }); await h.tick();
+    h.plays[key] = h.play({ playing: state === "playing", state });
+    h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
     h.calls.length = 0;
     await h.run("queueClear('a::hw:1')");
     assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
@@ -2422,7 +2461,8 @@ test("clearing a queue empties it and stops the current playing or paused track"
     assert.equal(h.el("pb-pause").disabled, true);
     assert.equal(h.el("ply-pp").disabled, true);
   }
-  h.plays[key] = idle(); await h.tick();
+  h.plays[key] = idle();
+  h.queues[key] = { tracks: [{ track_id: "song-a" }], position: 0 }; await h.tick();
   h.calls.length = 0;
   await h.run("queueClear('a::hw:1')");
   assert.deepEqual(h.calls.filter(c => ["PUT", "POST"].includes(c.method)).map(c => [c.method, c.route, c.body]), [
@@ -2433,6 +2473,7 @@ test("clearing a queue empties it and stops the current playing or paused track"
 
 test("the clear button keeps the played rows and the cursor, and only its trigger changed", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   const rows = ids => ids.map(id => ({ track_id: id }));
   const shell = h.run("playerShell()");
@@ -3177,6 +3218,7 @@ test("a refused queue write rebounds the rows onto the stored order", async t =>
 
 test("console queue heading shows total duration and updates on add remove and clear", async t => {
   const h = harness(t); await h.live();
+  h.run("confirmDlg = async () => true");
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a", duration_ms: 720000 }, { track_id: "song-b", duration_ms: 30000 }], position: 0 };
   await h.run("openPlayer('a::hw:1')");
@@ -3422,6 +3464,7 @@ test("keyboard shortcuts route seek volume mute and queue to the selected device
 
 test("full console add reorder remove clear and playlist append keep the device key", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.run("confirmDlg = async () => true");
   h.run("S.tracks=[{id:'song-c',title:'C',decodable:true}]; PLY.addSel.add('song-c')");
   await h.run("plyAddGo()");
   h.queues["a::hw:1"] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "song-d" }], position: 0 };
@@ -4178,6 +4221,7 @@ test("the clear arbiter converges a double click into exactly one full clear", a
 test("a queue with no unplayed tail clears the whole table on the first click", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
+  h.run("confirmDlg = async () => true");
   const rows = ids => ids.map(id => ({ track_id: id }));
   h.override = (method, route, body) => {
     if (method === "PUT" && route === "/nodes/a/queue") { h.queues[key] = { tracks: rows(body.track_ids), position: body.position }; return h.queues[key]; }

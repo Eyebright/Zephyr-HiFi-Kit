@@ -2206,12 +2206,15 @@ async function queueRemove(deviceKey, idx) {
   if (deviceKey === PLY.deviceKey) paintPlayerLive();
   await syncPlayUI();
 }
-async function queueClear(deviceKey) {
+async function queueClear(deviceKey, opts = {}) {
   closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const prevQueue = S.nodeQueue[deviceKey];
   const prevPlay = S.play[deviceKey];
   const count = (((prevQueue && prevQueue.tracks) || [])).length;
+  if (!count) { toast(appT("m878"), "warn"); return; }
+  // 整表清空不可撤销：判定窗第二下（armed）本身就是确认，其余入口先弹确认框点清数量。
+  if (!opts.armed && !await confirmDlg({ title: appT("plyClearAll"), message: appT("plyClearAllConfirm", { count: appN(count) }), okText: appT("m872"), danger: true })) return;
   // 乐观塌陷：PUT 在途时先让队列与播放态 visibly 归零，慢链路不再「点了没反应」；
   // 回执失败且 PUT 未成则整体回滚，轮询自会纠偏残留的半程状态。
   S.nodeQueue[deviceKey] = { ...(prevQueue || {}), tracks: [], position: 0 };
@@ -2273,7 +2276,8 @@ function plyClear(deviceKey, el) {
     clearTimeout(PLY_CLEAR_TIMER);
     PLY_CLEAR_PENDING = null;
     repaint();
-    return busyAct(el, () => queueClear(deviceKey));
+    // 判定窗的第二下就是确认信号，不再追加弹窗。
+    return busyAct(el, () => queueClear(deviceKey, { armed: true }));
   }
   clearTimeout(PLY_CLEAR_TIMER);
   PLY_CLEAR_PENDING = deviceKey;
@@ -3596,10 +3600,30 @@ function plItemMove(i, delta) {
   plSaveItems(ids);
 }
 function plItemDel(i) {
-  const ids = ((PLD.detail && PLD.detail.items) || []).map(t => t.track_id);
+  const items = ((PLD.detail && PLD.detail.items) || []).slice();
+  const ids = items.map(t => t.track_id);
   if (i < 0 || i >= ids.length) return;
-  ids.splice(i, 1);
-  plSaveItems(ids);
+  const [gone] = ids.splice(i, 1);
+  // 删条目是可撤销的小动作：乐观摘行、回执给撤销按钮，不拦确认框。
+  PLD.detail = { ...PLD.detail, items: items.filter((_, j) => j !== i) };
+  playlistPageRepaint();
+  return (async () => {
+    try {
+      PLD.detail = await api("PUT", `/playlists/${enc(PLD.id)}/items`, { track_ids: ids });
+      playlistPageRepaint();
+      await syncPlaylists();
+      toast(appT("plItemRemoved"), "ok", {
+        undo: () => {
+          const back = ids.slice(); back.splice(i, 0, gone);
+          return plSaveItems(back).then(() => toast(appT("plItemRestored"), "ok"));
+        }, undoText: appT("m060")
+      });
+    } catch (e) {
+      PLD.detail = { ...PLD.detail, items };
+      playlistPageRepaint();
+      toast(e.message, "err");
+    }
+  })();
 }
 function openPlRename(id) {
   const p = (PLD.detail && PLD.detail.id === id) ? PLD.detail : S.playlists.find(x => x.id === id);
@@ -5081,8 +5105,11 @@ Object.assign(ACT, {
     if (PLY.eqOpen && !PLY.eq) await loadPlayerEQ(); else paintPlayerEQ(true);
   },
   "ply-eq-close": () => { PLY.eqOpen = false; paintPlayerEQ(); },
-  "ply-eq-reset": () => {
-    if (!PLY.eq) return;
+  "ply-eq-reset": async () => {
+    // 复位会盖掉未保存的调音，先给可见理由再要确认，不再静默吞下点击。
+    if (!PLY.eq) { toast(appT("eqResetNoEq"), "warn"); return; }
+    if (!await confirmDlg({ title: appT("eqReset"), message: appT("eqResetConfirm"), okText: appT("eqReset"), danger: true })) return;
+    if (!PLY.eq) { toast(appT("eqResetNoEq"), "warn"); return; }
     PLY.eq.cfg = { enabled: PLY.eq.cfg.enabled, preset: "flat", preamp: 0, bands: new Array(EQ_FREQ.length).fill(0), mode: PLY.eq.cfg.mode, peq: PLY.eq.cfg.mode === "peq" ? [] : PLY.eq.cfg.peq };
     paintPlayerEQ(true); eqScheduleSave();
   },
