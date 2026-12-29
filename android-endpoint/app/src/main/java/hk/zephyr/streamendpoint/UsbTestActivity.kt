@@ -510,12 +510,9 @@ class UsbTestActivity : AppCompatActivity() {
         val host = UsbPlaybackHost.get(this)
         updatingSpinners = true
         dopConfirm.isChecked = target != null && host.dopConfirmed(target.device, rate)
-        dopConfirm.isEnabled = supported && !busy && !running &&
-            !target?.device?.serialNumber.isNullOrBlank()
+        dopConfirm.isEnabled = supported && !busy && !running
         when {
             target == null -> dopConfirm.setText(R.string.usb_dop_confirm)
-            target.device.serialNumber.isNullOrBlank() ->
-                dopConfirm.setText(R.string.usb_dop_confirm_serial_required)
             !stableEndpoint -> dopConfirm.setText(R.string.usb_dop_confirm_unavailable)
             supported && rate > 0 ->
                 dopConfirm.text = getString(R.string.usb_dop_confirm_rate, formatRate(rate))
@@ -535,12 +532,9 @@ class UsbTestActivity : AppCompatActivity() {
         val host = UsbPlaybackHost.get(this)
         updatingSpinners = true
         mqaConfirm.isChecked = target != null && host.mqaConfirmed(target.device)
-        mqaConfirm.isEnabled = target != null && stableEndpoint && !busy && !running &&
-            !target.device.serialNumber.isNullOrBlank()
+        mqaConfirm.isEnabled = target != null && stableEndpoint && !busy && !running
         when {
             target == null -> mqaConfirm.setText(R.string.usb_mqa_confirm)
-            target.device.serialNumber.isNullOrBlank() ->
-                mqaConfirm.setText(R.string.usb_mqa_confirm_serial_required)
             !stableEndpoint -> mqaConfirm.setText(R.string.usb_mqa_confirm_unavailable)
             else -> mqaConfirm.setText(R.string.usb_mqa_confirm)
         }
