@@ -206,6 +206,7 @@
     <string name="guide_starting">Starting the broadcast core…</string>
     <string name="svc_idle">Nothing pushed yet</string>
     <string name="svc_bit_perfect">Bit-perfect</string>
+    <string name="svc_bit_perfect_hw">Bit-perfect · HW volume</string>
     <string name="svc_exclusive">Exclusive USB</string>
     <string name="svc_unreachable">Approved, but server unreachable</string>
     <string name="svc_connected">Connected %1$s</string>

@@ -20,6 +20,7 @@ const i18n = section("const CONSOLE_LANG", "function formatTime");
 
 const functions = [
   i18n,
+  section("function bitPerfectTip", "function currentQueueTrack"),
   section("function currentQueueTrack", "function renderArtwork"),
   section("async function api", "function toast"),
   section("async function loadState", "async function loadQueue"),
@@ -211,13 +212,13 @@ function renderPlaybackHarness(playback, locale) {
     },
     syncLyricClock() {}, updateLyricHighlight() {}, scheduleLyrics() {}, renderConnection() {},
     playbackLabel(state) { return state; }, formatTime() { return ""; }, renderArtwork() {},
-    addBadge(_node, label) { badges.push(label); }
+    addBadge(_node, label, _kind, title) { badges.push(title ? `${label}~${title}` : label); }
   };
   if (locale) context.__zephyrUiLocale = locale;
   vm.createContext(context);
   vm.runInContext(
     i18n + "\n" +
-      section("function currentQueueTrack", "function renderArtwork") + "\n" +
+      section("function bitPerfectTip", "function renderArtwork") + "\n" +
       section("function renderPlayback", "function makeQueueThumb"),
     context
   );
@@ -255,10 +256,12 @@ test("strict playback keeps the volume slider live and names the gain owner", ()
   assert.equal(zh.nodes.get("volume").disabled, false);
   assert.match(zh.nodes.get("volume").title, /钉在 100%/);
   const zhHw = renderPlaybackHarness({
-    connected: true, state: "playing", track_id: "t", title: "MQA", mqa: true, hw_volume: true, volume: 40
+    connected: true, state: "playing", track_id: "t", title: "MQA", mqa: true, hw_volume: true, volume: 40, bit_perfect: true
   });
   assert.equal(zhHw.nodes.get("volume").disabled, false);
   assert.match(zhHw.nodes.get("volume").title, /硬件音量承载（当前 40%）/);
+  const bp = zhHw.badges.find((b) => b.startsWith("BIT PERFECT~"));
+  assert.ok(bp && /样本位全程不经软件处理/.test(bp) && /硬件音量承载/.test(bp), `badge tip: ${bp}`);
   const en = renderPlaybackHarness({
     connected: true, state: "playing", track_id: "t", dop: true, volume: 100
   }, "en");

@@ -96,6 +96,8 @@ const STRINGS = {
     usbExclusive: "USB 独占 · {device}", aaudioDevice: "AAudio · {device}",
     volumeHwOwner: "位完美直通，增益由 DAC 硬件音量承载（当前 {volume}%）",
     volumePinned: "位完美直通，软件增益钉在 100%；此路径忽略滑杆",
+    sigBitPerfect: "样本位全程不经软件处理，直通输出",
+    sigDoPCarrier: "DSD 以 DoP 封装随 PCM 载波传输",
     lyricsReadFailedShort: "读取失败", lyricsReadFailedTitle: "无法读取歌词",
     lyricsReadFailedFooter: "歌词读取失败不影响音频播放", loading: "读取中",
     lyricsLoadingTitle: "正在读取歌词",
@@ -158,6 +160,8 @@ const STRINGS = {
     usbExclusive: "USB 獨佔 · {device}", aaudioDevice: "AAudio · {device}",
     volumeHwOwner: "位元完美直通，增益由 DAC 硬體音量承載（目前 {volume}%）",
     volumePinned: "位元完美直通，軟體增益釘在 100%；此路徑忽略滑桿",
+    sigBitPerfect: "樣本位全程不經軟體處理，直通輸出",
+    sigDoPCarrier: "DSD 以 DoP 封裝隨 PCM 載波傳輸",
     lyricsReadFailedShort: "讀取失敗", lyricsReadFailedTitle: "無法讀取歌詞",
     lyricsReadFailedFooter: "歌詞讀取失敗不影響音訊播放", loading: "讀取中",
     lyricsLoadingTitle: "正在讀取歌詞",
@@ -220,6 +224,8 @@ const STRINGS = {
     usbExclusive: "USB exclusive · {device}", aaudioDevice: "AAudio · {device}",
     volumeHwOwner: "Bit-perfect passthrough; the DAC's hardware volume owns the gain (now {volume}%)",
     volumePinned: "Bit-perfect passthrough; the software gain is pinned at 100% and the slider is ignored",
+    sigBitPerfect: "Sample bits pass through untouched, straight to the output",
+    sigDoPCarrier: "DSD travels DoP-encapsulated on a PCM carrier",
     lyricsReadFailedShort: "Read failed", lyricsReadFailedTitle: "Unable to load lyrics",
     lyricsReadFailedFooter: "Lyrics failures do not affect audio playback", loading: "Loading",
     lyricsLoadingTitle: "Loading lyrics",
@@ -302,11 +308,22 @@ function toast(message, kind = "") {
   model.toastTimer = setTimeout(() => { node.className = "toast"; }, 3200);
 }
 
-function addBadge(parent, text, kind) {
+function addBadge(parent, text, kind, title) {
   const node = document.createElement("span");
   node.className = `badge ${kind || ""}`;
   node.textContent = text;
+  if (title) node.title = title;
   parent.appendChild(node);
+}
+
+// P2.2 parity: one short line per signal-path step the bit-perfect claim rests
+// on, so the endpoint's own console says who touches the stream and who does not.
+function bitPerfectTip(p) {
+  const steps = [t("sigBitPerfect")];
+  if (p.hw_volume) steps.push(t("volumeHwOwner", { volume: p.volume != null ? p.volume : 100 }));
+  else if (p.mqa || p.dop) steps.push(t("volumePinned"));
+  if (p.dop && p.dsd_rate) steps.push(t("sigDoPCarrier"));
+  return steps.join("\n");
 }
 
 function coverURL(base, hash, size) {
@@ -651,7 +668,7 @@ function renderPlayback() {
   $("album").textContent = hasTrack ? (current.album || "") : "";
   $("format").textContent = hasTrack ? `${formatSourceSpec(current, p)}\n${formatOutputSpec(p)}` : "";
   $("badges").replaceChildren();
-  if (p.bit_perfect) addBadge($("badges"), "BIT PERFECT", "green");
+  if (p.bit_perfect) addBadge($("badges"), "BIT PERFECT", "green", bitPerfectTip(p));
   if (p.mqa) addBadge($("badges"), "MQA", "gold");
   if (p.dop) addBadge($("badges"), p.dsd_rate ? `DoP · ${dsdRateLabel(p.dsd_rate)}` : "DoP", "gold");
   if (!p.dop && !p.bit_perfect && current.rate > 0 && outputRate > 0 && current.rate !== outputRate) addBadge($("badges"), "SRC", "cyan");

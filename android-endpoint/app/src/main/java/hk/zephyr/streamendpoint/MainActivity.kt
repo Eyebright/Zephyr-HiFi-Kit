@@ -657,7 +657,13 @@ class MainActivity : AppCompatActivity() {
         when {
             p.optBoolean("bit_perfect") -> {
                 svcQuality.visibility = View.VISIBLE
-                svcQuality.setText(R.string.svc_bit_perfect)
+                // Same honesty as the web console's signal-path badge: when the
+                // DAC's master volume carries the gain, the chip says so.
+                if (p.optBoolean("hw_volume")) {
+                    svcQuality.setText(R.string.svc_bit_perfect_hw)
+                } else {
+                    svcQuality.setText(R.string.svc_bit_perfect)
+                }
                 svcQuality.setTextColor(0xFF7EE7A8.toInt())
                 svcQuality.setBackgroundResource(R.drawable.chip_good)
             }

@@ -206,6 +206,7 @@
     <string name="guide_starting">正在启动广播核心…</string>
     <string name="svc_idle">未推送播放</string>
     <string name="svc_bit_perfect">位透传</string>
+    <string name="svc_bit_perfect_hw">位透传 · 硬件音量</string>
     <string name="svc_exclusive">独占 USB</string>
     <string name="svc_unreachable">已批准，但暂连不上服务端</string>
     <string name="svc_connected">已连接 %1$s</string>
