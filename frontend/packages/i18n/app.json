@@ -12138,6 +12138,127 @@
     },
     {
       "indent": "  ",
+      "key": "sigPathTitle",
+      "quoted": true,
+      "values": [
+        "信号路径",
+        "信號路徑",
+        "Signal path"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathMqa",
+      "quoted": true,
+      "values": [
+        "MQA 严格直通",
+        "MQA 嚴格直通",
+        "MQA strict passthrough"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathMqaCore",
+      "quoted": true,
+      "values": [
+        "MQA 以核心 PCM 软件解码",
+        "MQA 以核心 PCM 軟體解碼",
+        "MQA played as decoded core PCM"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathDop",
+      "quoted": true,
+      "values": [
+        "DSD 以 DoP 封装直通",
+        "DSD 以 DoP 封裝直通",
+        "DSD carried over DoP"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathDsdPcm",
+      "quoted": true,
+      "values": [
+        "DSD 已转为 PCM",
+        "DSD 已轉為 PCM",
+        "DSD converted to PCM"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathSwVol",
+      "quoted": true,
+      "values": [
+        "软件音量 {v}%",
+        "軟體音量 {v}%",
+        "Software volume at {v}%"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathHwVol",
+      "quoted": true,
+      "values": [
+        "DAC 硬件音量 {v}%",
+        "DAC 硬體音量 {v}%",
+        "DAC hardware volume at {v}%"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathFixed",
+      "quoted": true,
+      "values": [
+        "增益固定 100，由后级控制",
+        "增益固定 100，由後級控制",
+        "Gain pinned at unity for a downstream amp"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathDsp",
+      "quoted": true,
+      "values": [
+        "EQ/重采样处理生效",
+        "EQ/重取樣處理生效",
+        "EQ/resampling in the path"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathModeFixed",
+      "quoted": true,
+      "values": [
+        "设备音量策略：固定位完美",
+        "裝置音量策略：固定位完美",
+        "Device volume policy: fixed bit-perfect"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathModeSoftware",
+      "quoted": true,
+      "values": [
+        "设备音量策略：软件音量",
+        "裝置音量策略：軟體音量",
+        "Device volume policy: software volume"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "mqaDegradedBadge",
       "quoted": true,
       "values": [

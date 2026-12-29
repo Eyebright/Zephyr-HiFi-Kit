@@ -141,6 +141,32 @@ function codecMark(kind, label, title) {
   return `<span class="codec-icon ${kind}" title="${esc(title || label)}">${icon(name, 12)}<b>${esc(label)}</b></span>`;
 }
 
+// Signal-path disclosure: the badge carries the verdict, the tooltip lists the
+// steps it was reached through — the track format handed to the chain, which
+// stage owns the gain, whether the server rewrote frames, and the output's
+// stored volume policy. Everything is read from the live play status, so the
+// list can never claim a step the session did not take.
+function signalPathTip(p, flags) {
+  if (!p || !flags || !flags.active) return "";
+  const steps = [];
+  if (flags.mqaSoft) steps.push(appT("sigPathMqaCore"));
+  else if (flags.mqa) steps.push(appT("sigPathMqa"));
+  else if (flags.dop) steps.push(appT("sigPathDop"));
+  else if (flags.converted) steps.push(appT("sigPathDsdPcm"));
+  const v = Number(p.volume) || 0;
+  if (v < 100) {
+    if (p.volume_fixed) steps.push(appT("sigPathFixed"));
+    else if (p.hw_volume) steps.push(appT("sigPathHwVol", { v }));
+    else if (!p.bit_perfect) steps.push(appT("sigPathSwVol", { v }));
+  }
+  if (p.dsp_applied) steps.push(appT("sigPathDsp"));
+  if (p.volume_mode === "fixed") steps.push(appT("sigPathModeFixed"));
+  else if (p.volume_mode === "software") steps.push(appT("sigPathModeSoftware"));
+  if (!steps.length) return "";
+  const verdict = p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaNotBitPerfect");
+  return appT("sigPathTitle") + ": " + verdict + "\n" + steps.map(s => "· " + s).join("\n");
+}
+
 /* ---------- domain badges ---------- */
 function statusBadge(st) {
   if (st === "online") return badge(appT("m003"), "ok");
@@ -1852,8 +1878,10 @@ function paintPlayerBar() {
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
     else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
     const convTip = converted ? [appT("dsdConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
-    mqaBadge.title = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge"))
+    const spTip = signalPathTip(p, { active, mqa, mqaSoft, dop, converted });
+    const legacyTip = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge"))
       : (mqaSoft ? appT("mqaDegradedBadge") : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"))));
+    mqaBadge.title = spTip ? (legacyTip ? spTip + "\n" + legacyTip : spTip) : legacyTip;
   }
   const rate = p.rate || (t && t.rate) || 0;
   const total = active ? Math.max(0, p.duration_ms || (t && t.duration_ms) || 0) : 0;
