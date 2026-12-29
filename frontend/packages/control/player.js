@@ -70,7 +70,7 @@ const ADD_PAGE_SIZE = 200;
    此处按自由标识符使用（约束 2）。 */
 
 async function openPlayer(deviceKey) {
-  PLY.dragging = false; PLY.volDrag = false; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
+  PLY.dragging = false; PLY.volDrag = false; PLY.seekPending = 0; PLY.volPending = 0; PLY.addOpen = false; PLY.addTab = "tracks"; PLY.addBusy = false; PLY.addSel = new Set(); PLY.handoffOpen = false; PLY.handoffBusy = false; PLY.qFull = false;
   clearTimeout(PLY.addTimer); PLY.addWin = newAddWindow();
   PLY.qRange = { from: 0, to: 0 }; PLY.qRowH = 0; PLY.qCur = ""; PLY.qData = null;
   openModal(`${icon("sliders", 18)} ${appH("m864")}`, `<div id="ply-body" class="ply-body">${empty("refresh", appT("m865"), "", true)}</div>`, "", {
@@ -104,6 +104,9 @@ async function openPlayer(deviceKey) {
 }
 function playerShell() {
   const deviceKey = PLY.deviceKey, id = PLY.nodeId;
+  // 未播放尾段为空时按钮直接呈现「清空全部」（含当前曲目，标红提示）；paintPlayerLive
+  // 每次队列变化会重画，开屏这一下只是让首帧就是对的。
+  const clearAll = queueClearAllMode(deviceKey);
   return `<div class="ply">
     <canvas id="ply-fx" class="ply-fx" aria-hidden="true"></canvas>
     <div class="ply-main">
@@ -130,7 +133,7 @@ function playerShell() {
       <button class="btn xs ghost ${PLY.addOpen ? "active" : ""}" id="ply-add-toggle" data-act="ply-add-toggle" aria-controls="ply-add" aria-expanded="${PLY.addOpen}">${icon(PLY.addOpen ? "minus" : "plus", 12)} ${appH("m870")}</button>
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
-      <button class="btn xs ghost" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH("plyClearTitle")}" aria-label="${appH("plyClearTitle")}">${icon("trash", 12)} ${appH("m872")}</button>
+      <button class="btn xs ghost${clearAll ? " danger" : ""}" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}" aria-label="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}">${icon("trash", 12)} ${appH(clearAll ? "plyClearAll" : "m872")}</button>
     </div>
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
@@ -250,7 +253,7 @@ function bufferMeterHtml(p, active) {
 }
 function paintPlayerLive() {
   const deviceKey = PLY.deviceKey; if (!deviceKey || !$("#ply-body")) return;
-  const p = S.play[deviceKey] || {};
+  const p = transitPlay(deviceKey, S.play[deviceKey] || {});
   const q = S.nodeQueue[deviceKey] || {};
   const tracks = q.tracks || [];
   const pos = q.position || 0;
@@ -260,6 +263,8 @@ function paintPlayerLive() {
   const t = { ...(libraryTrack || {}), ...qt };
   const connected = deviceKey === PB.deviceKey && playerBarConnected();
   const playing = connected && !!p.playing, paused = connected && p.state === "paused", active = playing || paused;
+  // 与播放条共享一套传输乐观态：在途写锁住传输排并挂转环，滑杆写未确认前冻结轮询回填。
+  const tOp = transitOp(deviceKey), tLock = !!tOp;
   const hasTrack = !!(p.track_id || p.title);
   const title = p.title || t.title || "";
   const artist = p.artist || t.artist || "";
@@ -313,25 +318,35 @@ function paintPlayerLive() {
   const seek = $("#ply-seek");
   if (seek) {
     seek.disabled = !(connected && active && rate > 0 && total > 0);
+    seek.classList.toggle("pending", PLY.seekPending > 0);
     seek.max = String(Math.round(total));
-    if (!PLY.dragging && document.activeElement !== seek) seek.value = String(Math.round(elapsed));
+    if (!PLY.dragging && !PLY.seekPending && document.activeElement !== seek) seek.value = String(Math.round(elapsed));
     if (!PLY.dragging) { const el = $("#ply-el"); if (el) el.textContent = fmtDur(elapsed); }
     const tt = $("#ply-total"); if (tt) tt.textContent = fmtDur(total);
   }
   const vol = $("#ply-volume");
   if (vol) {
     vol.disabled = !connected || !active || !!(p.mqa || p.dop);
+    vol.classList.toggle("pending", PLY.volPending > 0);
     vol.title = (p.mqa || p.dop) ? appT(p.dop ? "dopVolumeLocked" : "mqaVolumeLocked") : "";
     const v = p.volume != null ? p.volume : 100;
-    if (!PLY.volDrag && document.activeElement !== vol) {
+    if (!PLY.volDrag && !PLY.volPending && document.activeElement !== vol) {
       vol.value = String(v);
       const lv = $("#ply-volume-value"); if (lv) lv.textContent = appN(v);
+    }
+    // 与播放条同一口径：音量归零即换静音图标，整钮琥珀色/按下态走统一辅助。
+    const volIc = $("#ply-vol-ic");
+    if (volIc) {
+      const muted = active && !vol.disabled && Number(vol.value) === 0;
+      const want = icon(muted ? "speakerMute" : "speaker", 16);
+      if (volIc.innerHTML !== want) volIc.innerHTML = want;
+      paintVolumeMutedState("ply", muted);
     }
   }
   const pp = $("#ply-pp");
   if (pp) {
     const label = playing ? appT("m183") : paused ? appT("m159") : appT("m868");
-    pp.disabled = !connected || (!active && !tracks.length);
+    pp.disabled = !connected || (!active && !tracks.length) || tLock;
     pp.innerHTML = icon(playing ? "pause" : "play", 20);
     pp.title = label;
     pp.setAttribute("aria-label", label);
@@ -339,9 +354,11 @@ function paintPlayerLive() {
   const prev = $("#ply-prev"), next = $("#ply-next"), stop = $("#ply-stop");
   const mode = q.mode || "sequence";
   const wraps = mode === "loop_all" || mode === "shuffle";
-  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0);
-  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1);
-  if (stop) stop.disabled = !hasTrack && !p.session_id;
+  if (prev) prev.disabled = !connected || !tracks.length || (!wraps && pos <= 0) || tLock;
+  if (next) next.disabled = !connected || !tracks.length || (!wraps && pos >= tracks.length - 1) || tLock;
+  if (stop) stop.disabled = (!hasTrack && !p.session_id) || tLock;
+  const busyId = { prev: "ply-prev", next: "ply-next", start: "ply-pp", pause: "ply-pp", resume: "ply-pp", stop: "ply-stop" }[tOp] || "";
+  for (const b of [prev, next, stop, pp]) if (b) b.classList.toggle("busy", b.id === busyId);
   paintModePopover("ply", mode, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
@@ -356,6 +373,23 @@ function paintPlayerLive() {
   const addGo = $("#ply-add-go"); if (addGo) addGo.disabled = !connected || PLY.addBusy || !PLY.addSel.size;
   $$("#ply-add-playlists [data-act='ply-add-playlist']").forEach(b => { b.disabled = !connected || PLY.addBusy; });
   if (typeof paintPlayerFavorite === "function") paintPlayerFavorite(hasTrack ? (p.track_id || "") : "");
+  // The clear button mirrors the queue: while rows wait behind the cursor it offers
+  // 「清空」(one click drops the tail), and once the tail is gone it becomes the red
+  // 「清空全部」whose single click takes the whole queue, current track included.
+  const clearBtn = $("#ply-clear");
+  if (clearBtn) {
+    const clearAll = queueClearAllMode(deviceKey);
+    const clearArmed = plyClearArmed(deviceKey);
+    const clearEmpty = !((((S.nodeQueue[deviceKey] || {}).tracks) || [])).length;
+    const clearHtml = `${icon("trash", 12)} ${appH(clearArmed ? "plyClearConfirm" : clearAll ? "plyClearAll" : "m872")}`;
+    if (clearBtn.innerHTML !== clearHtml) clearBtn.innerHTML = clearHtml;
+    const clearTip = appH(clearEmpty ? "plyClearEmptyTip" : clearArmed ? "plyClearConfirm" : clearAll ? "plyClearAllTitle" : "plyClearTitle");
+    if (clearBtn.title !== clearTip) { clearBtn.title = clearTip; clearBtn.setAttribute("aria-label", clearTip); }
+    clearBtn.classList.toggle("danger", clearAll);
+    // 判定窗第一下与「清空全部」态都点染成琥珀确认色；空队列直接禁点并给出原因。
+    clearBtn.classList.toggle("arm", clearArmed);
+    clearBtn.disabled = clearEmpty;
+  }
   PLY.qData = { q, connected };
   const queueHost = $("#ply-qlist");
   const curKey = ((tracks[pos] && tracks[pos].track_id) || p.track_id || "") + "#" + pos;
@@ -382,9 +416,8 @@ function sleepRemain(stopAt) {
 
 function sleepPopoverHtml(prefix, deviceKey) {
   const keyAttr = deviceKey ? ` data-id="${esc(deviceKey)}"` : "";
-  return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
+  return `<details class="pop pb-sleep" id="${prefix}-sleep-wrap" data-disabled="1"><summary id="${prefix}-sleep" aria-expanded="false" title="${appH("m942")}">${icon("clock", 14)}<span class="pb-sleep-remain mono" id="${prefix}-sleep-label" hidden></span></summary>
     <div class="pop-menu pb-sleep-menu" role="menu">
-      <div class="pb-sleep-head" id="${prefix}-sleep-remain">${appH("m953")}</div>
       ${[15, 30, 60, 120].map(m => `<button class="pop-item" role="menuitem" data-act="sleep-set" data-min="${m}"${keyAttr}>${appH(SLEEP_LABELS[m])}</button>`).join("")}
       <button class="pop-item danger" role="menuitem" id="${prefix}-sleep-cancel" data-act="sleep-cancel"${keyAttr} hidden>${icon("trash", 13)} ${appH("m947")}</button>
     </div>
@@ -399,8 +432,6 @@ function paintSleepPopover(prefix, deviceKey, stopAt) {
   wrap.classList.toggle("active", !!stopAt);
   const lbl = document.getElementById(`${prefix}-sleep-label`);
   if (lbl) { const txt = stopAt ? sleepRemain(stopAt) : ""; if (lbl.textContent !== txt) lbl.textContent = txt; lbl.hidden = !stopAt; }
-  const rem = document.getElementById(`${prefix}-sleep-remain`);
-  if (rem) rem.textContent = stopAt ? appT("m948", { value: sleepRemain(stopAt) }) : appT("m953");
   wrap.querySelectorAll('[data-act="sleep-set"], [data-act="sleep-cancel"]').forEach(button => {
     if (deviceKey) button.dataset.id = deviceKey; else delete button.dataset.id;
   });
@@ -1179,16 +1210,21 @@ Object.assign(CHG, {
     PLY.dragging = false;
     const deviceKey = PLY.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target) return;
+    // 与播放条滑杆同一乐观口径：写窗口内轮询不回跳，失败后下一次绘制落回真值。
+    PLY.seekPending++; paintPlayerLive();
     try { await api("POST", `/nodes/${enc(target.id)}/seek`, { position_ms: Number(el.value), device_key: deviceKey }); }
     catch (e) { toast(e.message, "err"); }
+    finally { PLY.seekPending = Math.max(0, PLY.seekPending - 1); }
     refreshPlayerBar();
   },
   "ply-volume": async el => {
     PLY.volDrag = false;
     const deviceKey = PLY.deviceKey;
     const target = requirePlaybackDevice(deviceKey); if (!target) return;
+    PLY.volPending++; paintPlayerLive();
     try { await api("POST", `/nodes/${enc(target.id)}/volume`, { volume: Number(el.value), device_key: deviceKey }); }
     catch (e) { toast(e.message, "err"); }
+    finally { PLY.volPending = Math.max(0, PLY.volPending - 1); }
     refreshPlayerBar();
   },
   "ply-add-sel": (el, ds) => {

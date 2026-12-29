@@ -10,6 +10,13 @@
 
 async function bulkAuth(revoke) {
   const ids = Array.from(S.sel); if (!ids.length) return;
+  // 席位与播放都是真金白银：批量写授权前先把台数说清楚，撤销按危险档处理。
+  const okc = await confirmDlg({
+    title: appT(revoke ? "bulkRevokeTitle" : "bulkAuthTitle"),
+    message: appT(revoke ? "bulkRevokeConfirm" : "bulkAuthConfirm", { count: appN(ids.length) }),
+    okText: appT(revoke ? "m060" : "m200"), danger: revoke
+  });
+  if (!okc) return;
   let ok = 0, fail = 0;
   for (const id of ids) { try { await api("POST", `/nodes/${enc(id)}/${revoke ? "revoke" : "authorize"}`); ok++; } catch (e) { fail++; } }
   toast(appT("m202", { value: revoke ? appT("m060") : appT("m200"), count: ok, value2: fail ? appT("m201", { count: fail }) : "" }), fail ? "warn" : "ok");

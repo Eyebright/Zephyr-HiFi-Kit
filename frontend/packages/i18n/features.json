@@ -1661,6 +1661,15 @@
     },
     {
       "indent": "  ",
+      "key": "favUndo",
+      "values": [
+        "撤销",
+        "撤銷",
+        "Undo"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "favSaveFailed",
       "values": [
         "收藏未保存，请重试",

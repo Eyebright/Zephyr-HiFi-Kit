@@ -1304,6 +1304,15 @@
     },
     {
       "indent": "  ",
+      "key": "q_required",
+      "values": [
+        "搜索词不能为空。",
+        "搜尋詞不能為空。",
+        "The search term cannot be empty."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "invalid_json",
       "values": [
         "请求体须为 JSON。",

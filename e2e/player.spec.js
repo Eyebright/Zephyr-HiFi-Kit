@@ -470,8 +470,8 @@ test('空队列时传输键禁用，点当前行可起播；清空后控制台�
   await page.locator('#ply-qlist .q-row').nth(1).locator('[data-act="queue-jump"]').click();
   await expect.poll(() => st.queue.position).toBe(1);
   await expect(page.locator('#ply-title')).toHaveText('Borealis');
-  // 清空按钮的两种手势分开钉：单击等过 260ms 双击窗口后只清未播段（保留已播与光标行），
-  // 连点两下才整条清空——两次 .click() 的间隔由测试决定，不能指望它稳定落在窗口外。
+  // 清空按钮按剩余尾段分档：还有未播段时，单击等过 260ms 双击窗口后只清未播段（保留已播与光标行）；
+  // 未播段清空后按钮转为「清空全部」，一次点击（这里以 dblclick 落第一击）即整条清空。
   await page.locator('#ply-clear').click();
   await page.waitForTimeout(700);
   await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(2);

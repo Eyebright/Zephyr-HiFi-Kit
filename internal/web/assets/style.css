@@ -107,7 +107,7 @@ a:hover { color: var(--gold); }
 .side-foot a:hover { color: var(--gold); }
 .main { margin-left: var(--sidebar-w); min-height: 100vh; display: flex; flex-direction: column; }
 .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 14px; padding: 12px 26px; background: rgba(var(--bg-rgb),.82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.search-box { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--faint); transition: border-color .15s; }
+.search-box { flex: 1; max-width: 460px; position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--faint); transition: border-color .15s; }
 .search-box:focus-within { border-color: var(--amber); color: var(--amber); }
 .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13px; font-family: var(--sans); }
 .search-box input::placeholder { color: var(--faint); }
@@ -354,6 +354,20 @@ select.inp option { background: var(--card); color: var(--text); }
 .w-sub { font-size: 11.5px; color: var(--faint); }
 .spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* 批次1（传输乐观态）：写入在途的传输键压暗原图标并叠一圈转环，未确认的滑杆整体淡化。 */
+.btn.busy { position: relative; pointer-events: none; }
+.btn.busy > .ic { opacity: .25; }
+.btn.busy::after, .pop.busy > summary::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 13px; height: 13px; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite;
+}
+.pop.busy > summary { position: relative; }
+.pop.busy > summary .ic { opacity: .25; }
+input[type="range"].pending { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .btn.busy::after, .pop.busy > summary::after { animation-duration: 2s; } }
+/* 批次2：静音即整钮琥珀（悬停不褪色）、危险候选的琥珀确认色（清空按钮判定窗）。 */
+.pop summary.muted, .pop summary.muted:hover { color: var(--amber); border-color: var(--amber); background: rgba(var(--amber-rgb), .12); }
+.btn.arm { border-color: var(--amber); color: var(--amber); }
 .console-frame { width: 100%; height: 62vh; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--device-screen); }
 .tl { display: flex; flex-direction: column; }
 .tl-item { display: flex; gap: 12px; position: relative; padding-bottom: 16px; }
@@ -888,6 +902,28 @@ img.cover.big { object-fit: cover; background: none; }
 .pop-item:disabled { opacity: .45; cursor: default; }
 .pop-item.active { color: var(--gold); background: rgba(var(--gold-rgb),.08); }
 .pop-item.danger { color: var(--red); }
+/* 全局搜索候选面板：挂在 body 的固定层，跟随顶栏搜索框定位，面板底色沿用 .pop-menu。 */
+.gs-pop { display: none; position: absolute; top: calc(100% + 10px); left: 0; z-index: 70; min-width: 320px; max-width: 100%; max-height: min(60vh, 460px); overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }
+.gs-pop.on { display: block; }
+.gs-gtitle { padding: 6px 10px 3px; color: var(--faint); font-size: 11px; }
+.gs-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.gs-item:hover, .gs-item.on { background: var(--soft); }
+.gs-item svg { flex: none; color: var(--muted); }
+.gs-item .gs-name { min-width: 0; }
+.gs-item .hint { margin-left: auto; max-width: 45%; flex: none; color: var(--faint); }
+.gs-empty { padding: 12px 10px; }
+.gs-item img.gs-cover { width: 26px; height: 26px; border-radius: 6px; object-fit: cover; flex: none; background: var(--soft); }
+.gs-item b { color: var(--gold); font-weight: 700; }
+.gs-more { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.gs-more:hover { background: var(--soft); color: var(--gold); }
+/* 搜索在途骨架：面板先占位再填内容，跳动的是透明度而非高度。 */
+.gs-skel { pointer-events: none; }
+.gs-skel .sk { display: inline-block; border-radius: 6px; background: var(--soft); animation: gs-skel 1s ease-in-out infinite alternate; }
+.gs-skel .sk-ic { width: 16px; height: 16px; flex: none; }
+.gs-skel .sk-name { width: 55%; height: 10px; }
+.gs-skel .sk-sub { margin-left: auto; width: 28%; height: 8px; flex: none; }
+@keyframes gs-skel { from { opacity: .35; } to { opacity: .8; } }
+@media (prefers-reduced-motion: reduce) { .gs-skel .sk { animation: none; } }
 .pop-item[hidden] { display: none; }
 .pop-check { margin-left: auto; opacity: 0; display: inline-flex; }
 .pop-item.active .pop-check { opacity: 1; }

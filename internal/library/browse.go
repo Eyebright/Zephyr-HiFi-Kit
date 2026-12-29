@@ -31,6 +31,10 @@ type BrowseQuery struct {
 	// library count hides them by default, which is the point; the album page opts
 	// in when the operator expands "N copies hidden" and wants to see what is there.
 	IncludeCopies bool
+	// rank prepends the search-hit tiers (prefix > word-start > contains) to the
+	// ORDER BY when Q is set. Only Search opts in; library-tab browse keeps the
+	// plain column order its tests and views were built on.
+	rank bool
 }
 
 type BrowsePage struct {
@@ -254,8 +258,13 @@ func normalizeBrowse(q BrowseQuery) (BrowseQuery, error) {
 	return q, nil
 }
 
+// escapeLike makes s a LIKE wildcard-free literal for patterns built with ESCAPE '\'.
+func escapeLike(s string) string {
+	return strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(s)
+}
+
 func likeLiteral(s string) string {
-	return "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(s) + "%"
+	return "%" + escapeLike(s) + "%"
 }
 
 // albumArtistSQL is the artist an album card groups under. The per-release value
@@ -518,7 +527,18 @@ func entityOrder(q BrowseQuery) (string, []any) {
 		// MAX(year) orders disjoint decades numerically, including short years.
 		key = "year"
 	}
-	return key + " " + q.Direction + `,` + tiebreak, nil
+	order := key + " " + q.Direction + `,` + tiebreak
+	if q.rank && q.Q != "" {
+		// Search tiering (Navidrome's ordering idea without FTS5): a name that
+		// starts with the term answers first, then one where the term opens a word
+		// (space or hyphen), then any containing hit; inside a tier the column
+		// order above stands. SQLite LIKE folds ASCII case, so the tier matches the
+		// same rows the WHERE clause selected.
+		esc := escapeLike(q.Q)
+		return `CASE WHEN name LIKE ? ESCAPE '\' THEN 0 WHEN name LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\' THEN 1 ELSE 2 END,` + order,
+			[]any{esc + "%", "% " + esc + "%", "%-" + esc + "%"}
+	}
+	return order, nil
 }
 
 // browseCompute answers one page from the live CTE. Browse is the public entry:

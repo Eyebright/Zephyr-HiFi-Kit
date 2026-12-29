@@ -2,6 +2,7 @@ package zatserver
 
 import (
 	"fmt"
+	"log/slog"
 
 	"hifihub/server/internal/decode"
 	"hifihub/server/internal/library"
@@ -58,4 +59,65 @@ func remotePCMFormat(track library.Track) zat.Format {
 		return zat.S32LE
 	}
 	return zat.S24LE
+}
+
+// The start-up buffering tiers for a cloud play, as (prebuffer, pace ceiling) in ms. The
+// ratio is measured download rate over track bitrate. A fast link barely waits; a marginal
+// one banks seconds of audio so a dip mid-track is absorbed; a link slower than ~1.2x the
+// bitrate cannot sustain playback, and the deep tier at least delays the stall long enough
+// for the console to matter less than the warning it logs.
+const (
+	remoteTierFastPrebufferMS, remoteTierFastCeilMS = 400, 0
+	remoteTierGoodPrebufferMS, remoteTierGoodCeilMS = 800, 1200
+	remoteTierFairPrebufferMS, remoteTierFairCeilMS = 1300, 1800
+	remoteTierPoorPrebufferMS, remoteTierPoorCeilMS = 1700, 2300
+	// remoteTierCold* is the unmeasured cloud play: the first track of a mount has no
+	// history, and a stutter is worse than a second of extra waiting, so it errs deep.
+	remoteTierColdPrebufferMS, remoteTierColdCeilMS = 1200, 1800
+)
+
+// remotePrebufferPlan decides how much audio a terminal should accumulate before starting a
+// remote play, and how high the server's pacing ceiling must rise to let the pump deliver
+// it. Only public cloud drives get an adaptive plan: WebDAV runs on the user's LAN and SMB
+// and local files are not streams at all, so both keep the historic 200 ms/600 ms pair
+// (returned here as 0/0, meaning "defaults").
+func (s *Server) remotePrebufferPlan(track library.Track) (prebufferMS, paceCeilMS int) {
+	if !s.lib.IsCloudSource(track.SourceID) {
+		return 0, 0
+	}
+	bytesPerSec, measured := s.lib.RemoteThroughput(track.ID)
+	var bitrate float64
+	if track.Size > 0 && track.DurationMS > 0 {
+		bitrate = float64(track.Size) * 1000 / float64(track.DurationMS)
+	}
+	prebufferMS, paceCeilMS = remotePrebufferTier(bitrate, bytesPerSec, measured)
+	if !measured || bitrate <= 0 {
+		return prebufferMS, paceCeilMS
+	}
+	if ratio := bytesPerSec / bitrate; ratio < 1.2 {
+		// No buffer fixes a link that is slower than the stream needs; say so in the log,
+		// because the user will experience dropouts no matter what.
+		slog.Warn("zat cloud link slower than track bitrate",
+			"track", track.ID, "source", track.SourceID,
+			"bitrate_Bps", int64(bitrate), "measured_Bps", int64(bytesPerSec))
+	}
+	return prebufferMS, paceCeilMS
+}
+
+// remotePrebufferTier maps (bitrate, measured rate) to the tier pair. measured=false or a
+// bitrate the index never learned is the cold case: buffer deep rather than gamble.
+func remotePrebufferTier(bitrate, bytesPerSec float64, measured bool) (prebufferMS, paceCeilMS int) {
+	if !measured || bitrate <= 0 {
+		return remoteTierColdPrebufferMS, remoteTierColdCeilMS
+	}
+	switch ratio := bytesPerSec / bitrate; {
+	case ratio >= 8:
+		return remoteTierFastPrebufferMS, remoteTierFastCeilMS
+	case ratio >= 3:
+		return remoteTierGoodPrebufferMS, remoteTierGoodCeilMS
+	case ratio >= 1.6:
+		return remoteTierFairPrebufferMS, remoteTierFairCeilMS
+	default:
+		return remoteTierPoorPrebufferMS, remoteTierPoorCeilMS
+	}
 }
