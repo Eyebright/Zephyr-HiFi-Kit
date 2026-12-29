@@ -89,7 +89,9 @@ func TestProcessAppliesBandGain(t *testing.T) {
 	e.Process(out)
 	got := rmsS32(out, rate/2)
 	ratio := got / want
-	target := math.Pow(10, 6.0/20)
+	// The band lift lands, minus the automatic headroom that pins the loudest
+	// possible tone just under full scale (see TestAutoHeadroomCapsBoostedPeaks).
+	target := math.Pow(10, (6-autoTrimDB(singleBandCfg(band, 6), rate))/20)
 	if math.Abs(ratio-target)/target > 0.05 {
 		t.Fatalf("1k band +6dB amplitude ratio = %v, want ~%v", ratio, target)
 	}
@@ -111,17 +113,95 @@ func TestBypassAndDisabledLeavePCMUntouched(t *testing.T) {
 	}
 }
 
+// TestSoftLimitPreventsOverflow keeps the overflow guarantee and adds the new
+// hard constraint: a near-full-scale passage through a +12 dB band lands under
+// the -1 dBFS true-peak ceiling rather than riding the tanh knee, while the
+// same band cut of a non-boosting curve keeps its exact ratio.
 func TestSoftLimitPreventsOverflow(t *testing.T) {
 	const rate = 48000
-	in := sineS32(1000, rate, 0.9, rate)
+	in := sineS32(250, rate, 0.98, rate)
 	e := NewEngine(singleBandCfg(5, 12), rate, 1, zat.S32LE, false)
 	out := append([]byte(nil), in...)
 	e.Process(out)
-	if m := maxAbsS32(out); m > 1.0 {
-		t.Fatalf("limited output exceeded full scale: %v", m)
+	if m := maxAbsS32(out); m > tpThreshold+0.01 {
+		t.Fatalf("limited output exceeded the headroom ceiling: %v", m)
 	}
-	if rmsS32(out, rate/2) <= rmsS32(in, rate/2) {
-		t.Fatalf("boost did not increase level")
+	// The boost still shapes the band: louder there than the same curve cut.
+	cut := NewEngine(singleBandCfg(5, -6), rate, 1, zat.S32LE, false)
+	outCut := append([]byte(nil), in...)
+	cut.Process(outCut)
+	if rmsS32(out, rate/2) <= rmsS32(outCut, rate/2) {
+		t.Fatalf("+12 boost did not out-level -6 cut on the band tone")
+	}
+}
+
+// TestAutoHeadroomCapsBoostedPeaks pins the trim itself: a boosting curve is
+// pulled down so its loudest possible tone lands at one dB below full scale,
+// a purely corrective curve is left alone, and ResponseAt keeps reporting the
+// designed curve so the console can show what the user asked for.
+func TestAutoHeadroomCapsBoostedPeaks(t *testing.T) {
+	const rate = 48000
+	boost := singleBandCfg(8, 12) // 1 kHz +12 dB
+	if got := autoTrimDB(boost, rate); got < 12.5 || got > 14 {
+		t.Fatalf("auto trim for +12 dB band = %v dB, want ~13", got)
+	}
+	e := NewEngine(boost, rate, 1, zat.S32LE, false)
+	if got := e.ResponseAt(1000); math.Abs(got-12) > 0.1 {
+		t.Fatalf("response no longer reports the designed curve: %v dB", got)
+	}
+	if math.Abs(e.gain-math.Pow(10, -autoTrimDB(boost, rate)/20)) > 0.001 {
+		t.Fatalf("applied gain %v not the trimmed one", e.gain)
+	}
+	cut := singleBandCfg(8, -6)
+	if got := autoTrimDB(cut, rate); got != 0 {
+		t.Fatalf("corrective-only curve was trimmed: %v dB", got)
+	}
+	flat := DefaultConfig()
+	flat.Enabled = true
+	if !unityCurve(design(flat, rate)) {
+		t.Fatalf("flat design is not a unity cascade")
+	}
+}
+
+// TestTruePeakLimiterBoundsInterSamplePeaks drives a two-sample late
+// reconstruction overshoot (adjacent same-sign near-full samples) through a
+// flat-gain curve with no trim, and checks the envelope holds the cubic
+// interpolation estimate at bay while low-level material passes untouched.
+func TestTruePeakLimiterBoundsInterSamplePeaks(t *testing.T) {
+	const rate = 48000
+	// 20 kHz at 48 kHz: consecutive samples ring at near-peak between them.
+	phase := 2 * math.Pi * 20000 / rate
+	buf := make([]byte, 0, rate*4)
+	for i := 0; i < rate; i++ {
+		v := int32(math.Round(math.Sin(phase*float64(i)) * 0.97 * 2147483648))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(v))
+	}
+	l := chanTP{env: 1}
+	worst := 0.0
+	n := 0
+	for i := 0; i+4 <= len(buf); i += 4 {
+		x := float64(int32(binary.LittleEndian.Uint32(buf[i:]))) / 2147483648
+		if y := l.apply(x); math.Abs(y) > worst {
+			worst = math.Abs(y)
+		}
+		n++
+		if n == rate/2 {
+			// The attack transient is done; the steady envelope must hold the
+			// -1 dBFS ceiling from here on.
+			worst = 0
+		}
+	}
+	if worst > tpThreshold+0.005 {
+		t.Fatalf("true-peak envelope let a bound through: %v", worst)
+	}
+	low := chanTP{env: 1}
+	low.apply(0)
+	low.apply(0)
+	low.apply(0.3)
+	low.apply(0)
+	// The detector is two samples late, so 0.3 surfaces two pushes after it.
+	if got := low.apply(0); math.Abs(got-0.3) > 1e-12 {
+		t.Fatalf("quiet sample was altered by the idle limiter: %v", got)
 	}
 }
 

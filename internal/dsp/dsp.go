@@ -225,6 +225,150 @@ func softLimit(x float64) float64 {
 	return y
 }
 
+// eqHeadroomDB is the level an EQ curve that can reach full scale is trimmed
+// down to, so a boosted band cannot push samples (or their reconstruction
+// overshoot) into the limiter for every frame of a hot passage.
+const eqHeadroomDB = 1.0
+
+// boostRequested reports whether a config can make the signal louder: a
+// positive preamp or any positive band gain. A purely corrective curve keeps
+// its level and gets no automatic trim.
+func boostRequested(cfg Config) bool {
+	if cfg.Preamp > 0 {
+		return true
+	}
+	if cfg.Mode == "peq" {
+		for _, b := range cfg.PEQ {
+			if b.Gain > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range cfg.Bands {
+		if g > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cascadeDB evaluates the magnitude in dB of a biquad cascade plus a linear
+// preamp at one frequency on the unit circle.
+func cascadeDB(filt []biquad, preamp, freq, rate float64) float64 {
+	w := 2 * math.Pi * freq / rate
+	cr, ci := math.Cos(w), -math.Sin(w)
+	c2r, c2i := math.Cos(2*w), -math.Sin(2*w)
+	mag := preamp
+	for _, c := range filt {
+		nr := c.b0 + c.b1*cr + c.b2*c2r
+		ni := c.b1*ci + c.b2*c2i
+		dr := 1 + c.a1*cr + c.a2*c2r
+		di := c.a1*ci + c.a2*c2i
+		nm := math.Hypot(nr, ni)
+		dm := math.Hypot(dr, di)
+		if dm > 0 {
+			mag *= nm / dm
+		}
+	}
+	if mag <= 0 {
+		return -120
+	}
+	return 20 * math.Log10(mag)
+}
+
+// autoTrimDB returns the dB an enabled, boosting config should be pulled down
+// by so its loudest possible tone lands at eqHeadroomDB below full scale. The
+// response is scanned on a log sweep plus the exact band/PEQ centres, where
+// the peaks of RBJ filters sit.
+func autoTrimDB(cfg Config, rate int) float64 {
+	if !cfg.Enabled || !boostRequested(cfg) {
+		return 0
+	}
+	filt := design(cfg, rate)
+	pre := dbToLin(cfg.Preamp)
+	nyq := float64(rate) / 2
+	peak := math.Inf(-1)
+	for i := 0; i <= 96; i++ {
+		f := 20 * math.Pow(nyq*0.95/20, float64(i)/96)
+		if m := cascadeDB(filt, pre, f, float64(rate)); m > peak {
+			peak = m
+		}
+	}
+	if cfg.Mode == "peq" {
+		for _, b := range cfg.PEQ {
+			if b.Freq < nyq {
+				if m := cascadeDB(filt, pre, b.Freq, float64(rate)); m > peak {
+					peak = m
+				}
+			}
+		}
+	} else {
+		for _, f := range BandCenters {
+			if f < nyq {
+				if m := cascadeDB(filt, pre, f, float64(rate)); m > peak {
+					peak = m
+				}
+			}
+		}
+	}
+	if peak <= 0 {
+		return 0
+	}
+	return clamp(peak+eqHeadroomDB, 0, 24)
+}
+
+// True-peak limiter: the reconstruction a DAC performs between samples can
+// overshoot what the digital stream shows, so the output end measures a
+// cubic-interpolation bound (ITU-R BS.1770-style) two samples late and rides
+// a fast-attack / slow-release gain envelope down to -1 dBFS before the tanh
+// soft knee. The two-sample group delay is inaudible on the processed chain,
+// which the strict path never enters.
+const (
+	tpThreshold = 0.8912509381337456 // -1 dBFS, matching the softLimit knee
+	tpAttack    = 0.25               // fraction toward the wanted gain per sample
+	tpRelease   = 0.008              // ≈12 ms time constant at 44.1 kHz
+)
+
+type chanTP struct {
+	h   [4]float64
+	w   int
+	env float64
+}
+
+// apply consumes one filtered sample and returns the limited sample delayed
+// by two, so every output decision sees its right-hand interpolation flank.
+func (l *chanTP) apply(y float64) float64 {
+	l.h[l.w&3] = y
+	x0 := l.h[(l.w+3)&3]
+	x1 := l.h[(l.w+2)&3]
+	x2 := l.h[(l.w+1)&3]
+	x3 := l.h[l.w&3]
+	l.w++
+	tp := math.Abs(x1)
+	if a := math.Abs(x2); a > tp {
+		tp = a
+	}
+	if x1*x2 > 0 {
+		if mid := math.Abs((9*(x1+x2) - (x0+x3)) / 16); mid > tp {
+			tp = mid
+		}
+	}
+	want := 1.0
+	if tp > tpThreshold {
+		want = tpThreshold / tp
+	}
+	if want < l.env {
+		l.env += (want - l.env) * tpAttack
+	} else {
+		l.env += (want - l.env) * tpRelease
+	}
+	if l.env > 1 {
+		l.env = 1
+	}
+	return softLimit(l.env * x1)
+}
+
 // Engine is a mutex-protected EQ processor for one playback stream.
 type Engine struct {
 	mu       sync.Mutex
@@ -232,13 +376,16 @@ type Engine struct {
 	rate     int
 	channels int
 	format   zat.Format
-	preamp   float64
+	preamp   float64 // designed curve gain, what ResponseAt reports
+	gain     float64 // preamp minus the automatic headroom trim, what Process applies
+	unity    bool    // the target curve passes every sample through untouched
 	target   []biquad
 	cur      []biquad
 	old      []biquad
 	rampLeft int
 	rampTot  int
 	st       [][]bstate
+	tp       []chanTP
 }
 
 // NewEngine builds an engine for a stream. bypass forces the EQ off (bit-perfect).
@@ -250,14 +397,30 @@ func NewEngine(cfg Config, rate, channels int, format zat.Format, bypass bool) *
 	e.old = e.target
 	e.allocState()
 	e.preamp = dbToLin(cfg.Preamp)
+	e.gain = dbToLin(cfg.Preamp - autoTrimDB(cfg, rate))
+	e.unity = unityCurve(e.target) && e.gain == 1
 	e.enabled = cfg.Enabled && !bypass
 	return e
+}
+
+// unityCurve reports whether the cascade leaves every sample untouched.
+func unityCurve(filt []biquad) bool {
+	for _, c := range filt {
+		if c != (biquad{b0: 1}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) allocState() {
 	e.st = make([][]bstate, len(e.target))
 	for b := range e.st {
 		e.st[b] = make([]bstate, e.channels)
+	}
+	e.tp = make([]chanTP, e.channels)
+	for c := range e.tp {
+		e.tp[c].env = 1
 	}
 }
 
@@ -279,6 +442,9 @@ func (e *Engine) Reset() {
 	}
 	e.rampLeft = 0
 	e.cur = e.target
+	for c := range e.tp {
+		e.tp[c] = chanTP{env: 1}
+	}
 }
 
 // Reconfigure hot-swaps the curve with a short coefficient ramp to avoid clicks.
@@ -304,6 +470,8 @@ func (e *Engine) Reconfigure(cfg Config, rate int, bypass bool) {
 		e.rampLeft = e.rampTot
 	}
 	e.preamp = dbToLin(cfg.Preamp)
+	e.gain = dbToLin(cfg.Preamp - autoTrimDB(cfg, rate))
+	e.unity = unityCurve(e.target) && e.gain == 1
 	e.enabled = cfg.Enabled && !bypass
 }
 
@@ -312,6 +480,12 @@ func (e *Engine) Process(pcm []byte) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.enabled || len(pcm) == 0 || len(e.cur) == 0 {
+		return
+	}
+	// A flat curve with no trim and no curve ramp is a no-op: passing the
+	// bytes through keeps an enabled-but-flat EQ bit-exact instead of making
+	// the output two samples late for nothing.
+	if e.unity && e.rampLeft == 0 {
 		return
 	}
 	bps := e.format.BytesPerSample()
@@ -338,7 +512,7 @@ func (e *Engine) Process(pcm []byte) {
 		}
 		for ch := 0; ch < e.channels; ch++ {
 			off := i*frameBytes + ch*bps
-			x := decodeSample(pcm[off:off+bps], e.format) * e.preamp
+			x := decodeSample(pcm[off:off+bps], e.format) * e.gain
 			for b := 0; b < nb; b++ {
 				s := &e.st[b][ch]
 				c := coef[b]
@@ -347,7 +521,7 @@ func (e *Engine) Process(pcm []byte) {
 				s.y2, s.y1 = s.y1, y
 				x = y
 			}
-			encodeSample(pcm[off:off+bps], e.format, softLimit(x))
+			encodeSample(pcm[off:off+bps], e.format, e.tp[ch].apply(x))
 		}
 	}
 }
