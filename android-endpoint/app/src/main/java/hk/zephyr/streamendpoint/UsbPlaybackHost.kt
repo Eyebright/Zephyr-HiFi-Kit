@@ -245,6 +245,7 @@ class UsbPlaybackHost private constructor(context: Context) {
                 .put("rates", JSONArray(rates.sorted()))
                 .put("max_channels", maxChannels)
                 .put("dop", dop)
+                .put("mqa", mqaConfirmed(target.device))
         }.filter { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
         advertised = output
         Log.i(TAG, "published ${output.size} usb outputs: " +
@@ -264,24 +265,39 @@ class UsbPlaybackHost private constructor(context: Context) {
 
     fun dopConfirmed(device: UsbDevice, rate: Int): Boolean {
         if (rate <= 0) return false
-        val key = dopKey(device) ?: return false
         return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getStringSet(key, emptySet())?.contains(rate.toString()) == true
+            .getStringSet(dopKey(device), emptySet())?.contains(rate.toString()) == true
     }
 
     fun setDoPConfirmed(device: UsbDevice, rate: Int, confirmed: Boolean) {
-        val key = dopKey(device) ?: return
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rates = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+        val rates = prefs.getStringSet(dopKey(device), emptySet()).orEmpty().toMutableSet()
         if (confirmed) rates.add(rate.toString()) else rates.remove(rate.toString())
-        prefs.edit().putStringSet(key, rates).apply()
+        prefs.edit().putStringSet(dopKey(device), rates).apply()
     }
 
-    private fun dopKey(device: UsbDevice): String? {
-        val serial = device.serialNumber?.takeIf { it.isNotBlank() } ?: return null
-        val digest = MessageDigest.getInstance("SHA-256").digest(serial.toByteArray(Charsets.UTF_8))
-        val identity = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return "dop:${device.vendorId}:${device.productId}:$identity"
+    private fun dopKey(device: UsbDevice): String = serialKey(device, "dop")
+
+    // MQA hardware unfolding is per device, not per carrier rate: the core
+    // stream stays a plain 16-bit PCM shape, so one confirmation covers it.
+    // Confirmed by default; an untick is remembered per device identity.
+    fun mqaConfirmed(device: UsbDevice): Boolean =
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(serialKey(device, "mqa"), true)
+
+    fun setMqaConfirmed(device: UsbDevice, confirmed: Boolean) {
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(serialKey(device, "mqa"), confirmed).apply()
+    }
+
+    private fun serialKey(device: UsbDevice, prefix: String): String {
+        // Bind to the descriptor serial when the DAC publishes one; plenty of
+        // class-compliant UAC2 units omit it, so fall back to the vid:pid pair.
+        val identity = device.serialNumber?.takeIf { it.isNotBlank() }?.let { serial ->
+            MessageDigest.getInstance("SHA-256").digest(serial.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        } ?: "no-serial"
+        return "$prefix:${device.vendorId}:${device.productId}:$identity"
     }
 
     private fun deviceIdentity(device: UsbDevice): String =
@@ -430,7 +446,11 @@ class UsbPlaybackHost private constructor(context: Context) {
         .put("channels", active.channels)
         .put("subslot", active.subslot)
         .put("frames_per_second", active.framesPerSecond)
-        .put("bit_perfect", active.bitPerfect)
+        // An exclusive usbfs claim feeds the DAC's isochronous endpoint directly:
+        // no system mixer, no resampler, whatever its format. The raw path is
+        // bit-perfect for plain PCM as much as for DoP; bitPerfect above still
+        // marks the DoP bitstream for the reuse check.
+        .put("bit_perfect", true)
         .put("interface", active.ifaceNumber)
         .put("alt", active.alt)
         .put("detail", if (active.bitPerfect) "USB DoP exclusive" else "USB PCM exclusive")

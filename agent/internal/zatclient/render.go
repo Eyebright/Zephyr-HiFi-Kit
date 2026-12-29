@@ -328,7 +328,7 @@ func (s *session) snapshotLocked() Snapshot {
 		PTS: s.pts, BufferMS: s.bufferMSLocked(), Volume: s.volume, ALSADevice: s.device,
 		PrefDevice: s.c.PreferredDevice(), Detail: s.detail, Cover: s.meta.CoverURL,
 		MQA: s.setup.MQA, DoP: s.setup.DoP,
-		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect,
+		DSDRate: s.setup.DSDRate, BitPerfect: s.bitPerfect && (s.setup.MQA || s.setup.DoP || s.volume >= 100),
 	}
 }
 
@@ -643,14 +643,15 @@ func (s *session) openPlayer(setup zat.Setup, device string) (player.Player, str
 			res = openResult{err: openWithin(func() error { return np.Open(setup.Format, setup.Rate, setup.Channels, outputDevice) })}
 		}
 		if res.err == nil {
-			// Normal opens collect the disclosure detail only (T3①: the alsa
-			// plug fallback files it through BitPerfect()); the bit-perfect
-			// verdict stays an MQA/DoP-path property so plain playback labels
-			// keep their existing meaning.
+			// Normal opens adopt the player's own verdict: an exclusive usbfs
+			// claim (and an alsa hw: handle) is a raw path, while the plug and
+			// AAudio fallbacks report false and only file their detail. The
+			// snapshot masks this with the session volume, so a soft-volume
+			// turn-down still drops the badge.
 			if info, ok := np.(interface {
 				BitPerfect() (bool, string)
 			}); ok {
-				_, res.detail = info.BitPerfect()
+				res.bitPerfect, res.detail = info.BitPerfect()
 			}
 		}
 	}

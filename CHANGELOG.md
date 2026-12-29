@@ -9,6 +9,20 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.21.22 — 2026-12-29
+
+**中文**
+
+- **USB 独占播放直接亮位完美**：位完美徽标过去只在 MQA/DoP 流上出现；现在 PCM 曲目在音量 100、未开 EQ 时经 USB 独占（usbfs）开流即报位完美，调低软件音量自动熄灭——软增益改写过比特，徽标不该再亮。
+- **安卓端点支持 MQA 硬件展开直通**：端点 USB 诊断页按 DAC 提供「此 DAC 支持 MQA 硬件展开」确认，默认勾选、可取消，按设备身份（序列号，缺失时退 VID:PID）记忆；确认后能力随心跳热更新，服务端放行 MQA 曲目投给 USB 独占输出，16-bit 核心在 32-bit 字内左对齐补零无损加宽，由 DAC 自行点亮 MQA 指示；未确认设备照旧拒播，不出噪声。
+- **质量底线**：zatserver/zatclient/usbplayer/androidcore 全量测试绿，版本码五站审计门一致；DMP-A6 + SMSL 端到端实测 MQA 直通位完美、零欠载。
+
+**English**
+
+- **USB-exclusive playback now shows bit-perfect directly**: the badge used to light only for MQA/DoP streams; PCM tracks played over the exclusive usbfs path at unity volume with EQ off now report bit-perfect end to end, and the badge clears automatically when software volume is reduced — soft gain rewrites the bits.
+- **The Android endpoint passes MQA through to hardware-unfolding DACs**: the USB diagnostics page carries a per-DAC "this DAC unfolds MQA in hardware" confirmation, on by default and revocable, remembered per device identity (descriptor serial, falling back to VID:PID); once confirmed the capability hot-updates over the heartbeat and the server routes MQA tracks to the raw usbfs output, widening the 16-bit core into 32-bit words by lossless left-alignment so the DAC lights its own MQA indicator. Unconfirmed devices are still refused rather than played as noise.
+- **Quality floor**: the zatserver/zatclient/usbplayer/androidcore suites are green, the five-site version-code audit gate agrees, and a DMP-A6 + SMSL end-to-end run played an MQA track bit-perfect with zero underruns.
+
 ## 1.21 — 2026-12-29
 
 **中文**
