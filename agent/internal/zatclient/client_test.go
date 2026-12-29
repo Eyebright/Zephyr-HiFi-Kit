@@ -1359,6 +1359,112 @@ func TestPauseHoldsQueuedAudioThenResume(t *testing.T) {
 	}
 }
 
+// quiescePlayer mimics the AAudio backend: it can silence its device ring
+// (Quiesce) without releasing the handle, and a write on a quiesced stream
+// fails until Reactivate, exactly like a stopped AAudio stream. It never
+// declares SupportsPauseRelease, so pause must take the quiesce path.
+type quiescePlayer struct {
+	*testPlayer
+	qmu      sync.Mutex
+	quiesces int
+}
+
+func (q *quiescePlayer) Quiesce() error {
+	q.testPlayer.mu.Lock()
+	q.testPlayer.invalid = true
+	q.testPlayer.mu.Unlock()
+	q.qmu.Lock()
+	q.quiesces++
+	q.qmu.Unlock()
+	return nil
+}
+
+func (q *quiescePlayer) quiesceCount() int {
+	q.qmu.Lock()
+	defer q.qmu.Unlock()
+	return q.quiesces
+}
+
+// TestPauseQuiescesWithoutReopen is the Android pause path: the stream is
+// silenced (no multi-second device-ring tail), the handle stays open (no USB
+// re-enumeration), and the resume wakes the stream before rendering on.
+func TestPauseQuiescesWithoutReopen(t *testing.T) {
+	fp := &testPlayer{}
+	qp := &quiescePlayer{testPlayer: fp}
+	src := newFakeSource(t)
+	defer src.close()
+	c := New(src.addr(), "test/0.1", func() (string, string) { return "n-1", "secret-1" },
+		func() []zat.ALSADevice { return []zat.ALSADevice{{HW: "hw:0,0", Name: "DAC"}, {HW: "null"}} })
+	c.WithPlayerFactory(func() player.Player { return qp })
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	c1 := rampPCM(500, 2, 2)
+	src.sendAudio(0, c1)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, writes, _, _ := fp.snapshot(); writes == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, writes, _, _ := fp.snapshot(); writes != 1 {
+		t.Fatalf("first chunk not rendered: writes=%d", writes)
+	}
+
+	src.send(zat.TypePause, zat.Pause{SessionID: "s-1"})
+	waitSessionPaused(t, c)
+	if qp.quiesceCount() != 1 {
+		t.Fatalf("pause did not quiesce the stream: quiesces=%d want 1", qp.quiesceCount())
+	}
+	if _, drains, drops, closes := fp.counts(); drains != 0 || drops != 0 || closes != 0 {
+		t.Fatalf("quiesce must not go through drain/drop/close: drains=%d drops=%d closes=%d", drains, drops, closes)
+	}
+	// A write racing past the quiesce gate would fail the stopped stream and
+	// surface as a session error; paused audio must simply be discarded.
+	src.sendAudio(500, rampPCM(500, 2, 2))
+	time.Sleep(150 * time.Millisecond)
+	if _, writes, _, _ := fp.snapshot(); writes != 1 {
+		t.Fatalf("audio rendered while quiesced: writes=%d want 1", writes)
+	}
+
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+	c3 := rampPCM(500, 2, 2)
+	src.sendAudio(1000, c3)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, writes, _, _ := fp.snapshot(); writes >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	pcm, writes, _, _ := fp.snapshot()
+	if writes != 2 {
+		t.Fatalf("resume did not render: writes=%d want 2", writes)
+	}
+	if fp.reactivationCount() != 1 {
+		t.Fatalf("resume did not reactivate the quiesced stream: %d", fp.reactivationCount())
+	}
+	want := append(append([]byte{}, c1...), c3...)
+	if !bytes.Equal(pcm, want) {
+		t.Fatal("post-resume PCM not continuous")
+	}
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
 func TestSeekSkipsForward(t *testing.T) {
 	fp := &testPlayer{}
 	src := newFakeSource(t)

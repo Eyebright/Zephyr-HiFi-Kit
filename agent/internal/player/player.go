@@ -43,6 +43,16 @@ type PauseReleasePlayer interface {
 	SupportsPauseRelease()
 }
 
+// PauseQuiescePlayer marks backends that can silence the output without
+// releasing the device handle: pause stops the stream and discards what the
+// hardware ring still holds, and the caller wakes it again through
+// ReactivatePlayer before the next write. Backends where close/reopen is
+// harmful (Android: USB DACs re-enumerate) quiesce instead of releasing.
+type PauseQuiescePlayer interface {
+	Player
+	Quiesce() error
+}
+
 // ReactivatePlayer marks backends whose Drain stops rendering while leaving the
 // device handle open (ALSA SETUP, AAudio stopped, USB pump finished). The
 // gapless reuse path calls Reactivate before writing the next track.

@@ -382,7 +382,9 @@ func (s *session) publish() {
 // consumption, device open, and that state machine is untouched by the reuse
 // path (a parked-for-reuse session is already STOPPED, so it never holds).
 // Paused chunks stay in the software queue; ALSA is closed so its DAC is no
-// longer occupied.
+// longer occupied, and a PauseQuiescePlayer keeps its handle but stops the
+// stream and flushes the ring, so the audible tail ends with the click instead
+// of with the seconds of PCM the device was holding.
 func (s *session) renderLoop() {
 	defer close(s.renderDone)
 	var p player.Player
@@ -393,6 +395,9 @@ func (s *session) renderLoop() {
 	var curRes openResult
 	var held *heldHandle
 	holdGen := 0
+	// quiesced marks a handle a pause left open but stopped; the loop must not
+	// write a stopped stream, and the next PLAY reactivates before resuming.
+	quiesced := false
 	// Gating the first write must not put the loop to sleep: nothing else wakes it
 	// when the queue crosses the target, so a waiting gate polls on this ticker.
 	prebufferPoll := time.NewTicker(prebufferPollEvery)
@@ -405,7 +410,7 @@ func (s *session) renderLoop() {
 		s.mu.Unlock()
 		var pcmCh chan audioChunk
 		var pollCh <-chan time.Time
-		if !paused && !heldOn {
+		if !paused && !heldOn && !quiesced {
 			if ready {
 				pcmCh = queue
 			} else {
@@ -439,6 +444,7 @@ func (s *session) renderLoop() {
 					if rp, ok := p.(player.ReactivatePlayer); ok {
 						if err := rp.Reactivate(); err == nil {
 							held = nil
+							quiesced = false
 							q := s.queueChan()
 							for {
 								select {
@@ -482,6 +488,7 @@ func (s *session) renderLoop() {
 					continue
 				}
 				p = np
+				quiesced = false
 				curSetup, curDevice, curRes = cmd.setup, outputDevice, res
 				s.mu.Lock()
 				s.device = outputDevice
@@ -512,6 +519,18 @@ func (s *session) renderLoop() {
 						s.livePlayer = p
 						s.mu.Unlock()
 					}
+				} else if quiesced {
+					// A pause left this handle open but stopped; writing a
+					// stopped stream fails, so wake it first.
+					if rp, ok := p.(player.ReactivatePlayer); ok {
+						if err := rp.Reactivate(); err != nil {
+							res.err = err
+						} else {
+							quiesced = false
+						}
+					} else {
+						res.err = errors.New("player: quiesced handle cannot reactivate")
+					}
 				}
 				cmd.ack <- res
 			case cmdPause:
@@ -521,10 +540,17 @@ func (s *session) renderLoop() {
 						closeWithin(p)
 						s.retirePlayer(p)
 						p = nil
+					} else if pq, ok := p.(player.PauseQuiescePlayer); ok {
+						// Silence the device ring now but keep the handle:
+						// closing this backend re-enumerates the DAC.
+						if err := pq.Quiesce(); err == nil {
+							quiesced = true
+						}
 					}
 				}
 				cmd.ack <- openResult{}
 			case cmdStop:
+				quiesced = false
 				if p != nil {
 					if cmd.drain {
 						_ = p.Drain()

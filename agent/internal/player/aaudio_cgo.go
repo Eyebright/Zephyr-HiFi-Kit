@@ -434,6 +434,25 @@ func (p *aaudioPlayer) Drop() error {
 	return nil
 }
 
+// Quiesce silences the stream for a pause without closing it: the ~1s buffer
+// ring keeps sounding after the render loop stops writing, so requestStop plus
+// requestFlush discards it and the listener hears the pause immediately. The
+// handle stays open (closing one re-enumerates USB DACs on this class of
+// device); resume goes through Reactivate before the next write.
+func (p *aaudioPlayer) Quiesce() error {
+	if p.stream == nil {
+		return nil
+	}
+	p.sampleXRuns()
+	if rc := C.AAudioStream_requestStop(p.stream); rc != C.AAUDIO_OK {
+		return fmt.Errorf("player: AAudioStream_requestStop: %d", int(rc))
+	}
+	if rc := C.AAudioStream_requestFlush(p.stream); rc != C.AAUDIO_OK {
+		return fmt.Errorf("player: AAudioStream_requestFlush: %d", int(rc))
+	}
+	return nil
+}
+
 func (p *aaudioPlayer) Close() error {
 	if p.stream == nil {
 		return nil

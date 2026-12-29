@@ -2279,8 +2279,9 @@ func (s *Server) activePlay(nodeID, deviceKey string) (*endpoint, *playState, er
 	return e, ps, nil
 }
 
-// Pause holds playback: the terminal releases its ALSA handle and discards
-// incoming PCM, so the server gates its pump too. Idempotent.
+// Pause holds playback: the terminal releases its ALSA handle (or silences its
+// stream without closing it on Android) and discards incoming PCM, so the
+// server gates its pump too. Idempotent.
 func (s *Server) Pause(nodeID string) error { return s.PauseDevice(nodeID, "") }
 
 func (s *Server) PauseDevice(nodeID, deviceKey string) error {
