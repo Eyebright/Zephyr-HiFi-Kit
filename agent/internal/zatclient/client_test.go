@@ -1533,6 +1533,9 @@ func TestVolumeAppliedToRender(t *testing.T) {
 	if err := c.SetVolume(50); err != nil {
 		t.Fatal(err)
 	}
+	// Let the gain ramp retire (volumeRampWindow + slack): this case pins the
+	// settled scale; the slide itself is covered by TestVolumeRampsToTarget.
+	time.Sleep(200 * time.Millisecond)
 	pcm := rampPCM(500, 2, 2)
 	src.sendAudio(0, pcm)
 	want := applyVolume(pcm, zat.S16LE, 50, false)
@@ -1913,4 +1916,113 @@ func TestMQAHardwareVolumePath(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("client did not finish")
 	}
+}
+
+func TestGainRampSlidesToTarget(t *testing.T) {
+	s := &session{volume: 100}
+	now := time.Now()
+	if p, r := s.rampedPercentLocked(now); p != 100 || r {
+		t.Fatalf("idle ramp = %v,%v want 100,false", p, r)
+	}
+	// A change arms the slide from the position the next chunk would use.
+	s.rampFrom, s.rampStart, s.rampOn = 100, now, true
+	s.volume = 50
+	if p, r := s.rampedPercentLocked(now.Add(75 * time.Millisecond)); !r || p != 75 {
+		t.Fatalf("mid-window ramp = %v,%v want 75,true", p, r)
+	}
+	if p, r := s.rampedPercentLocked(now.Add(160 * time.Millisecond)); r || p != 50 {
+		t.Fatalf("settled ramp = %v,%v want 50,false", p, r)
+	}
+	// Chained drags re-arm from the interpolated position, not the old end.
+	s.rampFrom, s.rampStart, s.rampOn = 75, now, true
+	s.volume = 20
+	if p, _ := s.rampedPercentLocked(now.Add(15 * time.Millisecond)); p < 69 || p > 70 {
+		t.Fatalf("re-armed ramp started at %v want ~69.5", p)
+	}
+}
+
+// TestVolumeRampsToTarget is the click-suppression path: the chunk rendered
+// while the ramp is still open must not have jumped to the new scale, and the
+// settled chunks must land on it.
+func TestVolumeRampsToTarget(t *testing.T) {
+	fp := &testPlayer{}
+	src := newFakeSource(t)
+	defer src.close()
+	c := newTestClient(src.addr(), fp)
+	done := runClient(c)
+	src.accept()
+	src.read()
+	src.send(zat.TypeHelloAck, zat.HelloAck{PrebufferMS: 0})
+	src.send(zat.TypeSetup, zat.Setup{SessionID: "s-1", TrackID: "trk-1", Format: zat.S16LE, Rate: 44100, Channels: 2, ALSADevice: "default"})
+	src.read()
+	src.send(zat.TypePlay, zat.Play{SessionID: "s-1"})
+	waitPlaying(t, c, true)
+
+	if err := c.SetVolume(50); err != nil {
+		t.Fatal(err)
+	}
+	c1 := rampPCM(500, 2, 2)
+	src.sendAudio(0, c1)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, writes, _, _ := fp.snapshot(); writes >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, writes, _, _ := fp.snapshot()
+	if writes < 1 || len(got) < len(c1) {
+		t.Fatalf("first chunk not rendered: writes=%d len=%d", writes, len(got))
+	}
+	// Near the ramp's start the gain is still close to unity: the loudest
+	// sample of this ramp sits at ±max, so a jump to half-scale would move it
+	// by thousands — the slide must keep it within a tenth of the original.
+	step := 0
+	for i := 0; i+2 <= len(got); i += 2 {
+		orig := int16(binary.LittleEndian.Uint16(c1[i:]))
+		cur := int16(binary.LittleEndian.Uint16(got[i:]))
+		if d := int(cur) - int(orig); d > step || -d > step {
+			step = maxAbs(d)
+		}
+	}
+	if limit := maxAbs(int(int16(binary.LittleEndian.Uint16(c1[500:])))) / 5; step > limit {
+		t.Fatalf("first chunk stepped %d samples past unity, want within %d", step, limit)
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	c2 := rampPCM(500, 2, 2)
+	src.sendAudio(500, c2)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, writes, _, _ := fp.snapshot(); writes >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, writes, _, _ = fp.snapshot()
+	if writes < 2 || len(got) < 2*len(c1) {
+		t.Fatalf("second chunk not rendered: writes=%d len=%d", writes, len(got))
+	}
+	settled := got[len(c1):]
+	for i := 0; i+2 <= len(c2); i += 2 {
+		scale := float64(int16(binary.LittleEndian.Uint16(c2[i:]))) * 0.5
+		gap := float64(int16(binary.LittleEndian.Uint16(settled[i:]))) - scale
+		if gap < -1.5 || gap > 1.5 {
+			t.Fatalf("settled sample %d deviates by %.2f from half-scale", i/2, gap)
+		}
+	}
+	src.send(zat.TypeStop, zat.Stop{SessionID: "s-1"})
+	src.close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("client hung")
+	}
+}
+
+func maxAbs(d int) int {
+	if d < 0 {
+		return -d
+	}
+	return d
 }

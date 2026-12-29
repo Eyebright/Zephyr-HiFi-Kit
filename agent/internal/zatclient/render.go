@@ -130,7 +130,13 @@ type session struct {
 	device      string
 	pts         uint64
 	volume      int
-	paused      bool
+	// Gain ramp: a mid-stream volume change slides the software scale from the
+	// value the next chunk would have used to the new target over
+	// volumeRampWindow, instead of stepping it and clicking the cone.
+	rampFrom  float64
+	rampStart time.Time
+	rampOn    bool
+	paused    bool
 	skipUntil   uint64
 	queuedBytes int64
 	bytesPerMS  int
@@ -604,11 +610,21 @@ func (s *session) renderLoop() {
 				continue
 			}
 			s.mu.Lock()
-			format, vol, isMQA, isDoP, bp := s.setup.Format, s.volume, s.setup.MQA, s.setup.DoP, s.bitPerfect
+			format, isMQA, isDoP, bp := s.setup.Format, s.setup.MQA, s.setup.DoP, s.bitPerfect
+			vol := s.volume
+			var pct float64
+			ramping := false
+			if !isMQA && !isDoP {
+				pct, ramping = s.rampedPercentLocked(time.Now())
+			}
 			s.mu.Unlock()
 			pcm := chunk.pcm
 			if !isMQA && !isDoP {
-				pcm = applyVolume(chunk.pcm, format, vol, !bp)
+				if ramping {
+					pcm = applyVolumeGain(chunk.pcm, format, pct/100, !bp)
+				} else {
+					pcm = applyVolume(chunk.pcm, format, vol, !bp)
+				}
 			}
 			err := p.Write(pcm)
 			if err != nil {
@@ -1036,6 +1052,9 @@ func (s *session) handleSetup(ctx context.Context, fr zat.Frame) error {
 	if su.MQA || su.DoP {
 		s.volume = 100
 	}
+	// A fresh session starts at its settled gain: a ramp parked mid-slide by
+	// the old track must not bleed into the first chunks of the new one.
+	s.rampOn, s.rampFrom, s.rampStart = false, 0, time.Time{}
 	s.mu.Unlock()
 
 	ackCh := make(chan openResult, 1)
@@ -1323,6 +1342,15 @@ func (s *session) setVolume(v int) {
 	if strict {
 		v = 100 // bit-perfect passthrough must not be scaled in software
 	}
+	if !strict && v != s.volume {
+		// Slide from wherever the ramp currently is, so consecutive drags
+		// chain smoothly instead of restarting from the old endpoint.
+		cur, _ := s.rampedPercentLocked(time.Now())
+		s.rampFrom, s.rampStart, s.rampOn = cur, time.Now(), true
+	}
+	if strict {
+		s.rampOn = false
+	}
 	s.volume = v
 	live := s.livePlayer
 	s.mu.Unlock()
@@ -1339,6 +1367,27 @@ func (s *session) setVolume(v int) {
 	s.publish()
 }
 
+// volumeRampWindow is how long a software-gain change takes to land: long
+// enough that a 60-point step spans several chunks (no cone click), short
+// enough that a drag still feels immediate.
+const volumeRampWindow = 150 * time.Millisecond
+
+// rampedPercentLocked returns the gain position the next chunk should use.
+// Without an active ramp it is the settled volume; at the window's end the
+// ramp retires itself and reports the target. Caller holds s.mu.
+func (s *session) rampedPercentLocked(now time.Time) (float64, bool) {
+	if !s.rampOn {
+		return float64(s.volume), false
+	}
+	el := now.Sub(s.rampStart)
+	if el >= volumeRampWindow {
+		s.rampOn = false
+		return float64(s.volume), false
+	}
+	f := float64(el) / float64(volumeRampWindow)
+	return s.rampFrom + (float64(s.volume)-s.rampFrom)*f, true
+}
+
 // applyVolume scales interleaved little-endian PCM by the soft-volume gain
 // (PROTOCOL.md §8). Unity (100) returns the input unchanged; 0 returns silence.
 // The scale runs in float64 and lands on the output word with round-to-nearest:
@@ -1352,15 +1401,24 @@ func applyVolume(pcm []byte, format zat.Format, volume int, dither bool) []byte 
 	if volume >= 100 {
 		return pcm
 	}
+	return applyVolumeGain(pcm, format, float64(volume)/100, dither)
+}
+
+// applyVolumeGain is applyVolume with the gain as a continuous factor: the
+// ramp passes the interpolated position directly instead of quantising it to
+// one percent per chunk. Unity and silence keep the callers' shortcuts.
+func applyVolumeGain(pcm []byte, format zat.Format, gain float64, dither bool) []byte {
+	if gain >= 1 {
+		return pcm
+	}
 	bps := format.BytesPerSample()
 	if bps == 0 {
 		return pcm
 	}
 	out := make([]byte, len(pcm))
-	if volume <= 0 {
+	if gain <= 0 {
 		return out
 	}
-	gain := float64(volume) / 100
 	for i := 0; i+bps <= len(pcm); i += bps {
 		switch bps {
 		case 2:
