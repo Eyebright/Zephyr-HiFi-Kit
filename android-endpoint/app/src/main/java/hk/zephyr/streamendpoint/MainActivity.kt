@@ -654,8 +654,9 @@ class MainActivity : AppCompatActivity() {
     private fun renderQuality(p: JSONObject, srcRate: Int) {
         val out = p.optInt("output_rate")
         val playing = p.optBoolean("playing")
+        val converted = p.optBoolean("converted")
         when {
-            p.optBoolean("bit_perfect") -> {
+            p.optBoolean("bit_perfect") && !converted -> {
                 svcQuality.visibility = View.VISIBLE
                 // Same honesty as the web console's signal-path badge: when the
                 // DAC's master volume carries the gain, the chip says so.
@@ -666,6 +667,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 svcQuality.setTextColor(0xFF7EE7A8.toInt())
                 svcQuality.setBackgroundResource(R.drawable.chip_good)
+            }
+            converted -> {
+                // The server rewrote the stream before it reached this app, so a clean USB
+                // hand-off here is not a bit-perfect play. Read before the DoP branch: a
+                // converted DSD stream carries dsd_rate without DoP.
+                svcQuality.visibility = View.VISIBLE
+                svcQuality.setText(R.string.q_converted)
+                svcQuality.setTextColor(0xFFFFCF6E.toInt())
+                svcQuality.setBackgroundResource(R.drawable.chip_warn)
             }
             p.optBoolean("dop") && p.optInt("dsd_rate") > 0 -> {
                 svcQuality.visibility = View.VISIBLE

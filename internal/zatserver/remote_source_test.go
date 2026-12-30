@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -280,5 +281,80 @@ func TestOpenTrackSourceDoesNotSwallowARealFailure(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("opens = %+v, want none", *calls)
+	}
+}
+
+// addVorbisTrack indexes a format this build has no decoder for, then marks the row the way the
+// boot reconcile marks it once ffmpeg is present. The library package probes for the dependency
+// through its own cached check, which no play-path test can answer for.
+func (h *harness) addVorbisTrack(t *testing.T) string {
+	t.Helper()
+	m, err := h.lib.AddMount(library.AddMountRequest{Host: "nas", Share: "lossy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if _, err := h.st.DB.Exec(`UPDATE mounts SET target=?,status='mounted' WHERE id=?`, target, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	album := filepath.Join(target, "Artist", "Album")
+	if err := os.MkdirAll(album, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	head, err := os.ReadFile(vorbisFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(album, "song.ogg"), head, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.lib.Scan(context.Background(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	tracks, err := h.lib.ListTracks(m.ID)
+	if err != nil || len(tracks) != 1 {
+		t.Fatalf("scan: %v len=%d", err, len(tracks))
+	}
+	if tracks[0].Codec != "vorbis" {
+		t.Fatalf("the probe did not identify the row as vorbis: %+v", tracks[0])
+	}
+	if _, err := h.st.DB.Exec(`UPDATE tracks SET decodable=1, convertible=1 WHERE id=?`, tracks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	return tracks[0].ID
+}
+
+// TestConvertedPlayDoesNotClaimBitPerfect is the whole honesty fix in one frame: a terminal
+// writing ffmpeg's PCM straight to its DAC answers SETUP_ACK with bit_perfect=true, and that
+// verdict covers only the last hop. Every consumer of this field — the console badge, the
+// endpoint's own console, the Windows remote's audio line — reads the server's answer instead.
+func TestConvertedPlayDoesNotClaimBitPerfect(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-converted-claim", true)
+	sayFFmpeg(t, true)
+	captureWindow(t, decode.PCMFormat{Format: zat.S24LE, Rate: 44100, Channels: 2})
+	trackID := h.addVorbisTrack(t)
+
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 64)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{
+		caps:       zat.Caps{Formats: []zat.Format{zat.S24LE}, Rates: []int{44100}, MaxChannels: 2},
+		bitPerfect: true,
+	}, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatal(err)
+	}
+	st := waitStatus(t, h.srv, nodeID, func(s PlayStatus) bool { return s.Converted && s.Playing }, "converted play installed")
+	// The suppression rule at st.BitPerfect only ever grants the claim at unity volume, so a
+	// frame holding anything else would prove nothing about the ack.
+	if st.Volume != 100 && !st.VolumeFixed && st.VolumeMode != "strict" && !st.HwVolume {
+		t.Fatalf("the session was not on a gain-free path (volume=%d), so the claim was never at stake", st.Volume)
+	}
+	if st.BitPerfect {
+		t.Errorf("a converted play still claims bit-perfect from the terminal's SETUP_ACK: %+v", st)
+	}
+	if err := h.srv.Stop(nodeID); err != nil {
+		t.Fatal(err)
 	}
 }

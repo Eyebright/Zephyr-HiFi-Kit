@@ -247,6 +247,30 @@ test("playback marks agent-side resampling as SRC", () => {
   assert.ok(badges.includes("SRC"));
 });
 
+// 格式兜底：终端把自己那段直写报了位完美，可服务端已经用 ffmpeg 换过码流。
+// 服务端现在会撤回该字段，这里仍按两位都读到来判——旧服务端的帧照旧会说谎。
+test("playback discloses a server-side format conversion instead of bit-perfect", () => {
+  const { badges } = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", title: "Song", codec: "vorbis",
+    source_rate: 44100, bit_rate: 0,
+    rate: 44100, channels: 2, converted: true, bit_perfect: true
+  });
+  const conv = badges.find((b) => b.startsWith("已转换"));
+  assert.ok(conv && /ffmpeg/.test(conv), `badges: ${badges.join(" | ")}`);
+  assert.ok(!badges.some((b) => b.startsWith("BIT PERFECT")), `badges: ${badges.join(" | ")}`);
+});
+
+test("a converted DSD stream keeps the DSD→PCM wording", () => {
+  const { badges } = renderPlaybackHarness({
+    connected: true, state: "playing", track_id: "t", title: "DSD", codec: "dsd",
+    source_rate: 2822400, rate: 88200, channels: 2,
+    converted: true, dsd_rate: 2822400, bit_perfect: true
+  });
+  const conv = badges.find((b) => b.startsWith("DSD→PCM"));
+  assert.ok(conv && /未接受 DoP/.test(conv), `badges: ${badges.join(" | ")}`);
+  assert.ok(!badges.some((b) => b.startsWith("BIT PERFECT")), `badges: ${badges.join(" | ")}`);
+});
+
 // P3.3: the hard lock is gone — the slider stays live on a strict path and the
 // title says who owns the gain (the DAC, or nobody until the next soft play).
 test("strict playback keeps the volume slider live and names the gain owner", () => {

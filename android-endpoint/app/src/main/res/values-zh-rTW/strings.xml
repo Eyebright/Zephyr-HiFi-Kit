@@ -246,6 +246,7 @@
     <string name="output_default">預設輸出</string>
     <string name="output_android">系統輸出</string>
     <string name="q_dop">DoP %1$dxDSD</string>
+    <string name="q_converted">ffmpeg 轉 PCM</string>
     <string name="q_resampled">重新取樣 %1$s</string>
     <string name="q_not_bitperfect">非位元直通</string>
 

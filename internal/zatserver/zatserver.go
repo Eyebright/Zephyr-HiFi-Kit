@@ -1649,7 +1649,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 			hwVolumeMissing = volume != 100
 		}
 		if ackErr == nil && ack.OK && (!(ps.mqa || dop) || ack.BitPerfect) {
-			ps.bitPerfect = ack.BitPerfect
+			// The ack only speaks for the terminal's own output: an ffmpeg PCM stream lands on
+			// the DAC untouched and comes back bit_perfect=true. Whatever the server already
+			// converted is not a bit-perfect play, whoever wrote the samples afterwards.
+			ps.bitPerfect = ack.BitPerfect && !ps.converted
 		} else if ps.mqa {
 			return abort(setupFailure(ack, ackErr))
 		} else {
@@ -2253,7 +2256,9 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 			return fmt.Errorf("终端未能建立位完美输出：%s", ack.Detail)
 		}
 		e.mu.Lock()
-		e.bitPerfect = ack.BitPerfect
+		// A seek reopen must not resurrect the claim the play path withheld: the converted
+		// chain is still the one running, whatever the terminal says about its own DAC write.
+		e.bitPerfect = ack.BitPerfect && !ps.converted
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
 		if e.play == ps {
 			e.outputRate = ack.Opened.Rate

@@ -98,6 +98,9 @@ const STRINGS = {
     volumePinned: "位完美直通，软件增益钉在 100%；此路径忽略滑杆",
     sigBitPerfect: "样本位全程不经软件处理，直通输出",
     sigDoPCarrier: "DSD 以 DoP 封装随 PCM 载波传输",
+    badgeConverted: "已转换",
+    sigFormatPcm: "本服务无该格式的原生解码器，已由 ffmpeg 转为 PCM 播放，非位完美",
+    sigDsdPcm: "DSD 已由 ffmpeg 转为 PCM 播放（DAC 未接受 DoP），非位完美",
     lyricsReadFailedShort: "读取失败", lyricsReadFailedTitle: "无法读取歌词",
     lyricsReadFailedFooter: "歌词读取失败不影响音频播放", loading: "读取中",
     lyricsLoadingTitle: "正在读取歌词",
@@ -162,6 +165,9 @@ const STRINGS = {
     volumePinned: "位元完美直通，軟體增益釘在 100%；此路徑忽略滑桿",
     sigBitPerfect: "樣本位全程不經軟體處理，直通輸出",
     sigDoPCarrier: "DSD 以 DoP 封裝隨 PCM 載波傳輸",
+    badgeConverted: "已轉換",
+    sigFormatPcm: "本服務無此格式的原生解碼器，已由 ffmpeg 轉為 PCM 播放，非位完美",
+    sigDsdPcm: "DSD 已由 ffmpeg 轉為 PCM 播放（DAC 未接受 DoP），非位完美",
     lyricsReadFailedShort: "讀取失敗", lyricsReadFailedTitle: "無法讀取歌詞",
     lyricsReadFailedFooter: "歌詞讀取失敗不影響音訊播放", loading: "讀取中",
     lyricsLoadingTitle: "正在讀取歌詞",
@@ -226,6 +232,9 @@ const STRINGS = {
     volumePinned: "Bit-perfect passthrough; the software gain is pinned at 100% and the slider is ignored",
     sigBitPerfect: "Sample bits pass through untouched, straight to the output",
     sigDoPCarrier: "DSD travels DoP-encapsulated on a PCM carrier",
+    badgeConverted: "Converted",
+    sigFormatPcm: "This build has no native decoder for the format, so ffmpeg converted it to PCM; not bit-perfect",
+    sigDsdPcm: "DSD was converted to PCM by ffmpeg (the DAC did not accept DoP); not bit-perfect",
     lyricsReadFailedShort: "Read failed", lyricsReadFailedTitle: "Unable to load lyrics",
     lyricsReadFailedFooter: "Lyrics failures do not affect audio playback", loading: "Loading",
     lyricsLoadingTitle: "Loading lyrics",
@@ -668,9 +677,13 @@ function renderPlayback() {
   $("album").textContent = hasTrack ? (current.album || "") : "";
   $("format").textContent = hasTrack ? `${formatSourceSpec(current, p)}\n${formatOutputSpec(p)}` : "";
   $("badges").replaceChildren();
-  if (p.bit_perfect) addBadge($("badges"), "BIT PERFECT", "green", bitPerfectTip(p));
+  // A converted stream was rewritten before it got here, so the terminal's own clean
+  // hand-off is not a bit-perfect play; the server withholds the claim, and this reads it
+  // the same way against an older server that still sends both flags.
+  if (p.bit_perfect && !p.converted) addBadge($("badges"), "BIT PERFECT", "green", bitPerfectTip(p));
   if (p.mqa) addBadge($("badges"), "MQA", "gold");
   if (p.dop) addBadge($("badges"), p.dsd_rate ? `DoP · ${dsdRateLabel(p.dsd_rate)}` : "DoP", "gold");
+  if (p.converted) addBadge($("badges"), p.dsd_rate ? "DSD→PCM" : t("badgeConverted"), "cyan", t(p.dsd_rate ? "sigDsdPcm" : "sigFormatPcm"));
   if (!p.dop && !p.bit_perfect && current.rate > 0 && outputRate > 0 && current.rate !== outputRate) addBadge($("badges"), "SRC", "cyan");
   if (p.detail) addBadge($("badges"), p.detail, "cyan");
 

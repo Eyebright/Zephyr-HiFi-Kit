@@ -336,6 +336,9 @@ ZAT 帧本身不加密，加密发生在它下面一层：源端按 §5.1 的嗅
 
 // MQA：HELLO.caps.mqa 声明终端支持位完美直通；SETUP.mqa=true 要求直连 hw:
 // 设备、禁用插件/重采样与软件音量，SETUP_ACK.bit_perfect 确认零转换路径。
+// 该确认只覆盖终端自己这一段：服务端若已用 ffmpeg 把码流转成 PCM（播放状态
+// GET /api/v1/nodes/{id}/play 的 converted=true），位完美宣称由服务端撤回，
+// 终端不必也不得改判。
 // DSD：服务端把 DSF/DFF 打包为 DoP（24-bit，0x05/0xFA 逐帧交替），SETUP.dop=true
 // 并给出源 dsd_rate，载波速率=dsd_rate/16；终端同样走严格 hw 路径。
 // 发现：GET /api/v1/discover?node_id=…&nonce=… 返回 server_id、zat_port 与

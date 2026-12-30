@@ -377,10 +377,13 @@ func formatAudio(s playStatus) string {
 	case s.DoP:
 		bits = append(bits, "DoP")
 	}
-	if s.BitPerfect {
+	// The conversion disclosure comes first: the terminal's own bit-perfect verdict describes
+	// its DAC write, and a stream the server converted through ffmpeg is not bit-perfect even
+	// when an older server still reports both flags. Same wording as the console badge.
+	if s.Converted {
+		bits = append(bits, "已转换")
+	} else if s.BitPerfect {
 		bits = append(bits, "位完美")
-	} else if s.Converted {
-		bits = append(bits, "已重采样")
 	}
 	if s.Underruns > 0 {
 		bits = append(bits, fmt.Sprintf("欠载%d", s.Underruns))

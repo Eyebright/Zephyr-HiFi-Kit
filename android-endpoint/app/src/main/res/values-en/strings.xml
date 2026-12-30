@@ -246,6 +246,7 @@
     <string name="output_default">System default</string>
     <string name="output_android">Android output</string>
     <string name="q_dop">DoP %1$dxDSD</string>
+    <string name="q_converted">Converted by ffmpeg</string>
     <string name="q_resampled">Resampled %1$s</string>
     <string name="q_not_bitperfect">Not bit-perfect</string>
 
