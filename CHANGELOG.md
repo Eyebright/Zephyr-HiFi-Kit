@@ -9,6 +9,22 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.23 — 2026-12-30
+
+**中文**
+
+- **曲库路径收成一行**：音乐库下钻到较深层级时，面包屑不再把整条路径铺开——收成"首段 … 尾两段 当前段"，点省略号就地展开完整路径、再点收回；点任意中间段返回时展开态自动复位。当前段就是页面标题本身，触屏上每段点高按 44 px 触控口径给足。
+- **扫描进度只占一行**：顶栏扫描横幅从每源三行收成一行——图标、源名、阶段与百分比，底部一条 2px 进度线；点行就地展开"已处理 / 新增 / 更新"明细，扫描失败的源自动展开并转红。同时修掉扫描期间横幅盖住全局搜索下拉的层级问题。
+- **接入地址跟着机器走**：「关于我们 → 怎么连接」展示的地址改从服务端实时监听地址读取，不再依赖证书签发时的快照——服务端换 IP 后页面立即显示新地址，旧址不再挤占展示位。
+- **质量底线**：1,035 项前端守卫用例（网页控制台 993 + 端侧 42）与服务端 `api` TLS 契约测试全绿；三项改动均已在局域网实例换装并以真机复核。
+
+**English**
+
+- **Library paths collapse to one line**: deep folder drills no longer unroll the whole breadcrumb — it condenses to "first segment … last two segments current segment"; the ellipsis expands the full path in place and collapses again, and stepping back to any middle segment resets the expansion. The current segment is the page title itself, with 44 px touch targets on phones.
+- **Scan progress takes a single line**: the top banner went from three rows per source to one — icon, source name, phase and percent over a 2 px hairline bar; clicking the row expands the walked/added/updated counters in place, and a failed source expands itself and turns red. Also fixed the banner covering the global-search dropdown during a scan.
+- **Connect addresses follow the machine**: the "About → how to connect" list now reads the server's live listening addresses instead of a snapshot frozen at certificate issuance — after the host's LAN address changes, the page shows the new one immediately and the retired address no longer takes a slot.
+- **Quality floor**: all 1,035 front-end guard cases (993 console + 42 endpoint-side) and the server-side `api` TLS contract tests pass; all three changes were swap-deployed to the LAN instance and reviewed on real hardware.
+
 ## 1.22 — 2026-12-29
 
 **中文**
