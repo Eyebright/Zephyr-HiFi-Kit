@@ -16,14 +16,18 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - **曲库路径收成一行**：音乐库下钻到较深层级时，面包屑不再把整条路径铺开——收成"首段 … 尾两段 当前段"，点省略号就地展开完整路径、再点收回；点任意中间段返回时展开态自动复位。当前段就是页面标题本身，触屏上每段点高按 44 px 触控口径给足。
 - **扫描进度只占一行**：顶栏扫描横幅从每源三行收成一行——图标、源名、阶段与百分比，底部一条 2px 进度线；点行就地展开"已处理 / 新增 / 更新"明细，扫描失败的源自动展开并转红。同时修掉扫描期间横幅盖住全局搜索下拉的层级问题。
 - **接入地址跟着机器走**：「关于我们 → 怎么连接」展示的地址改从服务端实时监听地址读取，不再依赖证书签发时的快照——服务端换 IP 后页面立即显示新地址，旧址不再挤占展示位。
-- **质量底线**：1,035 项前端守卫用例（网页控制台 993 + 端侧 42）与服务端 `api` TLS 契约测试全绿；三项改动均已在局域网实例换装并以真机复核。
+- **播放设备模式精简**：设备列表每行原有的 DSD / MQA / 音量模式三个下拉收成两个——MQA 不再需要按 DAC 手动开关，自动跟随输出链路：软件链路（软件音量、EQ 或软件增益模式）生效时 MQA 降级走无损核心 PCM，位完美链路保持严格直通；按设备的 MQA 开关及其接口整层移除。
+- **控制台焦点各自记忆**：播放控制台控制哪台输出改由每台浏览器自己记住——重新加载后回到上次选的那台 DAC；首次打开没有历史时优先选正在播放的输出，而不是列表第一台；设备菜单把在播/暂停那台排到最前并带上状态徽标。不再出现"谁最后开播就被谁劫持"，家人或定时任务在另一路开播时播放条保持原焦点。
+- **质量底线**：1,037 项前端守卫用例（网页控制台 995 + 端侧 42）与服务端 `api`、`zatserver` 全量测试绿；五项改动随发布部署至局域网实例并以真机复核。
 
 **English**
 
 - **Library paths collapse to one line**: deep folder drills no longer unroll the whole breadcrumb — it condenses to "first segment … last two segments current segment"; the ellipsis expands the full path in place and collapses again, and stepping back to any middle segment resets the expansion. The current segment is the page title itself, with 44 px touch targets on phones.
 - **Scan progress takes a single line**: the top banner went from three rows per source to one — icon, source name, phase and percent over a 2 px hairline bar; clicking the row expands the walked/added/updated counters in place, and a failed source expands itself and turns red. Also fixed the banner covering the global-search dropdown during a scan.
 - **Connect addresses follow the machine**: the "About → how to connect" list now reads the server's live listening addresses instead of a snapshot frozen at certificate issuance — after the host's LAN address changes, the page shows the new one immediately and the retired address no longer takes a slot.
-- **Quality floor**: all 1,035 front-end guard cases (993 console + 42 endpoint-side) and the server-side `api` TLS contract tests pass; all three changes were swap-deployed to the LAN instance and reviewed on real hardware.
+- **Fewer per-device switches**: the three dropdowns on each device row (DSD / MQA / volume mode) became two — MQA no longer needs a per-DAC toggle and follows the output chain automatically: when the software chain is active (software volume, EQ or software gain mode) MQA degrades to the lossless core PCM, while the bit-perfect chain keeps strict passthrough; the per-device MQA switch and its whole API layer were removed.
+- **The console remembers its focus per browser**: which output the player bar controls is now stored per browser — reloading returns to the DAC you last picked; with no history the first pick prefers the output that is actually playing over the arbitrary first row; the device menu sorts playing/paused to the top with state badges. Nothing hijacks your bar any more when a family member or a scheduled job starts a stream on another output.
+- **Quality floor**: all 1,037 front-end guard cases (995 console + 42 endpoint-side) and the full `api` and `zatserver` server-side suites pass; all five changes ship with this release, deployed to the LAN instance and reviewed on real hardware.
 
 ## 1.22 — 2026-12-29
 
