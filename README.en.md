@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.22 · Release tag `v1.22`**
+**和风HiFi音乐播放套件 · Version 1.24 · Release tag `v1.24`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,18 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.23
+## What is new in 1.24
+
+1.24 reconciles "listed in the library" with "actually playable": formats this build has no native decoder for now play through an ffmpeg PCM fallback, the playable flag returns to being a derived value, and the bit-perfect claim stops resting on the terminal's own acknowledgement:
+
+- Four more formats play: MP3, ADTS AAC, OGG Vorbis and 32-bit float WAV used to sit greyed out and unselectable. When opening a file fails and ffmpeg can turn it into PCM, the server falls back to that path — start, progress, seeking and queue advance behave as with any other format, on local files and network shares alike, and the CUE sample window survives the conversion chain.
+- The format fact is kept apart from the host dependency: a track records whether its format can be converted while playability becomes derived, reconciled both ways against this machine's ffmpeg on every start — install it and restart to make rows selectable, remove it and they go back, and natively decodable rows are never revoked, with no full rescan needed. Library backups carry the field, restoring onto another server recomputes playability from that machine's ffmpeg, and backups written before the column still restore.
+- A missing dependency says so up front: when the conversion path cannot find ffmpeg, the play request answers immediately with "this format needs ffmpeg, please install it and retry" and names the format, in Simplified, Traditional and English alike, instead of failing part-way through. Rows the probe recognised as audio but could not measure ask for a rescan of that source.
+- The bit-perfect claim is withdrawn where it never applied: the terminal's ack only speaks for its own DAC write, so the server drops the claim for any play it converted — at setup and on every seek reopen — and the web console, the Android terminal's local console, the stream endpoint app and the Windows remote all read that single verdict and mark the play as converted. Only a stream that really carries a DSD rate calls itself DSD→PCM.
+- Strict sessions admit these tracks: a `strict` bit-perfect session plays a track whose only path is conversion rather than refusing it, since there is no better candidate to prefer; the existing EQ hard-lock is untouched.
+- Regression: all 48 Go packages pass and the 1,039 front-end guard cases (995 console + 44 endpoint-side) are green. End-to-end acceptance ran in an isolated instance against a snapshot of the production library on the server itself — 57 convertible rows reconciled between 55,286 and 55,229 playable both ways, converted playback with zero underruns and working seeks, strict mode admitting the track, and backup export and restore reconciled per host — all without touching the system ffmpeg.
+
+## What is new in 1.23 (past release)
 
 1.23 polishes the navigation and status surfaces: deep library paths collapse into a one-line breadcrumb that expands in place, scan progress takes a single row instead of three, and the connect-address list follows the server's live IP:
 
