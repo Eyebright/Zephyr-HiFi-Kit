@@ -203,3 +203,28 @@ func TestSeekReopenOfAPlainConvertedTrack(t *testing.T) {
 }
 
 const filepathMissing = "Z:/definitely/not/a/file.flac"
+
+// TestSeekReopenOfAFormatFallbackPlay is what the format fallback depends on after the first
+// seek: nothing DSD-specific was stored, so the only thing keeping the play alive is
+// ps.converted. If that flag were lost, or the branch reordered, the reopen would ask
+// decode.Open for a format it has no decoder for and the song would die mid-play with
+// "unsupported format" after playing fine.
+func TestSeekReopenOfAFormatFallbackPlay(t *testing.T) {
+	generic, _ := captureConversions(t, s16At441)
+	track := library.Track{ID: "trk-ogg", Codec: "vorbis", Rate: 44100, Channels: 2, DurationMS: 4000}
+	ps := &playState{converted: true, format: zat.S16LE, rate: 44100, channels: 2}
+	if _, err := reopenLocalSource(vorbisFile(t), track, ps); err != nil {
+		t.Fatalf("seek reopen of a format fallback play: %v", err)
+	}
+	if len(*generic) != 1 || (*generic)[0].path == "" {
+		t.Fatalf("generic conversions = %+v, want the seek to rebuild through the converter", *generic)
+	}
+	// The counter-proof: the same file without the flag goes to the native door, and the native
+	// door has no answer for it. This is the failure the flag prevents.
+	if _, err := reopenLocalSource(vorbisFile(t), track, &playState{format: zat.S16LE, rate: 44100, channels: 2}); !errors.Is(err, decode.ErrUnsupported) {
+		t.Errorf("unconverted reopen = %v, want decode.ErrUnsupported", err)
+	}
+	if len(*generic) != 1 {
+		t.Errorf("the refused reopen still reached the converter: %+v", *generic)
+	}
+}

@@ -751,6 +751,14 @@ func serviceErrorCode(err error, fallback string) string {
 		// the only thing that reads the format. Naming it beats "decode failed", which leaves
 		// the operator looking at the music source instead of at the server package list.
 		return "dts_ffmpeg_missing"
+	case errors.Is(err, zatserver.ErrConvertNoFFmpeg):
+		// The same dependency reached a format with no native decoder at all — MP3, OGG,
+		// ADTS AAC, 32-bit float WAV. The music source is fine; the server package list is not.
+		return "convert_ffmpeg_missing"
+	case errors.Is(err, zatserver.ErrNeedsRescan):
+		// ffmpeg converts to a rate and a channel count it has to be told: a row the scan
+		// never probed that deeply needs a rescan, not a different decoder.
+		return "play_needs_rescan"
 	case errors.Is(err, library.ErrNotMounted):
 		return "source_not_mounted"
 	case errors.Is(err, library.ErrLibraryBusy):

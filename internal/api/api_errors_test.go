@@ -132,6 +132,7 @@ func TestServiceErrorsUseIdentityAndPreserveDiagnostics(t *testing.T) {
 		{localaudio.ErrUnknownDevice, "local_device_unavailable"},
 		{zatserver.ErrNoSession, "no_playback_session"}, {zatserver.ErrQueueEmpty, "queue_empty"},
 		{zatserver.ErrQueueEnd, "queue_end"}, {zatserver.ErrQueueIndex, "queue_index_invalid"},
+		{zatserver.ErrConvertNoFFmpeg, "convert_ffmpeg_missing"}, {zatserver.ErrNeedsRescan, "play_needs_rescan"},
 		{library.ErrNotMounted, "source_not_mounted"}, {library.ErrLibraryBusy, "library_busy"},
 		{library.ErrInvalidLibraryBackup, "backup_invalid"}, {library.ErrInvalidLibraryCleanup, "cleanup_invalid"},
 		{library.ErrLibraryMaintenance, "maintenance_failed"},

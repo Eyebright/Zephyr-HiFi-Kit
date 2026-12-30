@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -15,6 +16,21 @@ import (
 // fix, and "decode failed" would send the operator looking at the NAS.
 var ErrRemoteNoFFmpeg = fmt.Errorf("在线播放需要 ffmpeg：服务器上未找到 ffmpeg，请安装后重试，或改用 SMB/本地音乐源")
 
+// ErrConvertNoFFmpeg is the same dependency named on the local door: an MP3 or an OGG has no
+// native decoder here either, so ffmpeg is not a preference but the only thing that reads it.
+// It is a separate sentinel because the advice differs — nothing about the music source is wrong.
+var ErrConvertNoFFmpeg = errors.New("播放该格式需要 ffmpeg：服务器上未找到 ffmpeg，请安装后重试")
+
+// ErrNeedsRescan is a row whose index entry is too thin to convert: ffmpeg has to be told an
+// output rate and channel count, and only the scan knows them. Rescanning the source refills
+// the column, so the message sends the user to the settings page instead of to a decoder.
+var ErrNeedsRescan = errors.New("该音轨缺少采样率或声道信息，请在「音乐源」中重新扫描后播放")
+
+// ffmpegAvailable is the dependency probe, kept as a var so the fallback tests can answer
+// either way on a host that may or may not have ffmpeg installed. The resolution order
+// (HIFIHUB_FFMPEG, then PATH) is decode's own.
+var ffmpegAvailable = decode.FFmpegAvailable
+
 // openTrackSource opens the decoder a play request starts with.
 //
 // A local folder or an SMB path goes through internal/decode unchanged: bit-perfect
@@ -23,18 +39,36 @@ var ErrRemoteNoFFmpeg = fmt.Errorf("在线播放需要 ffmpeg：服务器上未�
 // and nothing in internal/decode reads one, so ffmpeg is forced and it is forced once, up
 // front: the terminal's capabilities are already known here, and an ffmpeg that has to be
 // restarted to change depth means a second SETUP on a terminal that is already rendering.
-func (s *Server) openTrackSource(path string, track library.Track, remote bool, caps zat.Caps) (decode.Decoder, error) {
+//
+// The second result says the decoder already is the conversion chain, which the caller folds
+// into playState.converted so the bit-perfect report, the status badge, and every seek reopen
+// describe the stream that is actually running.
+func (s *Server) openTrackSource(path string, track library.Track, remote bool, caps zat.Caps) (decode.Decoder, bool, error) {
 	if !remote {
-		return openTrackFile(path, track)
+		dec, err := openTrackFile(path, track)
+		if err == nil {
+			return dec, false, nil
+		}
+		// Only "this build has no decoder for that format" opens the conversion door. A
+		// file that vanished or a header that failed to read is the real failure, and
+		// converting it would report a decoder error for a missing album.
+		if !errors.Is(err, decode.ErrUnsupported) {
+			return nil, false, err
+		}
+		dec, cerr := openFormatFallback(path, track, caps)
+		if cerr != nil {
+			return nil, false, cerr
+		}
+		return dec, true, nil
 	}
 	if track.Rate <= 0 {
 		// Guessing 44.1 kHz would quietly resample whatever the share really holds, and the
 		// resampling is exactly what a Hi-Fi user cannot hear after the fact but will blame
 		// the NAS for. The scan knows the rate; if it did not, the row needs a rescan.
-		return nil, fmt.Errorf("网盘音轨缺少采样率信息，请在「音乐源」中重新扫描后播放")
+		return nil, false, fmt.Errorf("%w（网盘音源）", ErrNeedsRescan)
 	}
-	if !decode.FFmpegAvailable() {
-		return nil, ErrRemoteNoFFmpeg
+	if !ffmpegAvailable() {
+		return nil, false, ErrRemoteNoFFmpeg
 	}
 	want := negotiatePCM(decode.PCMFormat{Format: remotePCMFormat(track), Rate: track.Rate, Channels: track.Channels}, caps)
 	if want.Channels <= 0 {
@@ -42,7 +76,36 @@ func (s *Server) openTrackSource(path string, track library.Track, remote bool, 
 	}
 	dec, err := openConvertedPCM(path, want.Format, want.Rate, want.Channels, track.DurationMS)
 	if err != nil {
-		return nil, fmt.Errorf("网盘在线播放解码失败（ffmpeg）：%w", err)
+		return nil, false, fmt.Errorf("网盘在线播放解码失败（ffmpeg）：%w", err)
+	}
+	return dec, true, nil
+}
+
+// openFormatFallback converts a local file this build cannot decode natively into the PCM the
+// terminal negotiated. The admission test is the index's own numbers rather than a codec list,
+// so a format joins this path the moment media.Probe describes its rate and channels.
+//
+// It converts through openConvertedWindow, not openConvertedPCM: a CUE virtual track is a
+// sample window inside one image file, and handing ffmpeg the whole file streams the disc while
+// the terminal is told the length of a song.
+func openFormatFallback(path string, track library.Track, caps zat.Caps) (decode.Decoder, error) {
+	name := track.Codec
+	if name == "" {
+		name = "该格式"
+	}
+	if track.Rate <= 0 || track.Channels <= 0 {
+		return nil, fmt.Errorf("%w（%s）", ErrNeedsRescan, name)
+	}
+	if !ffmpegAvailable() {
+		return nil, fmt.Errorf("%w（%s）", ErrConvertNoFFmpeg, name)
+	}
+	want := negotiatePCM(decode.PCMFormat{Format: remotePCMFormat(track), Rate: track.Rate, Channels: track.Channels}, caps)
+	if want.Channels <= 0 {
+		want.Channels = 2
+	}
+	dec, err := openConvertedWindow(path, want.Format, want.Rate, want.Channels, track.CueStart, track.CueEnd, track.DurationMS)
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg 转换播放失败：%w", err)
 	}
 	return dec, nil
 }

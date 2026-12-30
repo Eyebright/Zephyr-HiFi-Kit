@@ -1034,6 +1034,24 @@
     },
     {
       "indent": "  ",
+      "key": "convert_ffmpeg_missing",
+      "values": [
+        "本服务没有这种格式的解码器，播放要靠服务器上的 ffmpeg 转成 PCM，当前未找到。请安装 ffmpeg（或把 HIFIHUB_FFMPEG 指向它）后重试。",
+        "本服務沒有此格式的解碼器，播放需由伺服器上的 ffmpeg 轉成 PCM，目前找不到。請安裝 ffmpeg（或將 HIFIHUB_FFMPEG 指向它）後重試。",
+        "This build has no decoder for that format, so playing it needs ffmpeg on the server to convert it to PCM, and none was found. Install ffmpeg (or point HIFIHUB_FFMPEG at it) and try again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "play_needs_rescan",
+      "values": [
+        "该曲目缺少采样率或声道信息，无法转换播放。请在「音乐源」中重新扫描后重试。",
+        "此曲目缺少取樣率或聲道資訊，無法轉換播放。請在「音樂來源」中重新掃描後重試。",
+        "This track has no sample rate or channel count indexed, so it cannot be converted. Rescan the music source and try again."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "invalid_playback_device",
       "values": [
         "播放设备标识无效，请重新选择播放设备。",

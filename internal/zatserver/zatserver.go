@@ -1333,7 +1333,10 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	// has one decoder only: ffmpeg reading HTTP. internal/decode's native paths need a
 	// seekable file, so the format the terminal asked for has to be known up front rather
 	// than negotiated after a probe.
-	dec, err := s.openTrackSource(sourcePath, track, remoteSource, caps)
+	// forcedConvert says the file has no native decoder at all and already opened on the
+	// conversion chain, which is a format fact rather than a quality downgrade: a strict
+	// session takes it, because refusing it would refuse the track outright.
+	dec, forcedConvert, err := s.openTrackSource(sourcePath, track, remoteSource, caps)
 	if err != nil {
 		return "", err
 	}
@@ -1371,8 +1374,9 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 	swEq := s.deviceDSPEnabled(target.DeviceKey)
 	// A DAC that does not decode DoP renders the carrier as white noise, and the
 	// SETUP ack cannot reveal that. Default DSD to safe server-side PCM; DoP is
-	// opt-in per device for confirmed DoP-capable DACs.
-	earlyConverted := false
+	// opt-in per device for confirmed DoP-capable DACs. A track that only got here
+	// through the format fallback starts on that chain already.
+	earlyConverted := forcedConvert
 	if volMode == "strict" && dop && s.deviceDSDMode(nodeID, target.HW) != "dop" {
 		dec.Close()
 		return "", fmt.Errorf("%w：DSD 曲目需转为 PCM（该输出未启用 DoP）", ErrStrictRefused)
