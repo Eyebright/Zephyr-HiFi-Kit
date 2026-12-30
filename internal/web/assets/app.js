@@ -328,36 +328,51 @@ function ensureScanBanner() {
   else if (document.body) document.body.appendChild(el);
   return el;
 }
+// The banner is one compact line per source: spinner, name, phase and percent,
+// with a hairline progress bar welded to the line's bottom edge. The walked /
+// added / updated counters live behind the line — clicking toggles them in
+// place (per source), and a failed source always shows its error copy expanded.
+// The open set and the last payload survive repaints because the poll
+// re-renders the whole banner every few seconds.
+const scanBannerOpen = new Set();
+let scanBannerLast = [];
 function scanBannerRow(s, withName) {
   const failed = s.phase === "error";
   const pct = s.total_estimate > 0 ? clamp(Math.round(((s.walked || 0) / s.total_estimate) * 100), 0, 100) : 0;
+  const open = failed || scanBannerOpen.has(s.source_id);
   const detail = failed
     ? appH("mScanFailed", { message: s.error || s.file_error || appT("m071") })
     : esc([
       s.total_estimate > 0 ? appT("scanBannerProgress", { walked: s.walked || 0, total: s.total_estimate }) : "",
       appT("scanBannerCounts", { added: s.added || 0, updated: s.updated || 0 })
     ].filter(Boolean).join(" · "));
+  const name = withName ? `<b>${esc(s.name || s.source_id)}</b>` : `<b>${appH("scanBannerOne", { name: s.name || s.source_id })}</b>`;
   return `<div class="scan-banner-src${failed ? " err" : ""}">
-    <div class="scan-banner-head">${icon(failed ? "alert" : "refresh", 14)}${withName ? `<b>${esc(s.name || s.source_id)}</b>` : ""}<span>${esc(scanPhaseText(s.phase))}</span><span class="scan-banner-detail">${detail}</span></div>
-    <div class="scan-banner-bar${s.total_estimate > 0 ? "" : " indet"}"><i class="scan-banner-fill" data-pct="${pct}"></i></div>
+    <button type="button" class="scan-banner-line" data-act="scan-banner-toggle" data-id="${esc(s.source_id)}" aria-expanded="${open}"${failed ? " disabled" : ""}>${icon(failed ? "alert" : "refresh", 14)}${name}<span class="scan-banner-phase">${esc(scanPhaseText(s.phase))}</span>${s.total_estimate > 0 ? `<span class="scan-banner-pct">${pct}%</span>` : ""}</button>
+    <div class="scan-banner-detail"${open ? "" : " hidden"}>${detail}</div>
+    <i class="scan-banner-fill${s.total_estimate > 0 ? "" : " indet"}" data-pct="${pct}"></i>
   </div>`;
 }
 function paintScanBanner(scans) {
   if (!Array.isArray(scans) || !scans.length) {
+    scanBannerOpen.clear();
+    scanBannerLast = [];
     const el = $("#scan-banner");
     if (el) { el.hidden = true; el.innerHTML = ""; }
     return;
   }
+  scanBannerLast = scans;
   const el = ensureScanBanner();
   if (!el) return;
-  const title = scans.length === 1
-    ? appT("scanBannerOne", { name: scans[0].name || scans[0].source_id })
-    : appT("scanBannerMany", { count: scans.length });
-  el.innerHTML = `<div class="scan-banner-title">${icon("refresh", 15)}<span>${esc(title)}</span></div>` +
-    scans.map(s => scanBannerRow(s, scans.length > 1)).join("");
+  const title = scans.length === 1 ? ""
+    : `<div class="scan-banner-title">${icon("refresh", 15)}<span>${esc(appT("scanBannerMany", { count: scans.length }))}</span></div>`;
+  el.innerHTML = title + scans.map(s => scanBannerRow(s, scans.length > 1)).join("");
   // Widths go through the style property, not a style="" attribute: the inline
-  // style budget in style-guard counts template literals.
-  for (const fill of el.querySelectorAll(".scan-banner-fill")) fill.style.width = (fill.getAttribute("data-pct") || "0") + "%";
+  // style budget in style-guard counts template literals. Indeterminate fills
+  // are skipped: their width comes from the animated class, not a fake percent.
+  for (const fill of el.querySelectorAll(".scan-banner-fill")) {
+    if (!fill.classList.contains("indet")) fill.style.width = (fill.getAttribute("data-pct") || "0") + "%";
+  }
   el.hidden = false;
 }
 async function scanBannerTick() {
@@ -4923,6 +4938,10 @@ Object.assign(ACT, {
   "lib-refresh": () => libRefresh(),
   "lib-mount": ds => libMountAct(ds.id, "mount"),
   "lib-unmount": ds => libMountAct(ds.id, "unmount"),
+  "scan-banner-toggle": ds => {
+    if (scanBannerOpen.has(ds.id)) scanBannerOpen.delete(ds.id); else scanBannerOpen.add(ds.id);
+    paintScanBanner(scanBannerLast);
+  },
   "lib-scan": ds => libMountAct(ds.id, "scan"),
   "lib-scan-full": ds => libMountAct(ds.id, "scan-full"),
   "lib-archive": ds => libArchive(ds.id),

@@ -164,7 +164,7 @@ function harness() {
   return h;
 }
 
-test("a running scan raises the banner with name, phase, counters and a percent bar", async () => {
+test("a running scan raises a compact banner line with name, phase and percent", async () => {
   const h = harness();
   assert.equal(h.banner(), null, "an idle console ships no banner node");
   await h.tick([h.scan()]);
@@ -175,13 +175,38 @@ test("a running scan raises the banner with name, phase, counters and a percent 
   assert.equal(banner.getAttribute("aria-live"), "polite");
   assert.match(banner.innerHTML, /正在扫描：NAS 甲/);
   assert.match(banner.innerHTML, /遍历目录中/);
+  assert.match(banner.innerHTML, /13%/);
+  // The counters live behind the line: present but collapsed until clicked.
   assert.match(banner.innerHTML, /已处理 120 \/ 约 900/);
   assert.match(banner.innerHTML, /新增 3 · 更新 1/);
+  const detail = banner.querySelector(".scan-banner-detail");
+  assert.equal(detail.hidden, true, "the detail row ships collapsed");
+  const line = banner.querySelector(".scan-banner-line");
+  assert.equal(line.getAttribute("aria-expanded"), "false");
   const fills = banner.querySelectorAll(".scan-banner-fill");
   assert.equal(fills.length, 1);
-  assert.equal(fills[0].style.width, "13%", "120/900 rounds to a 13% bar");
-  assert.ok(!banner.querySelector(".scan-banner-bar").classList.contains("indet"));
+  assert.equal(fills[0].style.width, "13%", "120/900 rounds to a 13% hairline");
+  assert.ok(!fills[0].classList.contains("indet"));
   assert.deepEqual(h.calls.map(c => c.route), ["/library/scans"]);
+});
+
+test("clicking the line expands the counters in place and collapses them again", async () => {
+  const h = harness();
+  await h.tick([h.scan()]);
+  h.run('ACT["scan-banner-toggle"]({ id: "src-1" })');
+  const banner = h.banner();
+  assert.equal(banner.querySelector(".scan-banner-detail").hidden, false);
+  assert.equal(banner.querySelector(".scan-banner-line").getAttribute("aria-expanded"), "true");
+  // Repaints from the poll keep the open choice until it is toggled back.
+  await h.tick();
+  assert.equal(h.banner().querySelector(".scan-banner-detail").hidden, false);
+  h.run('ACT["scan-banner-toggle"]({ id: "src-1" })');
+  assert.equal(h.banner().querySelector(".scan-banner-detail").hidden, true);
+  // And an idle round resets the open set for the next scan.
+  h.run('ACT["scan-banner-toggle"]({ id: "src-1" })');
+  await h.tick([]);
+  await h.tick([h.scan()]);
+  assert.equal(h.banner().querySelector(".scan-banner-detail").hidden, true, "a fresh scan starts collapsed");
 });
 
 test("an idle poll hides the banner and clears its content", async () => {
@@ -196,14 +221,14 @@ test("an idle poll hides the banner and clears its content", async () => {
   assert.equal(h.run(`document.querySelectorAll("#scan-banner").length`), 1);
 });
 
-test("total_estimate=0 falls back to the indeterminate bar", async () => {
+test("total_estimate=0 falls back to the indeterminate hairline", async () => {
   const h = harness();
   await h.tick([h.scan({ phase: "starting", walked: 7, total_estimate: 0 })]);
-  const bar = h.banner().querySelector(".scan-banner-bar");
-  assert.ok(bar.classList.contains("indet"), "an unknown total animates instead of faking 0%");
-  assert.equal(bar.querySelector(".scan-banner-fill").style.width, "0%");
+  const fill = h.banner().querySelector(".scan-banner-fill");
+  assert.ok(fill.classList.contains("indet"), "an unknown total animates instead of faking 0%");
   assert.match(h.banner().innerHTML, /扫描准备中/);
   assert.ok(!/已处理/.test(h.banner().innerHTML), "no walked/total copy without an estimate");
+  assert.ok(!/scan-banner-pct/.test(h.banner().innerHTML), "no percent chip without an estimate");
 });
 
 test("concurrent sources are listed one row each under a count title", async () => {
@@ -222,13 +247,15 @@ test("concurrent sources are listed one row each under a count title", async () 
   assert.deepEqual(fills.map(f => f.style.width), ["13%", "100%"]);
 });
 
-test("a failed scan shows the error copy in the error state", async () => {
+test("a failed scan shows the error copy expanded and the line locked", async () => {
   const h = harness();
   await h.tick([h.scan({ phase: "error", walked: 42, error: "connection reset by peer" })]);
   const row = h.banner().querySelector(".scan-banner-src");
   assert.ok(row.classList.contains("err"));
   assert.match(h.banner().innerHTML, /扫描失败/);
   assert.match(h.banner().innerHTML, /connection reset by peer/);
+  assert.equal(row.querySelector(".scan-banner-detail").hidden, false, "failures never hide behind a click");
+  assert.equal(row.querySelector(".scan-banner-line").disabled, true);
 });
 
 test("a failing poll keeps the banner untouched: the connection banner owns outages", async () => {
@@ -259,13 +286,17 @@ test("the poll registers once under the shared manager and never stacks timers",
   assert.equal(h.banner().hidden, false);
 });
 
-test("the banner styles ship with the sticky chrome and the indeterminate animation", () => {
+test("the banner styles ship with the sticky chrome, the indeterminate animation and a topbar-safe layer", () => {
   const style = fs.readFileSync(path.join(assets, "style.css"), "utf8");
-  assert.match(style, /#scan-banner \{ position: sticky;/);
+  assert.match(style, /#scan-banner \{ position: sticky; top: 60px; z-index: 25;/);
   assert.match(style, /#scan-banner\[hidden\] \{ display: none; \}/);
   assert.match(style, /body\.conn-down #scan-banner \{ top: 97px; \}/);
-  assert.match(style, /\.scan-banner-bar\.indet \.scan-banner-fill \{ width: 35%; animation: scan-banner-indet/);
+  assert.match(style, /\.scan-banner-fill\.indet \{ width: 35%; animation: scan-banner-indet/);
   assert.match(style, /@keyframes scan-banner-indet/);
+  // The search popover lives inside .topbar's stacking context (z-index 30):
+  // both sticky banners must stay below it or a scan would cover the dropdown.
+  assert.match(style, /\.topbar \{ position: sticky; top: 0; z-index: 30;/);
+  assert.match(style, /#conn-banner \{ position: sticky; top: 60px; z-index: 26;/);
   const sw = fs.readFileSync(path.join(assets, "sw.js"), "utf8");
   // Pin a floor past the v91 baseline rather than an exact literal: the banner
   // and the unplayed-shuffle copy ship in one release and both raise the same
