@@ -107,6 +107,19 @@ func TestConsoleTLSInfoIsPublicFactsOnly(t *testing.T) {
 	if !haveNAS {
 		t.Fatalf("sans = %v, must include the hostname the user types", out["sans"])
 	}
+	// live_urls is the contract the console leans on after the host's address
+	// moves: an array of reachable https URLs (possibly empty on a headless box
+	// with no LAN interface), never a bare host list.
+	live, ok := out["live_urls"].([]any)
+	if !ok {
+		t.Fatalf("live_urls = %T, must be an array", out["live_urls"])
+	}
+	for _, u := range live {
+		s, _ := u.(string)
+		if !strings.HasPrefix(s, "https://") {
+			t.Fatalf("live_urls entry %q must be an https URL", s)
+		}
+	}
 	// The private half must never cross the API, only the facts a user compares
 	// against the browser warning.
 	for _, leak := range []string{"PRIVATE KEY", "private_key", "BEGIN CERTIFICATE"} {

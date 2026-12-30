@@ -390,6 +390,25 @@ test("a failing connect-address read stays inside the card", async () => {
   assert.equal(h.run("CONNECT.error") !== "", true, "the card remembers why it is empty");
 });
 
+test("live listen addresses outrank the stale certificate SANs after an IP move", async () => {
+  const h = harness(); h.open("about");
+  h.run("SETTINGS.session={configured:true,authenticated:true,secure_context:true};toast=()=>{}");
+  h.fetchHandler = route => {
+    if (route === "/api/v1/settings/tls") return response({
+      enabled: true, https_addr: "0.0.0.0:443",
+      sans: ["zephyr.local", "192.168.0.42"],
+      live_urls: ["https://192.168.0.29", "https://[2409:8a2b::1]"]
+    });
+    throw new Error("Unexpected mock request: " + route);
+  };
+  await h.run("settingsRefreshConnect()");
+  const body = h.elements.get("#connect-body").innerHTML;
+  assert.match(body, /https:\/\/192\.168\.0\.29/, "the address the host answers on today is offered");
+  assert.doesNotMatch(body, /192\.168\.0\.42/, "the retired SAN address is pushed out by the live one");
+  assert.ok(body.indexOf("https://zephyr.local") < body.indexOf("https://192.168.0.29"), "the .local name keeps its slot before live IPs");
+  assert.ok(body.indexOf("https://192.168.0.29") < body.indexOf("2409:8a2b"), "private IPv4 outranks the IPv6 side address");
+});
+
 // The gate code is only useful if a phone can reach the same console, so the leading
 // address is printed as a QR right under the rows (Wave 1 P0-2, landed on P0-1 card).
 const connectTLS = route => {

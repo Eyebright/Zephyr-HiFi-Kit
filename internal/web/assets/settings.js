@@ -116,15 +116,22 @@ function connectTargets() {
   const names = sans.filter(v => !isIP(v));
   const localName = names.find(v => v.endsWith(".local")) || "";
   const private4 = v => /^10\./.test(v) || /^192\.168\./.test(v) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(v);
-  const ips = sans.filter(isIP)
-    // link-local 只在没有别的地址时才是兜底，排在最后。
-    .sort((a, b) => (private4(b) ? 1 : 0) - (private4(a) ? 1 : 0) || /^169\.254\./.test(a) - /^169\.254\./.test(b) || a.localeCompare(b, undefined, { numeric: true }));
+  const byScope = (a, b) => (private4(b) ? 1 : 0) - (private4(a) ? 1 : 0) || /^169\.254\./.test(a) - /^169\.254\./.test(b) || a.localeCompare(b, undefined, { numeric: true });
+  // 服务端此刻真实在听的地址优先于证书 SAN：机器换 IP 后 SAN 还是签发时的旧值，
+  // live_urls 才跟得上；老服务端没这个字段时退回 SAN 里的 IP。
+  const liveHosts = (Array.isArray(t.live_urls) ? t.live_urls : [])
+    .map(u => String(u).replace(/^https:\/\//, "").replace(/^\[(.*)\](:\d+)?$/, "$1").replace(/:(\d+)$/, ""))
+    .filter(Boolean);
+  const live = liveHosts.filter((v, i) => liveHosts.indexOf(v) === i)
+    .sort(byScope).map(v => connectURL(v, port));
+  const ips = sans.filter(isIP).sort(byScope).map(v => connectURL(v, port));
   const urls = [];
   const push = u => { if (u && !urls.includes(u)) urls.push(u); };
   // 当前正在使用的访问地址天然可达，排在第一；其余局域网地址最多再取两条。
   if (here) push(connectURL(here, port));
   if (localName) push(connectURL(localName, port));
-  ips.slice(0, 2).forEach(v => push(connectURL(v, port)));
+  live.slice(0, 2).forEach(u => push(u));
+  ips.slice(0, 2).forEach(u => push(u));
   return { localName, urls: urls.slice(0, 3) };
 }
 /* 服务端访问方式：决定一个局域网请求能做什么的三个开关。它们是运行期设置而不是启动时的

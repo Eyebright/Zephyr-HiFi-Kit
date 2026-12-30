@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -67,6 +68,11 @@ func (a *API) settingsTLS(w http.ResponseWriter, r *http.Request) {
 		"not_after":     cert.NotAfter.Format(time.RFC3339),
 		"expiring_soon": cert.ExpiringSoon(now),
 		"sans":          secure.SortedNames(cert.SANs()),
+		// Live URLs are the https addresses this host answers on right now. The
+		// SAN set is frozen at issuance, so after the machine's LAN address moves
+		// this — not the certificate — is what tells the console where the
+		// server actually is.
+		"live_urls":     a.consoleLiveURLs(),
 		"https_addr":    a.cfg.HTTPSAddr,
 		"redirect":      a.httpsRedirectAvailable() && a.HTTPSRedirectEnabled(),
 		// The two gates that decide what a cleartext LAN request may do: whether
@@ -77,6 +83,26 @@ func (a *API) settingsTLS(w http.ResponseWriter, r *http.Request) {
 		"admin_http":   a.accessSnapshot().AdminHTTP,
 		"lan_admin":    a.cfg.LANAdmin,
 	})
+}
+
+// consoleLiveURLs builds the https URLs for the addresses this host currently
+// answers on (LANAddresses: IPv4 first, loopback and link-local excluded). It
+// follows an address change without reissuing the certificate; the port comes
+// from the console listen address, and an unparseable one yields nothing.
+func (a *API) consoleLiveURLs() []string {
+	out := []string{}
+	_, port, err := net.SplitHostPort(a.cfg.HTTPSAddr)
+	if err != nil {
+		return out
+	}
+	for _, ip := range secure.LANAddresses() {
+		if port == "443" {
+			out = append(out, "https://"+ip.String())
+			continue
+		}
+		out = append(out, "https://"+net.JoinHostPort(ip.String(), port))
+	}
+	return out
 }
 
 // settingsZAT reports how the audio transport is secured. That is a different question
