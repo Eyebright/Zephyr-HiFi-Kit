@@ -173,6 +173,14 @@ func (s *Store) additiveMigrate() error {
 		// aggregation), so browse no longer GROUP BYs the whole history table
 		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
 		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: last_radio_pick_at is when the radio picker put this row into a
+		// queue, which is a different moment from when it was played: play_history
+		// only records plays, so without this marker a batch of five queued picks
+		// is invisible to the next pick and the same track comes back twice. It is
+		// deliberately absent from the library backup DTO — the cooldown is a
+		// derived preference signal that play_history still carries after a
+		// restore, and the export is already at its size limit.
+		{"tracks", "last_radio_pick_at", "INTEGER NOT NULL DEFAULT 0"},
 		// tracks: dup_of marks a timestamped duplicate of another row — same source,
 		// same directory, same byte size, same title, and a file name that differs
 		// only by the `_YYYYMMDDHHMMSS` stamp a downloader appends on a collision.

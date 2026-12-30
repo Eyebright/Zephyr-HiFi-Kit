@@ -1,0 +1,152 @@
+package library
+
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Radio candidate reads for the "随意听" queue filler. The picker runs on every
+// top-up, so this stays a narrow-column read: play_count and last_radio_pick_at
+// come straight off tracks, and the listening aggregate is one grouped subquery
+// bounded to a window rather than a per-request GROUP BY over the whole history
+// table (the same reason tracks.play_count was materialised).
+
+const (
+	// radioHistoryWindow bounds the play_history aggregate. A play older than this
+	// still counts toward play_count, but it no longer holds a track back from being
+	// picked.
+	radioHistoryWindow = 90 * 24 * time.Hour
+	// radioRecentWindow is the burst window: two plays inside it mean the listener
+	// is currently on this track, which is what the cooldown strength keys on.
+	radioRecentWindow = 48 * time.Hour
+	// RadioPoolMax caps how many candidates one top-up reads. The pool is a random
+	// slice of the scope, not a ranked list, so the cap bounds the read cost on a
+	// large library while still leaving the picker room to expand past its initial
+	// window when an artist hits its quota.
+	RadioPoolMax = 1200
+)
+
+// RadioCandidate is one candidate row with only the fields the scorer reads.
+type RadioCandidate struct {
+	ID         string `json:"id"`
+	Artist     string `json:"artist"`
+	Album      string `json:"album"`
+	Genre      string `json:"genre"`
+	DurationMS int    `json:"duration_ms"`
+	PlayCount  int    `json:"play_count"`
+	Favorited  bool   `json:"favorited"`
+	AddedAt    int64  `json:"added_at"`
+	// LastPlayed is the newest play inside radioHistoryWindow, 0 when the row has
+	// none in the window. It says nothing about older plays, which is the point: an
+	// ancient single play should not keep a track unplayable forever.
+	LastPlayed int64 `json:"last_played"`
+	// LastPicked is when radio last queued this row, which can be newer than any
+	// play: a five-track batch stays invisible to play_history until it is heard.
+	LastPicked  int64 `json:"last_picked"`
+	PlaysRecent int   `json:"plays_recent"`
+	PlaysWindow int   `json:"plays_window"`
+	Measured    int   `json:"measured"`
+}
+
+// RadioScope narrows the pool. Empty fields are unrestricted; the fields that are
+// set combine with AND, mirroring how the browse filters behave.
+type RadioScope struct {
+	SourceID string
+	Artist   string
+	Album    string
+	Genre    string
+}
+
+// RadioCandidates reads a bounded candidate slice ordered by the same
+// deterministic shuffle key the browse pages use, so a given seed reproduces the
+// same pool. Rows the library hides (timestamped duplicates) and rows that cannot
+// be decoded are never offered; play_history is read in full including rows the
+// listener hid, because tidying the history surface has never changed the taste
+// numbers.
+func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]RadioCandidate, error) {
+	if seed == "" {
+		seed = "radio"
+	}
+	if limit <= 0 || limit > RadioPoolMax {
+		limit = RadioPoolMax
+	}
+	now := time.Now().Unix()
+	recent := strconv.FormatInt(now-int64(radioRecentWindow.Seconds()), 10)
+	window := strconv.FormatInt(now-int64(radioHistoryWindow.Seconds()), 10)
+	var sb strings.Builder
+	sb.WriteString(`SELECT t.id,` + albumArtistSQL + `,t.album,t.genre,t.duration_ms,t.play_count,t.added_at,
+		CASE WHEN EXISTS (SELECT 1 FROM favorites f WHERE f.kind='track' AND f.track_id=t.id) THEN 1 ELSE 0 END,
+		COALESCE(p.last_at,0),COALESCE(p.cnt_recent,0),COALESCE(p.cnt_window,0),COALESCE(p.measured,0),
+		COALESCE(t.last_radio_pick_at,0)
+	FROM tracks t
+	LEFT JOIN (
+		SELECT track_id,MAX(started_at) AS last_at,
+			SUM(CASE WHEN started_at>=` + recent + ` THEN 1 ELSE 0 END) AS cnt_recent,
+			COUNT(*) AS cnt_window,
+			SUM(CASE WHEN measured=1 THEN 1 ELSE 0 END) AS measured
+		FROM play_history WHERE started_at>=` + window + ` GROUP BY track_id) p ON p.track_id=t.id
+	WHERE t.decodable=1 AND t.dup_of='' AND t.duration_ms>0
+		AND COALESCE((SELECT m.status FROM mounts m WHERE m.id=t.source_id),'')<>'unmounted'`)
+	args := []any{}
+	if scope.SourceID != "" {
+		sb.WriteString(` AND t.source_id=?`)
+		args = append(args, scope.SourceID)
+	}
+	if scope.Artist != "" {
+		sb.WriteString(` AND ` + albumArtistSQL + `=?`)
+		args = append(args, scope.Artist)
+	}
+	if scope.Album != "" {
+		sb.WriteString(` AND t.album=?`)
+		args = append(args, scope.Album)
+	}
+	if scope.Genre != "" {
+		sb.WriteString(` AND INSTR(LOWER(t.genre),?)>0`)
+		args = append(args, strings.ToLower(strings.TrimSpace(scope.Genre)))
+	}
+	// SQLite's LOWER only folds ASCII, so a non-ASCII genre filter matches on the
+	// stored case; the scope is a convenience narrowing, not a correctness gate.
+	sb.WriteString(` ORDER BY library_shuffle(?||'/'||t.id),t.id LIMIT ?`)
+	args = append(args, seed, limit)
+
+	rows, err := s.reader().Query(sb.String(), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RadioCandidate{}
+	for rows.Next() {
+		var c RadioCandidate
+		var fav, dur int
+		if err := rows.Scan(&c.ID, &c.Artist, &c.Album, &c.Genre, &dur, &c.PlayCount, &c.AddedAt,
+			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked); err != nil {
+			return nil, err
+		}
+		c.DurationMS, c.Favorited = dur, fav == 1
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// MarkRadioPicks records that radio queued these rows, so the next top-up sees
+// them as recently served even though nothing has been played yet. One batched
+// write on the writer connection, issued after the queue row is saved: a failure
+// here costs at most one repeated pick, so callers treat it as advisory.
+func (s *Service) MarkRadioPicks(ids []string, at int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, at)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	_, err := s.db.Exec(`UPDATE tracks SET last_radio_pick_at=? WHERE id IN (`+placeholders+`)`, args...)
+	return err
+}
+
+// RadioGenres splits a multi-valued genre string with the same rules the browse
+// keys use, so the radio overlap score agrees with what the library shows.
+func RadioGenres(s string) []string { return splitLibraryValues(s) }
