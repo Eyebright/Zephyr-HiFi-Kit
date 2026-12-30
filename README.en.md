@@ -8,7 +8,16 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.22
+## What is new in 1.23
+
+1.23 polishes the navigation and status surfaces: deep library paths collapse into a one-line breadcrumb that expands in place, scan progress takes a single row instead of three, and the connect-address list follows the server's live IP:
+
+- Collapsed library breadcrumbs: drilling into deep folders condenses the path to "first segment … last two segments current segment" — the ellipsis expands the full path in place and collapses again, stepping back to a middle segment resets the expansion, the current segment is the page title itself, and every segment carries a 44 px touch target on phones.
+- One-line scan banner: each scanning source now occupies a single row — icon, source name, phase and percent over a 2 px hairline bar; clicking the row expands the walked/added/updated counters in place, failed sources expand themselves and turn red, and the banner no longer covers the global-search dropdown during a scan.
+- Connect addresses follow the machine: the "About → how to connect" list reads the server's live listening addresses instead of a snapshot frozen at certificate issuance, so after the host's LAN address changes the page shows the new one immediately and the retired address no longer takes a slot.
+- Regression: all 1,035 front-end guard cases (993 console + 42 endpoint-side) and the server-side `api` TLS contract tests pass; all three changes were swap-deployed to the LAN instance and reviewed on real hardware.
+
+## What is new in 1.22 (past release)
 
 1.22 overhauls how the playback console feels while making the USB-exclusive output path bit-perfect: global search, optimistic interactions and adaptive netdisk buffering land, the badge no longer lights only for MQA/DoP, and the Android endpoint can now pass MQA streams bit-for-bit to hardware-unfolding DACs:
 
