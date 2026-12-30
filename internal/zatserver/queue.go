@@ -73,6 +73,10 @@ type QueueTrack struct {
 	Decodable   bool   `json:"decodable"`
 	MQA         bool   `json:"mqa"`
 	Missing     bool   `json:"missing"`
+	// Reason is the 随意听 disclosure for this entry, filled in only by the web queue
+	// handler from the live radio session. The queue itself stores ids, so no terminal
+	// traffic carries this field and none has to know the radio exists.
+	Reason string `json:"reason,omitempty"`
 }
 
 // QueueState is the persisted queue plus resolved track metadata.

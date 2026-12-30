@@ -517,7 +517,7 @@ func (a *API) nodeQueue(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, q)
+	writeJSON(w, http.StatusOK, a.radioQueueView(q))
 }
 
 func (a *API) setNodeQueue(w http.ResponseWriter, r *http.Request) {

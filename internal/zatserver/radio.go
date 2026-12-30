@@ -62,6 +62,17 @@ const (
 	radioStateKey = "radio_v1"
 	// radioStaleAfter is how long without a play makes a known track fresh again.
 	radioStaleAfter = 90 * 24 * time.Hour
+	// radioReasonKeep is how many served entries keep a reason. A batch is five rows and
+	// the console only annotates what the queue can still show, so eight batches of
+	// memory covers every visible row without letting the marker grow.
+	radioReasonKeep = 40
+	// radioReasonCredits caps how many score factors one row may name, keeping the queue
+	// sub-line one line. The two status tokens still append, since a cooled-down or
+	// relaxed pick needs the part the credits cannot explain.
+	radioReasonCredits = 3
+	// radioCoolMark is how much a row has to be held back before the console says so. A
+	// one percent drag is the curve's tail, not a decision the listener can hear.
+	radioCoolMark = 0.9
 )
 
 // radioFloat64 is a seam for tests; production uses the global math/rand/v2 source.
@@ -101,8 +112,20 @@ type RadioSession struct {
 	FreshCarry  int      `json:"fresh_carry"`
 	LastArtists []string `json:"last_artists,omitempty"`
 	LastAlbums  []string `json:"last_albums,omitempty"`
-	LastErr     string   `json:"last_error,omitempty"`
-	LastTopUp   int64    `json:"last_top_up,omitempty"`
+	// Reasons carries the "why this track" tokens of the entries served so far, newest
+	// last. It lives on the session marker rather than on the queue rows because the
+	// queue is a plain linear list every terminal reads, and it is bounded: a reason
+	// older than the visible tail is worthless.
+	Reasons   []radioReason `json:"reasons,omitempty"`
+	LastErr   string        `json:"last_error,omitempty"`
+	LastTopUp int64         `json:"last_top_up,omitempty"`
+}
+
+// radioReason is one served entry's disclosure, kept in serving order so the oldest can
+// be dropped without a second index.
+type radioReason struct {
+	TrackID string `json:"track_id"`
+	Reason  string `json:"reason"`
 }
 
 // radioAnchor is the seed's stored metadata snapshot. Like the listening statistics it
@@ -253,7 +276,7 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	// playback; a device that is already playing is never idle and stays untouched.
 	s.radioTopUp(ctx, target, true)
 	// The snapshot is a copy, since the caller hands what it returns straight to JSON.
-	snap := s.radioSnapshot(target.DeviceKey)
+	snap := s.RadioSnapshot(target.DeviceKey)
 	q, err := s.QueueDevice(nodeID, deviceKey)
 	if err != nil {
 		return snap, QueueState{}, err
@@ -272,9 +295,10 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	return snap, q, nil
 }
 
-// radioSnapshot clones the live session so a caller can read or encode it while a
-// background top-up keeps updating the original.
-func (s *Server) radioSnapshot(deviceKey string) *RadioSession {
+// RadioSnapshot clones the live session so a caller can read or encode it while a
+// background top-up keeps updating the original. Reasons stay behind: the queue view owns
+// them, and repeating forty entries in every status poll buys nothing.
+func (s *Server) RadioSnapshot(deviceKey string) *RadioSession {
 	s.radio.mu.Lock()
 	defer s.radio.mu.Unlock()
 	s.radio.load(s)
@@ -283,9 +307,27 @@ func (s *Server) radioSnapshot(deviceKey string) *RadioSession {
 		return nil
 	}
 	clone := *sess
+	clone.Reasons = nil
 	clone.LastArtists = append([]string(nil), sess.LastArtists...)
 	clone.LastAlbums = append([]string(nil), sess.LastAlbums...)
 	return &clone
+}
+
+// RadioReasons maps the served ids to their disclosure tokens for the web queue read. The
+// map is a copy: the handler writes it onto its own queue view, never onto the session.
+func (s *Server) RadioReasons(deviceKey string) map[string]string {
+	s.radio.mu.Lock()
+	defer s.radio.mu.Unlock()
+	s.radio.load(s)
+	sess := s.radio.sessions[deviceKey]
+	if sess == nil || len(sess.Reasons) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(sess.Reasons))
+	for _, r := range sess.Reasons {
+		out[r.TrackID] = r.Reason
+	}
+	return out
 }
 
 // RadioStatus reports the live session and how much queue is left behind it.
@@ -295,7 +337,7 @@ func (s *Server) RadioStatus(nodeID, deviceKey string) (RadioStatus, error) {
 		return RadioStatus{}, err
 	}
 	out := RadioStatus{}
-	if sess := s.radioSnapshot(target.DeviceKey); sess != nil {
+	if sess := s.RadioSnapshot(target.DeviceKey); sess != nil {
 		out.Session, out.Active = sess, true
 	}
 	s.qmu.Lock()
@@ -415,6 +457,9 @@ func (s *Server) commitRadioPicks(deviceKey string, sess *RadioSession, picked [
 	sess.Served += len(picked)
 	sess.LastArtists = radioTailWindow(sess.LastArtists, picked, radioArtistSpacing, func(p radioPick) string { return p.Artist })
 	sess.LastAlbums = radioTailWindow(sess.LastAlbums, picked, radioGap, func(p radioPick) string { return p.Album })
+	// Reasons keep the serving order so the oldest rows drop off first, and the cap keeps
+	// the marker one bounded row rather than a growing log.
+	radioRecordReasons(sess, picked)
 	sess.LastTopUp = now
 	sess.UpdatedAt = now
 	sess.LastErr = ""
@@ -448,6 +493,7 @@ type radioPick struct {
 	Weight     float64
 	Fresh      bool
 	Score      int
+	Reason     string
 }
 
 // radioScoreAll turns candidate rows into picks ordered for the sampler to draw from.
@@ -464,10 +510,16 @@ func radioScoreAll(cands []library.RadioCandidate, sess *RadioSession, queued []
 		if c.ID == sess.AnchorID || skip[c.ID] {
 			continue
 		}
-		score, fresh := radioScore(c, sess, anchor)
+		score, fresh, why := radioScore(c, sess, anchor)
+		weight := radioWeight(score, c, sess, now)
+		// The cooldown is read twice — once inside radioWeight, once here for the label —
+		// because the label has to describe the penalty the weight actually carries.
+		if pen, cooled := radioCooldown(c, sess, now); cooled && pen < radioCoolMark {
+			why = radioAddToken(why, radioTokenCooling)
+		}
 		out = append(out, radioPick{
 			ID: c.ID, Artist: c.Artist, Album: c.Album, Genres: c.Genre, DurationMS: c.DurationMS,
-			Weight: radioWeight(score, c, sess, now), Fresh: fresh, Score: score,
+			Weight: weight, Fresh: fresh, Score: score, Reason: why,
 		})
 	}
 	// Equal scores must not decide by primary key, so scramble first and then sort
@@ -477,47 +529,99 @@ func radioScoreAll(cands []library.RadioCandidate, sess *RadioSession, queued []
 	return out
 }
 
+// The reason tokens form a closed set the console translates. They name credits only — a
+// penalty explains what was pushed down, not why this row won — plus the two status flags
+// that would otherwise read as a bug: a row served despite a recent play, and a batch whose
+// anti-cluster rules had to give way.
+const (
+	radioTokenGenre   = "genre"
+	radioTokenGenre2  = "genre2"
+	radioTokenUnheard = "unheard"
+	radioTokenArtist  = "artist"
+	radioTokenLoved   = "loved"
+	radioTokenFav     = "fav"
+	radioTokenAway    = "away"
+	radioTokenPace    = "pace"
+	radioTokenCooling = "cooling"
+	radioTokenLoose   = "loose"
+)
+
 // radioScore is the explainable integer half of the ranking: shared genre, artist,
 // favourite and freshness bonuses against an album penalty, plus a completion signal only
-// when there is more than one sample to average.
-func radioScore(c library.RadioCandidate, sess *RadioSession, anchor map[string]bool) (int, bool) {
+// when there is more than one sample to average. The third result names the credits, which
+// is the same arithmetic read backwards, so it cannot drift from the score.
+func radioScore(c library.RadioCandidate, sess *RadioSession, anchor map[string]bool) (int, bool, string) {
 	s := 0
-	if c.Favorited {
-		s += 3
-	}
-	if shared := min(radioGenreOverlap(c.Genre, anchor), 2); shared > 0 {
-		s += 10 * shared
-	}
-	if sess.Anchor.Artist != "" && radioSameName(c.Artist, sess.Anchor.Artist) {
-		s += 5
-	}
-	if sess.Anchor.Album != "" && radioSameName(c.Album, sess.Anchor.Album) {
-		s -= 2
+	why := make([]string, 0, radioReasonCredits+2)
+	mark := func(points int, token string) {
+		s += points
+		// Credits are issued in descending point order, so the cap drops the weakest
+		// factor rather than the one that actually decided the pick.
+		if points > 0 && len(why) < radioReasonCredits {
+			why = append(why, token)
+		}
 	}
 	// "Fresh" drives the discovery quota, so it is a flag the sampler enforces, not just
 	// another bonus.
 	fresh := c.PlayCount == 0 || (c.LastPlayed > 0 && time.Since(time.Unix(c.LastPlayed, 0)) > radioStaleAfter)
-	if c.PlayCount == 0 {
-		s += 6
-	} else if fresh {
-		s += 3
-	}
-	if sess.Anchor.DurMS > 0 && c.DurationMS > 0 {
-		if r := float64(c.DurationMS) / float64(sess.Anchor.DurMS); r >= 0.7 && r <= 1.3 {
-			s += 1
+	if shared := min(radioGenreOverlap(c.Genre, anchor), 2); shared > 0 {
+		if shared > 1 {
+			mark(10*shared, radioTokenGenre2)
+		} else {
+			mark(10*shared, radioTokenGenre)
 		}
 	}
-	// One sample is not a rate. muse averages the whole history; in a home library a
-	// single unlucky skip would otherwise move a track by three points permanently.
+	if c.PlayCount == 0 {
+		mark(6, radioTokenUnheard)
+	}
+	if sess.Anchor.Artist != "" && radioSameName(c.Artist, sess.Anchor.Artist) {
+		mark(5, radioTokenArtist)
+	}
 	if c.PlaysWindow >= 2 {
+		// One sample is not a rate. muse averages the whole history; in a home library a
+		// single unlucky skip would otherwise move a track by three points permanently.
 		rate := float64(c.Measured) / float64(c.PlaysWindow)
 		if rate >= 0.8 {
-			s += 4
+			mark(4, radioTokenLoved)
 		} else if rate <= 0.3 {
 			s -= 3
 		}
 	}
-	return s, fresh
+	if c.Favorited {
+		mark(3, radioTokenFav)
+	}
+	if fresh && c.PlayCount > 0 {
+		mark(3, radioTokenAway)
+	}
+	if sess.Anchor.DurMS > 0 && c.DurationMS > 0 {
+		if r := float64(c.DurationMS) / float64(sess.Anchor.DurMS); r >= 0.7 && r <= 1.3 {
+			mark(1, radioTokenPace)
+		}
+	}
+	if sess.Anchor.Album != "" && radioSameName(c.Album, sess.Anchor.Album) {
+		s -= 2
+	}
+	return s, fresh, strings.Join(why, "|")
+}
+
+// radioAddToken appends a status flag to a row's reason, keeping the list duplicate-free and
+// bounded. Reasons are short by contract: the console renders them inline in a queue row.
+func radioAddToken(reason, token string) string {
+	if token == "" {
+		return reason
+	}
+	if reason == "" {
+		return token
+	}
+	if len(strings.Split(reason, "|")) >= radioReasonCredits+2 {
+		return reason
+	}
+	for _, t := range strings.Split(reason, "|") {
+		if t == token {
+			return reason
+		}
+	}
+	return reason + "|" + token
 }
 
 // radioWeight turns the integer score into a sampling weight, then applies the cooldown
@@ -622,6 +726,9 @@ func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd f
 	window := append(make([]radioPick, 0, edge+1), scored[:edge]...)
 	next, out, gotFresh := edge, make([]radioPick, 0, n), 0
 	dropFresh, dropAlbum, dropArtist, dropSpacing := false, false, false, false
+	// relaxed tracks only the rules the listener can hear as a repeat. Dropping the
+	// discovery quota is pacing, not a broken promise, so it stays out.
+	relaxed := false
 	for len(out) < n {
 		needFresh := !dropFresh && gotFresh < freshTarget
 		eligible := make([]int, 0, len(window))
@@ -645,19 +752,20 @@ func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd f
 			case !dropFresh:
 				dropFresh = true
 			case !dropAlbum:
-				dropAlbum = true
+				dropAlbum, relaxed = true, true
 			case !dropArtist:
-				dropArtist = true
+				dropArtist, relaxed = true, true
 			// Widening comes before breaking the spacing: an anchor artist can own the top
 			// of the ranking, and walking further down it is better than the listener
 			// hearing the same name again.
 			case next < len(scored):
 				window = append(window, scored[next])
 				next++
+				relaxed = true
 			case !dropSpacing:
-				dropSpacing = true
+				dropSpacing, relaxed = true, true
 			default:
-				return radioFinish(sess, out, gotFresh, freshTarget, carry)
+				return radioFinish(sess, radioMarkLoose(out, relaxed), gotFresh, freshTarget, carry)
 			}
 			continue
 		}
@@ -684,7 +792,19 @@ func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd f
 			next++
 		}
 	}
-	return radioFinish(sess, out, gotFresh, freshTarget, carry)
+	return radioFinish(sess, radioMarkLoose(out, relaxed), gotFresh, freshTarget, carry)
+}
+
+// radioMarkLoose labels a batch whose anti-cluster rules had to give way, so a repeat the
+// listener hears reads as "间隔放宽了" rather than as a broken rule.
+func radioMarkLoose(out []radioPick, relaxed bool) []radioPick {
+	if !relaxed {
+		return out
+	}
+	for i := range out {
+		out[i].Reason = radioAddToken(out[i].Reason, radioTokenLoose)
+	}
+	return out
 }
 
 // radioFinish settles the fresh quota: serving fewer fresh rows than owed keeps a bounded
@@ -746,6 +866,19 @@ func radioRoulette(window []radioPick, eligible []int, rnd func() float64) (int,
 
 func radioDrawable(w float64) bool {
 	return w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0)
+}
+
+// radioRecordReasons appends this batch's disclosures and trims the oldest past the cap. A
+// pick that earned no credit keeps no reason, so the console shows no guess.
+func radioRecordReasons(sess *RadioSession, picked []radioPick) {
+	for _, p := range picked {
+		if p.Reason != "" {
+			sess.Reasons = append(sess.Reasons, radioReason{TrackID: p.ID, Reason: p.Reason})
+		}
+	}
+	if over := len(sess.Reasons) - radioReasonKeep; over > 0 {
+		sess.Reasons = sess.Reasons[over:]
+	}
 }
 
 // radioTailWindow rolls a batch into the tail of the served sequence and trims it to

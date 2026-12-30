@@ -1,8 +1,11 @@
 package zatserver
 
 import (
+	"fmt"
+
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +38,7 @@ func TestRadioScoreBonusesAndCaps(t *testing.T) {
 		LastPlayed: time.Now().Add(-200 * 24 * time.Hour).Unix(),
 		PlaysWindow: 5, Measured: 5,
 	}
-	score, fresh := radioScore(c, sess, anchor)
+	score, fresh, why := radioScore(c, sess, anchor)
 	// +3 favourite, +20 genre (capped at two), +5 artist, -2 album, +3 stale,
 	// +1 duration, +4 completion.
 	if want := 3 + 20 + 5 - 2 + 3 + 1 + 4; score != want {
@@ -44,16 +47,21 @@ func TestRadioScoreBonusesAndCaps(t *testing.T) {
 	if !fresh {
 		t.Fatal("a track unheard for 200 days must count as fresh")
 	}
+	// The reason names the three strongest credits in descending value, so the favourite and
+	// the long-unheard credit (three each) and the pace credit (one) fall outside the cap.
+	if want := "genre2|artist|loved"; why != want {
+		t.Fatalf("reason = %q, want %q", why, want)
+	}
 	// Three shared genres must not beat two.
 	wide := c
 	wide.Genre = "rock;jazz;blues;metal"
-	if alt, _ := radioScore(wide, sess, anchor); alt != score {
+	if alt, _, _ := radioScore(wide, sess, anchor); alt != score {
 		t.Fatalf("genre bonus uncapped: %d vs %d", alt, score)
 	}
 	// A duration outside the ratio band earns nothing.
 	long := c
 	long.DurationMS = 480_000
-	if alt, _ := radioScore(long, sess, anchor); alt != score-1 {
+	if alt, _, _ := radioScore(long, sess, anchor); alt != score-1 {
 		t.Fatalf("duration band leaked: %d vs %d", alt, score)
 	}
 	// Untagged rows must not credit each other: the library splitter returns one
@@ -63,7 +71,7 @@ func TestRadioScoreBonusesAndCaps(t *testing.T) {
 	if len(empty) != 0 {
 		t.Fatalf("an absent genre produced %v", empty)
 	}
-	untagged, _ := radioScore(library.RadioCandidate{ID: "u", Genre: "", PlayCount: 1, LastPlayed: time.Now().Unix()}, blank, empty)
+	untagged, _, _ := radioScore(library.RadioCandidate{ID: "u", Genre: "", PlayCount: 1, LastPlayed: time.Now().Unix()}, blank, empty)
 	if untagged != 0 {
 		t.Fatalf("two untagged rows earned %d points", untagged)
 	}
@@ -73,14 +81,14 @@ func TestRadioScoreNeedsTwoSamplesForCompletion(t *testing.T) {
 	sess := radioSessionFor(radioAnchor{})
 	anchor := sess.Anchor.genreSet()
 	stale := time.Now().Add(-200 * 24 * time.Hour).Unix()
-	base, _ := radioScore(library.RadioCandidate{ID: "t0", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 0}, sess, anchor)
+	base, _, _ := radioScore(library.RadioCandidate{ID: "t0", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 0}, sess, anchor)
 	// One completed listen is not a rate: it must not move the score at all.
-	one, _ := radioScore(library.RadioCandidate{ID: "t1", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 1}, sess, anchor)
+	one, _, _ := radioScore(library.RadioCandidate{ID: "t1", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 1}, sess, anchor)
 	if one != base {
 		t.Fatalf("a single completed listen moved the score from %d to %d", base, one)
 	}
-	good, _ := radioScore(library.RadioCandidate{ID: "t2", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 5}, sess, anchor)
-	bad, _ := radioScore(library.RadioCandidate{ID: "t3", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 1}, sess, anchor)
+	good, _, _ := radioScore(library.RadioCandidate{ID: "t2", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 5}, sess, anchor)
+	bad, _, _ := radioScore(library.RadioCandidate{ID: "t3", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 1}, sess, anchor)
 	if good-base != 4 || bad-base != -3 {
 		t.Fatalf("completion bands: good %+d bad %+d (base %d)", good-base, bad-base, base)
 	}
@@ -419,5 +427,128 @@ func TestRadioSampleDrawsByWeight(t *testing.T) {
 	}
 	if tail[scored[2].ID] == 0 {
 		t.Fatal("a floored weight was never reachable: downweighting became exclusion")
+	}
+}
+
+func TestRadioScoreReasonNamesCreditsNotPenalties(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{Artist: "A", Album: "al", Genres: "Rock;Jazz", DurMS: 200_000})
+	anchor := sess.Anchor.genreSet()
+	// A row the ranking likes: two shared genres, the anchor artist, a clean completion record.
+	liked := library.RadioCandidate{ID: "t", Artist: "A", Album: "other", Genre: "rock;jazz",
+		DurationMS: 210_000, PlayCount: 5, LastPlayed: time.Now().Add(-10 * time.Second).Unix(), PlaysWindow: 5, Measured: 5}
+	if s, _, why := radioScore(liked, sess, anchor); s < 20 || why != "genre2|artist|loved" {
+		t.Fatalf("a liked row scored %d and claimed %q", s, why)
+	}
+	// A row the ranking pushes down must not advertise its penalties: the album collision and
+	// the skip rate are reasons for it to be absent, not present.
+	costly := library.RadioCandidate{ID: "t", Artist: "B", Album: "al", PlayCount: 5,
+		LastPlayed: time.Now().Add(-200 * 24 * time.Hour).Unix(), PlaysWindow: 5, Measured: 1}
+	if s, _, why := radioScore(costly, sess, anchor); s >= 0 || why != radioTokenAway {
+		t.Fatalf("a penalised row scored %d and claimed %q", s, why)
+	}
+	// Never played at all is the credit the discovery quota exists to serve.
+	if _, _, why := radioScore(library.RadioCandidate{ID: "t", PlayCount: 0}, radioSessionFor(radioAnchor{}), nil); why != radioTokenUnheard {
+		t.Fatalf("an unheard row claimed %q", why)
+	}
+}
+
+func TestRadioScoreAllFlagsCooledRows(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	now := time.Now().Unix()
+	recent := library.RadioCandidate{ID: "recent", PlayCount: 3, LastPlayed: now - 120, PlaysRecent: 2, PlaysWindow: 3, Measured: 3}
+	old := library.RadioCandidate{ID: "old", PlayCount: 3, LastPlayed: now - int64((7 * 24 * time.Hour).Seconds()), PlaysWindow: 3, Measured: 3}
+	byID := map[string]string{}
+	for _, p := range radioScoreAll([]library.RadioCandidate{recent, old}, sess, nil, now) {
+		byID[p.ID] = p.Reason
+	}
+	if !strings.Contains(byID["recent"], radioTokenCooling) {
+		t.Fatalf("a pick queued two minutes ago went unlabelled: %q", byID["recent"])
+	}
+	// The curve's far tail is not a decision the listener can hear, so it must not claim one.
+	if strings.Contains(byID["old"], radioTokenCooling) {
+		t.Fatalf("a week-old play still reads as cooling: %q", byID["old"])
+	}
+}
+
+func TestRadioSampleFlagsRelaxedBatches(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 0
+	// One artist owns the whole ranking and the albums collide, so five rows only fit by
+	// breaking the artist cap and the album gap. Every row of that batch must say so.
+	crowded := radioPool(
+		[]string{"A", "A", "A", "A", "A", "B", "C"},
+		[]string{"x", "x", "x", "y", "y", "x", "y"},
+	)
+	picked := radioSample(crowded, 5, 2, sess, nil)
+	if len(picked) != 5 {
+		t.Fatalf("picker stalled at %d picks", len(picked))
+	}
+	for _, p := range picked {
+		if !strings.Contains(p.Reason, radioTokenLoose) {
+			t.Fatalf("a batch that broke its spacing rules left %s unlabelled: %q", p.ID, p.Reason)
+		}
+	}
+	// A pool with room to spare must not claim it relaxed anything, and giving up the discovery
+	// quota is pacing rather than a rule the listener can hear.
+	roomy := radioPool(
+		[]string{"A", "A", "B", "B", "C", "C", "D", "D", "E", "E", "F", "F"},
+		[]string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"},
+	)
+	quiet := radioSessionFor(radioAnchor{})
+	quiet.FreshPct = 100
+	for _, p := range radioSample(roomy, 5, 2, quiet, nil) {
+		if strings.Contains(p.Reason, radioTokenLoose) {
+			t.Fatalf("a batch that fit its own rules claimed %q", p.Reason)
+		}
+	}
+}
+
+func TestRadioAddTokenStaysBounded(t *testing.T) {
+	if got := radioAddToken("", radioTokenCooling); got != radioTokenCooling {
+		t.Fatalf("an empty reason became %q", got)
+	}
+	if got := radioAddToken(radioTokenCooling, radioTokenCooling); got != radioTokenCooling {
+		t.Fatalf("a duplicate token appended: %q", got)
+	}
+	if got := radioAddToken("x", ""); got != "x" {
+		t.Fatalf("an empty token changed the reason to %q", got)
+	}
+	if got := radioAddToken("a|b|c|d", "e"); got != "a|b|c|d|e" {
+		t.Fatalf("the status slot was refused: %q", got)
+	}
+	if got := radioAddToken("a|b|c|d|e", "f"); got != "a|b|c|d|e" {
+		t.Fatalf("the reason grew past its cap: %q", got)
+	}
+}
+
+func TestRadioRecordReasonsKeepsTheNewest(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	for i := 0; i < radioReasonKeep/radioBatch+3; i++ {
+		batch := make([]radioPick, 0, radioBatch)
+		for k := 0; k < radioBatch; k++ {
+			// One row per batch has nothing to explain, so it must not take a slot.
+			reason := ""
+			if k > 0 {
+				reason = radioTokenFav
+			}
+			batch = append(batch, radioPick{ID: fmt.Sprintf("t%d", i*radioBatch+k), Reason: reason})
+		}
+		radioRecordReasons(sess, batch)
+	}
+	if len(sess.Reasons) != radioReasonKeep {
+		t.Fatalf("reason list holds %d, want the cap %d", len(sess.Reasons), radioReasonKeep)
+	}
+	if got, want := sess.Reasons[len(sess.Reasons)-1].TrackID, fmt.Sprintf("t%d", (radioReasonKeep/radioBatch+2)*radioBatch+radioBatch-1); got != want {
+		t.Fatalf("the newest entry is %s, want %s", got, want)
+	}
+	// Forty-four rows were credited across eleven batches, so the cap drops the first four —
+	// every credited row of the opening batch — and the uncredited pick never took a slot.
+	if got, want := sess.Reasons[0].TrackID, "t6"; got != want {
+		t.Fatalf("the oldest survivor is %s, want %s (empty reasons and the overflow drop off first)", got, want)
+	}
+	for _, r := range sess.Reasons {
+		if r.Reason == "" {
+			t.Fatalf("an unexplained pick took a slot: %s", r.TrackID)
+		}
 	}
 }

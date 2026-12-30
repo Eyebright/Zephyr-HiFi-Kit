@@ -46,7 +46,7 @@ func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
 		radioFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"radio": sess, "queue": q})
+	writeJSON(w, http.StatusOK, map[string]any{"radio": sess, "queue": a.radioQueueView(q)})
 }
 
 // radioStatus is a poll target, so it stays read-only and cheap: one queue row and a
@@ -80,6 +80,39 @@ func (a *API) stopRadio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stopped": stopped})
+}
+
+// radioQueueView is the queue response with the radio's two additions: the reason tokens on
+// the entries the radio served, and the live session. Both ride the poll the console already
+// runs, so the 随意听 state costs no extra request per second, and the fields stay absent for
+// every other reader because only this handler fills them.
+type radioQueueView struct {
+	zatserver.QueueState
+	Radio *zatserver.RadioStatus `json:"radio,omitempty"`
+}
+
+func (a *API) radioQueueView(q zatserver.QueueState) any {
+	sess := a.zat.RadioSnapshot(q.DeviceKey)
+	if sess == nil {
+		return q
+	}
+	view := radioQueueView{QueueState: q}
+	if reasons := a.zat.RadioReasons(q.DeviceKey); len(reasons) > 0 {
+		// A copy: the queue state belongs to the service layer and the handler has no
+		// business writing presentation fields onto it.
+		tracks := append([]zatserver.QueueTrack(nil), q.Tracks...)
+		for i := range tracks {
+			tracks[i].Reason = reasons[tracks[i].TrackID]
+		}
+		view.QueueState.Tracks = tracks
+	}
+	view.Radio = &zatserver.RadioStatus{
+		Active:   true,
+		Session:  sess,
+		QueueLen: len(q.Tracks),
+		Tail:     max(len(q.Tracks)-q.Position-1, 0),
+	}
+	return view
 }
 
 // radioFail keeps the queue-control mapping shared with the other playback verbs and

@@ -340,3 +340,80 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 		}
 	}
 }
+
+// TestRadioQueueViewCarriesReasons pins the disclosure path: the console learns the radio's
+// state and each served row's reason from the queue poll it already runs, and nothing else
+// reading the same queue sees either.
+func TestRadioQueueViewCarriesReasons(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-view")
+	seedRadioLibrary(t, dir, 20)
+
+	if s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("start: %d %s", s, b)
+	}
+	s, b := doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil)
+	if s != http.StatusOK {
+		t.Fatalf("queue: %d %s", s, b)
+	}
+	var view struct {
+		Tracks []struct {
+			TrackID string `json:"track_id"`
+			Reason  string `json:"reason"`
+		} `json:"tracks"`
+		Radio *struct {
+			Active  bool `json:"active"`
+			Session *struct {
+				Served  int      `json:"served"`
+				Reasons []string `json:"reasons"`
+			} `json:"session"`
+			Tail int `json:"tail"`
+		} `json:"radio"`
+	}
+	if err := json.Unmarshal(b, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Radio == nil || !view.Radio.Active || view.Radio.Session == nil || view.Radio.Session.Served == 0 {
+		t.Fatalf("queue view lost the radio: %s", b)
+	}
+	// The reason log belongs to the rows, not to the status payload: repeating forty entries
+	// on every poll buys nothing.
+	if view.Radio.Session.Reasons != nil {
+		t.Fatalf("the snapshot leaked the reason log: %v", view.Radio.Session.Reasons)
+	}
+	allowed := map[string]bool{"genre": true, "genre2": true, "unheard": true, "artist": true,
+		"loved": true, "fav": true, "away": true, "pace": true, "cooling": true, "loose": true}
+	labelled := 0
+	for _, tr := range view.Tracks {
+		if tr.Reason == "" {
+			continue
+		}
+		labelled++
+		for _, tok := range strings.Split(tr.Reason, "|") {
+			if !allowed[tok] {
+				t.Fatalf("row %s claimed an unknown token %q", tr.TrackID, tok)
+			}
+		}
+	}
+	// Every row of a history-free library earns the unheard credit, so none may come bare.
+	if labelled != len(view.Tracks) {
+		t.Fatalf("only %d of %d radio entries carry a reason: %s", labelled, len(view.Tracks), b)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", nil); s != http.StatusOK {
+		t.Fatalf("stop: %d %s", s, b)
+	}
+	if _, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); strings.Contains(string(b), `"radio"`) || strings.Contains(string(b), `"reason"`) {
+		t.Fatalf("a stopped radio still decorates the queue: %s", b)
+	}
+	// The service layer's own answer stays plain, which is what keeps the terminal traffic free
+	// of radio semantics.
+	q, err := a.zat.QueueDevice(nodeID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range q.Tracks {
+		if tr.Reason != "" {
+			t.Fatalf("the service queue carries a reason for %s", tr.TrackID)
+		}
+	}
+}
