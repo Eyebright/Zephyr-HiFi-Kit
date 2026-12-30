@@ -97,6 +97,8 @@ I18n.register("features", {
   libFavoritesNote: ["曲目和专辑分别收藏，保存在服务端；文件不可用时仍保留收藏。", "曲目與專輯分別收藏，儲存於伺服器；檔案無法使用時仍保留收藏。", "Tracks and albums are saved separately on the server. Favorites remain saved even when files are unavailable."],
   libPlaylistsNote: ["播放列表保存在服务端，可跨终端推送。", "播放清單儲存於伺服器，可推送至不同終端。", "Playlists are saved on the server and can be sent to any terminal."],
   libBrowsePath: ["浏览路径", "瀏覽路徑", "Browse path"],
+  libCrumbsExpand: ["展开完整路径", "展開完整路徑", "Expand full path"],
+  libCrumbsCollapse: ["收起完整路径", "收起完整路徑", "Collapse full path"],
   libSearchScope: ["搜索范围", "搜尋範圍", "Search in"],
   libYearPlaceholder: ["如 1980、1985 或 1980–1989", "例如 1980、1985 或 1980–1989", "e.g. 1980, 1985 or 1980–1989"],
   libSearchPlaceholder: ["搜索当前分类…", "搜尋目前分類…", "Search this category…"],

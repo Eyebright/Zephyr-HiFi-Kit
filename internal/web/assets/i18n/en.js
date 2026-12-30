@@ -1319,6 +1319,8 @@ I18n.registerLocale("en", "features", {
     libFavoritesNote: "Tracks and albums are saved separately on the server. Favorites remain saved even when files are unavailable.",
     libPlaylistsNote: "Playlists are saved on the server and can be sent to any terminal.",
     libBrowsePath: "Browse path",
+    libCrumbsExpand: "Expand full path",
+    libCrumbsCollapse: "Collapse full path",
     libSearchScope: "Search in",
     libYearPlaceholder: "e.g. 1980, 1985 or 1980–1989",
     libSearchPlaceholder: "Search this category…",

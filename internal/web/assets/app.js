@@ -4984,6 +4984,7 @@ Object.assign(ACT, {
     navPushPage(navLocation());
     S.libTab = "folders"; albumPageReset(); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear();
     const state = lbState();
+    state.crumbsOpen = false;
     state.frames = frames;
     const sourceFrame = frames[1];
     if (!source) {

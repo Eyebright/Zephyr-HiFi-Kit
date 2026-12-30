@@ -1319,6 +1319,8 @@ I18n.registerLocale("zh-TW", "features", {
     libFavoritesNote: "曲目與專輯分別收藏，儲存於伺服器；檔案無法使用時仍保留收藏。",
     libPlaylistsNote: "播放清單儲存於伺服器，可推送至不同終端。",
     libBrowsePath: "瀏覽路徑",
+    libCrumbsExpand: "展開完整路徑",
+    libCrumbsCollapse: "收起完整路徑",
     libSearchScope: "搜尋範圍",
     libYearPlaceholder: "例如 1980、1985 或 1980–1989",
     libSearchPlaceholder: "搜尋目前分類…",

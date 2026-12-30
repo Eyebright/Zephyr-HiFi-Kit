@@ -233,6 +233,24 @@ function lbState() {
   return LB.states[category];
 }
 function lbFrame() { return lbState().frames.at(-1); }
+// 面包屑折叠：段数超过 4 且未就地展开时，收起道路中段为「…」按钮（Fluent/Atlassian
+// 同一口径：单行优先，从第二段起折叠），保留首段（所在视图/音乐源）与尾二段加当前段，
+// 点「…」全量铺开、再点收回。纯计数判定，不做宽度测量——旧 WebView 一样准。
+// 当前段是非按钮的 aria-current 文本（W3C APG 口径），不再用 disabled 按钮占位。
+// 展开位记在分类状态上（每页签一份，快照往返自洽），路径增删时复位。
+function lbCrumbsHtml(frames) {
+  const open = !!lbState().crumbsOpen;
+  const sep = '<span aria-hidden="true">/</span>';
+  const last = frames.length - 1;
+  const current = `<span class="btn ghost xs current" aria-current="page">${esc(frames[last].label)}</span>`;
+  const seg = (f, i) => `<button class="btn ghost xs" data-act="lb-back" data-index="${i}">${esc(f.label)}</button>`;
+  const more = (expanded, tip) => `<button class="btn ghost xs lb-crumbs-more" data-act="lb-crumbs-toggle" aria-expanded="${expanded}" title="${esc(lbT(tip))}" aria-label="${esc(lbT(tip))}">…</button>`;
+  const body = frames.length > 4 && !open
+    ? [seg(frames[0], 0), more(false, "libCrumbsExpand"), seg(frames[last - 2], last - 2), seg(frames[last - 1], last - 1), current].join(sep)
+    : frames.map((f, i) => i === last ? current : seg(f, i)).join(sep)
+      + (frames.length > 4 ? sep + more(true, "libCrumbsCollapse") : "");
+  return `<nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${body}</nav>`;
+}
 // 阶段 D2c：屏幕壳的标记住在 packages/library/LibraryBrowser.svelte，主干按老名字
 // 拿到的只是岛的宿主标签。<div> 换成自定义元素后布局不变——岛包的 :global 规则把
 // 宿主设成 display:contents，.card.lb-browser 仍是 #view 的直接布局盒子。
@@ -280,7 +298,7 @@ function paintLibraryBrowserHeader() {
   const backRow = albumBack ? `<div class="lb-crumbs"><button class="btn ghost xs lb-back-album" data-act="album-page-back">${icon("chevL", 12)} ${esc(albumBack.album)}</button></div>` : "";
   const head = auxiliary
     ? `<div class="page-head"><div><h1>${icon("music", 20)} ${esc(lbT(titleKey))}</h1></div>${refreshBtn}</div>`
-    : `<div class="page-head"><h1 class="lb-title-crumbs"><nav class="lb-crumbs" aria-label="${esc(lbT("libBrowsePath"))}">${frames.map((f, i) => `<button class="btn ghost xs${i === frames.length - 1 ? " current" : ""}" data-act="lb-back" data-index="${i}" ${i === frames.length - 1 ? "disabled" : ""}>${esc(f.label)}</button>`).join('<span aria-hidden="true">/</span>')}</nav></h1>${refreshBtn}</div>`;
+    : `<div class="page-head"><h1 class="lb-title-crumbs">${lbCrumbsHtml(frames)}</h1>${refreshBtn}</div>`;
   el.innerHTML = backRow + head
     + `${auxiliary ? `<div class="f-hint lb-note">${esc(lbT(S.libTab === "favorites" ? "libFavoritesNote" : "libPlaylistsNote"))}</div>` : `
     ${live ? `<div class="f-hint lb-note">${esc(lbT("libLiveNote"))}</div>` : `
@@ -657,7 +675,7 @@ async function openArtistAlbums(name) {
   if (typeof albumPageReset === "function") albumPageReset();
   clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear(); S.libTab = "albums";
   const state = lbState();
-  state.frames = [
+  state.crumbsOpen = false; state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
     { label: name, query: { ...lbDefaultAlbumsQuery(), artist: name } },
   ];
@@ -668,7 +686,7 @@ async function openLibraryAlbum(artist, album) {
   if (!album) return;
   clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear(); S.libTab = "albums";
   const state = lbState();
-  state.frames = [
+  state.crumbsOpen = false; state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
     { get label() { return album; }, query: { ...lbDefaultAlbumsQuery(), category: "tracks", artist: artist || "", album } },
   ];
@@ -681,7 +699,7 @@ function openAlbumDrill(label, extra) {
   if (typeof albumPageReset === "function") albumPageReset();
   clearTimeout(LB.searchTimer); LB.sel.clear(); LB.liveSel.clear(); LB.selAlbums.clear(); S.libTab = "albums";
   const state = lbState();
-  state.frames = [
+  state.crumbsOpen = false; state.frames = [
     { get label() { return lbT("albums"); }, query: lbDefaultAlbumsQuery() },
     { label, query: { ...lbDefaultAlbumsQuery(), ...extra } },
   ];
@@ -780,9 +798,11 @@ Object.assign(ACT, {
     if (!item || item.track) return;
     if (item.kind === "album" && typeof openAlbumPage === "function") return openAlbumPage(item.artist || "", item.album ?? item.value ?? "");
     lbState().frames.push({ get label() { return lbItemName(item); }, query: lbItemQuery(item) });
+    lbState().crumbsOpen = false;
     return refreshLibraryBrowser();
   },
-  "lb-back": ds => { lbState().frames.splice(Number(ds.index) + 1); return refreshLibraryBrowser(); },
+  "lb-back": ds => { const st = lbState(); st.frames.splice(Number(ds.index) + 1); st.crumbsOpen = false; return refreshLibraryBrowser(); },
+  "lb-crumbs-toggle": () => { const st = lbState(); st.crumbsOpen = !st.crumbsOpen; paintLibraryBrowserHeader(); },
   "lb-page": ds => { if (LB.busy) return; const q = lbFrame().query; q.offset = Math.max(0, Number(ds.offset) || 0); q.page = 1; LB.restoreAnchor = q.offset; return refreshLibraryBrowser(); },
   "lb-direction": () => { const q = lbFrame().query; q.direction = q.direction === "asc" ? "desc" : "asc"; q.page = 1; q.offset = 0; return refreshLibraryBrowser(); },
   "lb-search-toggle": () => {
@@ -813,6 +833,7 @@ Object.assign(ACT, {
     const kind = LB.artistMode === "composer" ? "composer" : LB.artistMode === "genre" ? "genre" : "artist";
     const q = lbItemQuery({ kind, value: ds.name || "" });
     lbState().frames.push({ label: ds.name || lbT(kind === "composer" ? "unknownComposer" : kind === "genre" ? "unknownGenre" : "unknownArtist"), query: q });
+    lbState().crumbsOpen = false;
     return refreshLibraryBrowser();
   },
   "lb-artist-albums": ds => openArtistAlbums(ds.name || ""),

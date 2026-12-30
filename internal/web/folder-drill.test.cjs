@@ -145,8 +145,8 @@ test("a source row opens its folders keyed by source_id", async () => {
   assert.equal(first.get("recursive"), "false");
   assert.equal(first.has("mount_id"), false, "the browse handler only reads source_id");
   assert.equal(h.run("lbState().frames.length"), 2);
-  assert.ok(h.header().includes('data-index="0" >文件目录</button>'));
-  assert.ok(h.header().includes('data-index="1" disabled>音乐</button>'));
+  assert.ok(h.header().includes('data-index="0">文件目录</button>'));
+  assert.ok(h.header().includes('<span class="btn ghost xs current" aria-current="page">音乐</span>'));
   assert.ok(h.header().includes('data-change="lb-recursive"'), "opening a source reveals the subfolder search switch");
   assert.ok(!h.header().includes("lb-recursive\" checked"), "subfolder search starts off");
 
@@ -156,8 +156,8 @@ test("a source row opens its folders keyed by source_id", async () => {
   assert.equal(second.get("directory"), "中文/子目录");
   assert.equal(second.get("recursive"), "false");
   assert.equal(h.run("lbState().frames.length"), 3);
-  assert.ok(h.header().includes('data-index="2" disabled>子目录</button>'));
-  assert.ok(h.header().includes('data-index="1" >音乐</button>'), "the source crumb stays clickable");
+  assert.ok(h.header().includes('<span class="btn ghost xs current" aria-current="page">子目录</span>'), "the current crumb is an aria-current title, not a disabled button");
+  assert.ok(h.header().includes('data-index="1">音乐</button>'), "the source crumb stays clickable");
   assert.ok(h.body().includes("曲一"));
   assert.ok(h.body().includes("中文/子目录/a.flac"), "folder track rows keep the relative path column");
 
@@ -212,10 +212,10 @@ test("album 打开文件夹 drills the source and every directory segment", asyn
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lbState().frames.map(f=>f.label))")), ["文件目录", "音乐库", "中文", "子目录"]);
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lbState().frames.map(f=>f.query.directory||''))")), ["", "", "中文", "中文/子目录"]);
   assert.equal(h.run("lbState().frames.every((f,i)=>i===0 ? !f.query.source_id : f.query.source_id==='mnt-1' && f.query.recursive===false)"), true);
-  assert.ok(h.header().includes('data-index="0" >文件目录</button>'));
-  assert.ok(h.header().includes('data-index="1" >音乐库</button>'));
-  assert.ok(h.header().includes('data-index="2" >中文</button>'));
-  assert.ok(h.header().includes('data-index="3" disabled>子目录</button>'));
+  assert.ok(h.header().includes('data-index="0">文件目录</button>'));
+  assert.ok(h.header().includes('data-index="1">音乐库</button>'));
+  assert.ok(h.header().includes('data-index="2">中文</button>'));
+  assert.ok(h.header().includes('<span class="btn ghost xs current" aria-current="page">子目录</span>'));
 
   await h.run("ACT['lb-back']({index:1})");
   assert.equal(h.run("lbState().frames.length"), 2);
@@ -235,13 +235,13 @@ test("the source label comes from /mounts when the console has not listed source
   h.run(seed);
   await h.run("ACT['album-open-folder']()");
   assert.equal(h.run("lbState().frames[1].label"), "mnt-1", "the id stands in until the lookup resolves");
-  assert.ok(h.header().includes('data-index="1" >mnt-1</button>'));
+  assert.ok(h.header().includes('data-index="1">mnt-1</button>'));
   assert.equal(h.calls.filter(c => c.route === "/mounts").length, 1);
   reply.resolve([{ id: "mnt-1", share: "NAS 音乐" }]);
   await tick();
   assert.equal(h.run("S.mounts.length"), 1);
   assert.equal(h.run("lbState().frames[1].label"), "NAS 音乐");
-  assert.ok(h.header().includes('data-index="1" >NAS 音乐</button>'));
+  assert.ok(h.header().includes('data-index="1">NAS 音乐</button>'));
 
   h.run(seed);
   await h.run("ACT['album-open-folder']()");
@@ -262,7 +262,7 @@ test("a read-only console keeps the id label without retrying /mounts", async ()
   await tick();
   assert.equal(attempts, 1);
   assert.equal(h.run("lbState().frames[1].label"), "mnt-1");
-  assert.ok(h.header().includes('data-index="1" >mnt-1</button>'));
+  assert.ok(h.header().includes('data-index="1">mnt-1</button>'));
   const q = h.browse().at(-1);
   assert.equal(q.get("source_id"), "mnt-1");
   assert.equal(q.get("directory"), "专辑");
@@ -337,7 +337,7 @@ test("a cloud album 打开文件夹 opens the shared folder through the live end
   assert.equal("page" in q, false);
   assert.equal("recursive" in q, false);
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(lbState().frames.map(f=>f.label))")), ["文件目录", "百度音乐", "MUSIC", "专辑"]);
-  assert.ok(h.header().includes('data-index="1" >百度音乐</button>'));
+  assert.ok(h.header().includes('data-index="1">百度音乐</button>'));
   assert.doesNotMatch(h.header(), /lb-toolbar/);
   assert.match(h.header(), /实时目录/);
 });
@@ -372,7 +372,7 @@ test("a cloud source discovered after the jump upgrades the folder chain to live
   assert.equal(live[0].get("source_id"), "mnt-w");
   assert.equal(live[0].get("directory"), "Music/Album");
   assert.equal(live[0].get("offset"), "0");
-  assert.ok(h.header().includes('data-index="1" >网盘音乐</button>'));
+  assert.ok(h.header().includes('data-index="1">网盘音乐</button>'));
   assert.doesNotMatch(h.header(), /lb-toolbar/);
 });
 
@@ -433,4 +433,33 @@ test("browsing folders without an album stacks nothing", async () => {
   assert.equal(h.layers(), "", "plain drilling is what the breadcrumb is for");
   assert.equal(h.run("navPageAlbum()"), null);
   assert.equal(h.header().includes("lb-back-album"), false, "no stray return row on an unrelated folder screen");
+});
+
+test("a deep drill path collapses to head, ellipsis and tail, and expands back in place", async () => {
+  const h = harness();
+  h.run("I18n.setPreference('zh-CN'); S.view='library'; S.libTab='folders';");
+  await h.run("refreshLibraryBrowser()");
+  // 源 → 四层目录：frames 共 6 段（页签根 + 源 + 4 级目录），超过折叠阈值 4。
+  h.run(`const st = lbState(); st.frames = st.frames.concat([
+    { label: "古典", query: { category: "folders", directory: "古典" } },
+    { label: "贝多芬", query: { category: "folders", directory: "古典/贝多芬" } },
+    { label: "奏鸣曲全集", query: { category: "folders", directory: "古典/贝多芬/奏鸣曲全集" } },
+    { label: "Disc 1", query: { category: "folders", directory: "古典/贝多芬/奏鸣曲全集/Disc 1" } },
+  ]); paintLibraryBrowserHeader();`);
+  let head = h.header();
+  assert.ok(head.includes('data-act="lb-crumbs-toggle" aria-expanded="false"'), "the middle of the path collapses to an ellipsis control");
+  assert.ok(head.includes('aria-label="展开完整路径"'), "the ellipsis names itself for assistive tech");
+  assert.ok(head.includes(">文件目录</button>") || head.includes('data-index="0"'), "the first segment (the view root) stays visible");
+  assert.ok(!head.includes(">古典</button>"), "middle segments hide while collapsed");
+  assert.ok(head.includes(">奏鸣曲全集</button>") && head.includes('aria-current="page">Disc 1</span>'), "the tail keeps the last parent and the aria-current title");
+  // 就地展开：全部段落可见，控制项翻为收起态。
+  await h.run("ACT['lb-crumbs-toggle']()");
+  head = h.header();
+  assert.ok(head.includes(">古典</button>") && head.includes(">贝多芬</button>"), "expanding reveals every segment");
+  assert.ok(head.includes('data-act="lb-crumbs-toggle" aria-expanded="true"'), "the control flips to collapse semantics");
+  // 收回后回退一层会把折叠位复位，深路径下一屏又是单行口径。
+  await h.run("ACT['lb-crumbs-toggle']()");
+  assert.ok(!h.header().includes(">古典</button>"), "collapsing hides the middle again");
+  await h.run("ACT['lb-back']({index:4})");
+  assert.equal(h.run("lbState().crumbsOpen"), false, "a path edit resets the expansion flag");
 });

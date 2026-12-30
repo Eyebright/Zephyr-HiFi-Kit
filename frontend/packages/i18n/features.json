@@ -872,6 +872,24 @@
     },
     {
       "indent": "  ",
+      "key": "libCrumbsExpand",
+      "values": [
+        "展开完整路径",
+        "展開完整路徑",
+        "Expand full path"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libCrumbsCollapse",
+      "values": [
+        "收起完整路径",
+        "收起完整路徑",
+        "Collapse full path"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "libSearchScope",
       "values": [
         "搜索范围",

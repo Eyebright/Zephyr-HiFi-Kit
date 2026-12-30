@@ -1319,6 +1319,8 @@ I18n.registerLocale("zh-CN", "features", {
     libFavoritesNote: "曲目和专辑分别收藏，保存在服务端；文件不可用时仍保留收藏。",
     libPlaylistsNote: "播放列表保存在服务端，可跨终端推送。",
     libBrowsePath: "浏览路径",
+    libCrumbsExpand: "展开完整路径",
+    libCrumbsCollapse: "收起完整路径",
     libSearchScope: "搜索范围",
     libYearPlaceholder: "如 1980、1985 或 1980–1989",
     libSearchPlaceholder: "搜索当前分类…",

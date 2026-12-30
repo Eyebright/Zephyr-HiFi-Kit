@@ -38,8 +38,8 @@ const PAINTED = [
 ].join(', ');
 
 const libTab = (page, tab) => page.locator(`#nav [data-act="xp-lib-tab"][data-tab="${tab}"]`);
-const crumbs = page => page.locator('#lb-header .lb-title-crumbs > .lb-crumbs > button');
-const currentCrumb = page => page.locator('#lb-header .lb-crumbs > button.current');
+const crumbs = page => page.locator('#lb-header .lb-title-crumbs > .lb-crumbs > :is(button, .current)');
+const currentCrumb = page => page.locator('#lb-header .lb-crumbs > .current');
 
 // 网格页签的 page_size 由实测列数决定（lbAlignGrid 会对同一帧重发一次），所以「最后一次
 // browse 请求」才是当前屏真正兑现的那一次；录制器必须在导航之前挂上。
@@ -564,7 +564,7 @@ test('主干仍按桥接符号驱动曲库屏（全局函数、ACT 与 CHG 齐�
   expect(Object.entries(shape).filter(([k, v]) => k !== 'LB' && v !== 'function').map(([k]) => k)).toEqual([]);
   expect(shape.LB).toBe('object');
   const handlers = await page.evaluate(() => ({
-    acts: ['lb-open', 'lb-back', 'lb-page', 'lb-page-jump', 'lb-direction', 'lb-reshuffle', 'lb-search',
+    acts: ['lb-open', 'lb-back', 'lb-crumbs-toggle', 'lb-page', 'lb-page-jump', 'lb-direction', 'lb-reshuffle', 'lb-search',
       'lb-search-toggle', 'lb-initial', 'lb-artist-page', 'lb-artist-jump', 'lb-artist-open', 'lb-artist-albums',
       'lb-pick', 'lb-all', 'lb-bulk-page', 'lb-bulk-clear', 'lib-refresh'].map(k => typeof ACT[k]),
     chgs: ['lb-select', 'lb-album-select', 'lb-field', 'lb-sort', 'lb-recursive', 'lb-artist-mode'].map(k => typeof CHG[k]),

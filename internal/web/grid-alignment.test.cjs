@@ -360,8 +360,8 @@ test("the composers tab rides the artist index and the breadcrumb titles the pag
   await h.run("refreshLibraryBrowser()");
   await flush();
   const head = h.html("lb-header");
-  assert.match(head, /<h1 class="lb-title-crumbs">[\s\S]*data-act="lb-back"[\s\S]*作曲家[\s\S]*<\/h1>/, "the breadcrumb sits inside the h1");
-  assert.match(head, /btn ghost xs current" data-act="lb-back"/, "the current segment carries the title class");
+  assert.match(head, /<h1 class="lb-title-crumbs">[\s\S]*aria-current="page">作曲家[\s\S]*<\/h1>/, "the breadcrumb sits inside the h1");
+  assert.match(head, /<span class="btn ghost xs current" aria-current="page">/, "the current segment is a titled non-link, not a disabled button");
   assert.doesNotMatch(head, /data-change="lb-artist-mode"/, "the scope selector belongs to the artists tab only");
   assert.match(h.html("lb-body"), /class="lb-artist-tile"/, "composer tiles reuse the artist grid");
   assert.match(h.elements.get("#lb-total").textContent, /40 位作曲家 · 匹配 40 位/);

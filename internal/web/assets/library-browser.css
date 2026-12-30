@@ -13,6 +13,15 @@ h1.lb-title-crumbs > nav > span { font-size:15px; }
    孤零零换行）。让它折行并限制在可用宽度内，分隔符不参与压缩。 */
 h1.lb-title-crumbs .btn { max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; text-align:left; }
 h1.lb-title-crumbs > nav > span { flex:0 0 auto; }
+/* 当前段是页面名而非可点链接：去掉幽灵按钮的悬停抬升与手型，视觉仍是那枚大号标题。 */
+h1.lb-title-crumbs .btn.current { cursor:default; }
+h1.lb-title-crumbs .btn.current:hover { border-color:var(--line); transform:none; }
+/* 深路径折叠的「…」：等宽点阵居中，点击就地展开/收回整条路径。 */
+.lb-crumbs .lb-crumbs-more { flex:0 0 auto; white-space:nowrap; letter-spacing:2px; }
+@media (max-width: 980px) {
+/* 触屏上面包屑段就是返回入口，按库内 44px 触控口径给足点高（断点跟随 controller.css 惯例）。 */
+h1.lb-title-crumbs .btn { min-height:44px; }
+}
 .lb-toolbar { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; }
 .lb-search-toggle { display:none; }
 .lb-toolbar .lb-query { flex:1; min-width:160px; }
