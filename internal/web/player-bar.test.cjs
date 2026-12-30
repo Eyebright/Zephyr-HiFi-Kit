@@ -214,9 +214,13 @@ function harness(t) {
         }
         if (action === "radio/start") {
           // 网页队列视图的电台态与理由由服务端在同一个响应里带回，终端读到的队列没有这些字段。
+          // 补队列与服务端同口径：未播尾部还剩 radioLowWater=2 首以上时开启只挂电台，一首都不塞。
           const q = h.queues[key] || { tracks: [], position: 0 };
-          const served = (q.tracks || []).length;
-          h.queues[key] = { ...q, radio: { active: true, session: { served }, queue_len: served, tail: served } };
+          const rows = (q.tracks || []).slice();
+          const tail = rows.length - (q.position || 0) - 1;
+          const served = tail < 2 ? Math.max(1, 5 - Math.max(tail, 0)) : 0;
+          for (let i = 0; i < served; i++) rows.push({ track_id: `radio-${i + 1}`, title: `电台 ${i + 1}` });
+          h.queues[key] = { ...q, tracks: rows, radio: { active: true, session: { served }, queue_len: rows.length, tail: rows.length - (q.position || 0) - 1 } };
           return { radio: h.queues[key].radio.session, queue: h.queues[key] };
         }
         if (action === "radio/stop") {
@@ -4651,39 +4655,53 @@ test("global search remembers recent terms, defers IME composition and answers C
   assert.equal(h.run("!!gsPanel()"), false, "and folds the panel back");
 });
 
-/* ---- 随意听（服务端补队列）在控制台的入口 ---- */
-test("the radio key lights off the queue poll alone and marks a stalled filler", async t => {
+/* ---- 随意听（服务端补队列）：开关只在队列操作条里 ---- */
+test("the radio switch lights off the queue poll alone and marks a stalled filler", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
-  assert.ok(h.el("pb-radio-btn"), "the player bar mounts the radio key beside the mode key");
-  assert.equal(h.el("pb-radio-btn").disabled, false, "a connected output enables it");
-  assert.equal(h.el("pb-radio-btn").classList.contains("on"), false, "the filler starts off");
-  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioOffTip')"));
+  assert.ok(!h.el("pb-radio-toggle"), "播放条不带电台控件：开与关都只在队列操作条里按");
+  await h.run("openPlayer('a::hw:1')");
+  assert.ok(h.el("ply-radio-toggle"), "队列头挂着这颗开关");
+  assert.equal(h.el("ply-radio-toggle").disabled, false, "a connected output enables it");
+  assert.equal(h.el("ply-radio-toggle").classList.contains("active"), false, "the filler starts off");
+  assert.equal(h.el("ply-radio-toggle").title, h.run("appT('radioOffTip')"));
   h.queues[key] = { tracks: ["song-a", "song-b"], position: 0, radio: { active: true, session: { served: 12 }, queue_len: 2, tail: 2 } };
   await h.tick();
-  assert.equal(h.el("pb-radio-btn").classList.contains("on"), true, "the radio block carried by the queue poll lights the key");
-  assert.equal(h.el("pb-radio-btn").getAttribute("aria-pressed"), "true");
-  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioOnTip')"));
+  assert.equal(h.el("ply-radio-toggle").classList.contains("active"), true, "the radio block carried by the queue poll lights the switch");
+  assert.equal(h.el("ply-radio-toggle").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("ply-radio-toggle").title, h.run("appT('radioOnTip')"));
   h.queues[key] = { tracks: ["song-a"], position: 0, radio: { active: true, session: { served: 12, last_error: "候选池已空" } } };
   await h.tick();
-  assert.equal(h.el("pb-radio-btn").classList.contains("stale"), true, "a filler that cannot top up shows it on the key");
-  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioStalledTip')"), "and the tooltip stays ours, not the server sentence");
+  assert.equal(h.el("ply-radio-toggle").classList.contains("stale"), true, "a filler that cannot top up shows it on the switch");
+  assert.equal(h.el("ply-radio-toggle").title, h.run("appT('radioStalledTip')"), "and the tooltip stays ours, not the server sentence");
   assert.ok(!h.el("pb-sub").textContent.includes("候选池"), "the raw error text never reaches the bar");
-  await h.run("openPlayer('a::hw:1')");
-  assert.ok(h.el("ply-radio-btn"), "the console screen gets the same key");
-  assert.equal(h.el("ply-radio-btn").classList.contains("on"), true, "both screens read one state");
 });
 
-test("pressing the radio key anchors the session on the playing track", async t => {
+test("pressing the radio switch anchors the session on the playing track", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0 };
+  await h.tick();
   h.calls.length = 0; h.actions.length = 0;
-  await h.run("ACT['pb-radio-toggle']()");
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   const call = h.calls.find(c => c.route === "/nodes/a/radio/start");
   assert.ok(call, "the write goes to the radio start verb");
   assert.deepEqual(call.body, { device_key: key, track_id: "song-a" }, "the playing track seeds the anchor");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.active"), true, "the response queue view owns the lit state");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedToast', { count: 2 })"), "ok"], "the toast counts what the session served");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedToast', { count: 4 })"), "ok"], "跑道只剩一首，回执按补入的条数说");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "radio-1", "radio-2", "radio-3", "radio-4"], "电台曲目接在未播尾部之后");
+});
+
+test("开启时跑道还长就一首不塞，回执改说播完后续排", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: ["song-a", "song-b", "song-c", "song-d"].map(id => ({ track_id: id })), position: 0 };
+  await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
+  assert.deepEqual(queueIds(h), ["song-a", "song-b", "song-c", "song-d"], "未播的还有三首，电台不抢先塞行");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.active"), true, "电台照样挂上，等队列见底再续排");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedArmedToast')"), "ok"], "回执说的是播完后续排，而不是排入 0 首");
 });
 
 test("the radio starts unanchored while the bar is idle", async t => {
@@ -4692,7 +4710,7 @@ test("the radio starts unanchored while the bar is idle", async t => {
   h.plays[key] = { connected: true, playing: false, state: "idle", track_id: "" };
   await h.tick();
   h.calls.length = 0;
-  await h.run("ACT['pb-radio-toggle']()");
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "" }, "no anchor means the pool picks its own opener");
 });
 
@@ -4700,10 +4718,11 @@ test("a second press stops the filler and leaves the queued rows alone", async t
   const h = harness(t); await h.live();
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, radio: { active: true, session: { served: 2 } } };
+  await h.run("openPlayer('a::hw:1')");
   await h.tick();
-  assert.equal(h.el("pb-radio-btn").classList.contains("on"), true);
+  assert.equal(h.el("ply-radio-toggle").classList.contains("active"), true);
   h.calls.length = 0; h.actions.length = 0;
-  await h.run("ACT['pb-radio-toggle']()");
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   assert.deepEqual(h.paths().filter(p => p.endsWith("/radio/stop")), ["/nodes/a/radio/stop"]);
   assert.equal(h.calls.filter(c => c.method === "POST" && c.route.split("?")[0] === "/nodes/a/queue").length, 0, "stopping the radio never rewrites the queue");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].radio"), undefined, "the lit state clears once the stop is confirmed");
@@ -4713,27 +4732,30 @@ test("a second press stops the filler and leaves the queued rows alone", async t
 
 test("a refused radio start rolls the optimistic light back", async t => {
   const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  await h.run("openPlayer('a::hw:1')");
   let seen = null;
   h.override = (method, route) => {
     if (route !== "/nodes/a/radio/start") return undefined;
-    seen = [h.el("pb-radio-btn").classList.contains("on"), h.el("pb-radio-btn").disabled];
+    seen = [h.el("ply-radio-toggle").classList.contains("active"), h.el("ply-radio-toggle").disabled];
     throw new Error("库里没有可随意听的曲目");
   };
-  await h.run("ACT['pb-radio-toggle']()");
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   h.override = null;
-  assert.deepEqual(seen, [true, true], "the key lights and locks before the answer arrives");
-  assert.equal(h.el("pb-radio-btn").classList.contains("on"), false, "a refused start falls back to off");
+  assert.deepEqual(seen, [true, true], "the switch lights and locks before the answer arrives");
+  assert.equal(h.el("ply-radio-toggle").classList.contains("active"), false, "a refused start falls back to off");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].radio"), undefined, "and nothing of the guess survives on the queue");
   assert.deepEqual(h.actions.at(-1), ["库里没有可随意听的曲目", "err"], "the server reason is what gets toasted");
 });
 
-test("the radio key ignores a second press while its write is in flight", async t => {
+test("the radio switch ignores a second press while its write is in flight", async t => {
   const h = harness(t); await h.live();
+  const key = deviceKey("a");
   const pending = deferred();
   h.override = (method, route) => route === "/nodes/a/radio/start" ? pending.promise : undefined;
-  const first = h.run("ACT['pb-radio-toggle']()");
+  const first = h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   await flush();
-  await h.run("ACT['pb-radio-toggle']()");
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   pending.resolve({ radio: { served: 2 }, queue: { tracks: ["song-a", "song-b"], position: 0, radio: { active: true } } });
   await first;
   assert.equal(h.count("/nodes/a/radio/start"), 1, "one in-flight write per device");
