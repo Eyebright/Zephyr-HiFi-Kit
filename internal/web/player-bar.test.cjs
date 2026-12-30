@@ -1006,6 +1006,49 @@ test("no available devices stays disabled and discovery can later select the fir
   assert.equal(h.run("PB.deviceKey"), deviceKey("a")); assert.equal(h.run("playerBarConnected()"), true);
 });
 
+test("focus resumes at the remembered device; a first visit prefers the playing output", async t => {
+  // Fresh browser (no stored focus): the row the terminal reports as playing wins over
+  // the arbitrary first row of the inventory.
+  const h = harness(t);
+  h.nodes = [h.node("a"), h.node("b")];
+  h.devices = [h.device("a"), h.device("b", { play_state: "playing" })];
+  installFxStorage(h);
+  await h.init();
+  assert.equal(h.run("PB.deviceKey"), deviceKey("b"), "no history yet: the busy output is the default focus");
+  assert.equal(h.json("localStorage.getItem(PB_FOCUS_KEY)"), null, "the automatic pick is not remembered as a choice");
+  // An explicit pick is stored per browser…
+  await h.run("ACT['pb-device-pick']({deviceKey:'a::hw:1'})"); await flush();
+  assert.equal(h.json("localStorage.getItem(PB_FOCUS_KEY)"), deviceKey("a"));
+  // …and a reload resumes there even though another output is the playing one.
+  const g = harness(t);
+  g.nodes = [h.node("a"), h.node("b")];
+  g.devices = [g.device("a"), g.device("b", { play_state: "playing" })];
+  installFxStorage(g, { "zephyr:pb:focus": deviceKey("a") });
+  await g.init();
+  assert.equal(g.run("PB.deviceKey"), deviceKey("a"), "a remembered choice outranks the auto-pick");
+  // A stored focus for a device that vanished falls back to the playing output, not the first row.
+  const k = harness(t);
+  k.nodes = [h.node("a"), h.node("b")];
+  k.devices = [k.device("a"), k.device("b", { play_state: "playing" })];
+  installFxStorage(k, { "zephyr:pb:focus": "gone::hw:1" });
+  await k.init();
+  assert.equal(k.run("PB.deviceKey"), deviceKey("b"), "a stale stored key never dead-ends the picker");
+});
+
+test("the device menu sorts active-first and badges the busy output", async t => {
+  const h = harness(t);
+  h.nodes = [h.node("a"), h.node("b"), h.node("c")];
+  h.devices = [h.device("a"), h.device("b", { play_state: "playing" }), h.device("c", { play_state: "paused" })];
+  h.plays[deviceKey("b")] = h.play();
+  await h.init();
+  const menu = h.el("pb-term-menu").innerHTML;
+  assert.ok(menu.indexOf("b::hw:1") < menu.indexOf("c::hw:1") && menu.indexOf("c::hw:1") < menu.indexOf("a::hw:1"),
+    "playing first, then paused, then idle in server order: " + menu);
+  assert.match(menu, /<em class="pop-state live">正在播放<\/em>/);
+  assert.match(menu, /<em class="pop-state">已暂停<\/em>/);
+  assert.equal((menu.match(/<em /g) || []).length, 2, "idle rows carry no badge");
+});
+
 test("a transport key without a target opens the device chooser instead of dead-ending", async t => {
   const h = harness(t); await h.live();
   h.plays[deviceKey("a")] = h.play({ playing: false, state: "paused" }); await h.tick();

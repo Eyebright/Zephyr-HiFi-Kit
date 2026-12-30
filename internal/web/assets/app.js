@@ -1626,6 +1626,23 @@ function availablePlaybackDevice(key, devices = PB.devices) {
   const wanted = String(key || "");
   return (Array.isArray(devices) ? devices : []).find(d => playbackDeviceKey(d) === wanted && d.enabled !== false && d.present && d.online && d.node_id === playbackNodeID(wanted)) || null;
 }
+// Focus is a per-controller choice that outlives a reload: each browser remembers
+// the output its user last picked (the auto-follow-the-latest-stream model is the
+// one industry deliberately avoids — anyone else starting music hijacks the bar).
+// With no history yet, the first pick prefers an output that is actually playing
+// over the arbitrary first row of the list.
+const PB_FOCUS_KEY = "zephyr:pb:focus";
+function rememberedFocus() {
+  try { return (globalThis.localStorage && globalThis.localStorage.getItem(PB_FOCUS_KEY)) || ""; } catch (e) { return ""; }
+}
+function rememberFocus(deviceKey) {
+  if (!deviceKey) return;
+  try { globalThis.localStorage.setItem(PB_FOCUS_KEY, deviceKey); } catch (e) { /* storage off or full: focus simply falls back per load */ }
+}
+function initialPlaybackDevice(devices) {
+  const saved = rememberedFocus();
+  return devices.find(d => playbackDeviceKey(d) === saved) || devices.find(d => d.play_state) || devices[0];
+}
 function playbackDeviceLabel(target, devices = PB.devices) {
   const key = typeof target === "string" ? target : playbackDeviceKey(target);
   if (!key) return appT("m174");
@@ -1691,13 +1708,19 @@ function paintDeviceMenu(prefix, currentKey, disabled, statusText) {
     const title = appT("m164") + "：" + txt + (statusText ? " · " + statusText : "");
     if (sum.title !== title) { sum.title = title; sum.setAttribute("aria-label", title); }
   }
-  const sig = JSON.stringify([PB.devices.map(d => [playbackDeviceKey(d), playbackDeviceLabel(d)]), currentKey, appT("m175"), appT("m176")]);
+  // Active-first so the busy output is the top row, then a per-row state badge;
+  // sort is stable, so idle devices keep the server's order.
+  const prio = d => d.play_state === "playing" ? 0 : d.play_state === "paused" ? 1 : 2;
+  const ordered = PB.devices.slice().sort((a, b) => prio(a) - prio(b));
+  const sig = JSON.stringify([ordered.map(d => [playbackDeviceKey(d), playbackDeviceLabel(d), d.play_state || ""]), currentKey, appT("m175"), appT("m176")]);
   if (menu.dataset.sig === sig) return;
   menu.dataset.sig = sig;
-  menu.innerHTML = PB.devices.length
-    ? PB.devices.map(d => {
+  menu.innerHTML = ordered.length
+    ? ordered.map(d => {
         const key = playbackDeviceKey(d), sel = key === currentKey;
-        return `<button class="pop-item ${sel ? "active" : ""}" role="menuitemradio" aria-checked="${sel}" data-act="${prefix}-device-pick" data-device-key="${esc(key)}">${icon("speaker", 13)}<span class="truncate">${esc(playbackDeviceLabel(d))}</span>${sel ? icon("check", 13) : ""}</button>`;
+        const badge = d.play_state === "playing" ? `<em class="pop-state live">${esc(appT("m180"))}</em>`
+          : d.play_state === "paused" ? `<em class="pop-state">${esc(appT("m181"))}</em>` : "";
+        return `<button class="pop-item ${sel ? "active" : ""}" role="menuitemradio" aria-checked="${sel}" data-act="${prefix}-device-pick" data-device-key="${esc(key)}">${icon("speaker", 13)}<span class="truncate">${esc(playbackDeviceLabel(d))}</span>${badge}${sel ? icon("check", 13) : ""}</button>`;
       }).join("")
     : `<div class="pop-head">${appT("m175")}</div>`;
 }
@@ -1767,6 +1790,7 @@ function selectPlayerBar(deviceKey) {
     PB.trackID = ""; PB.track = null;
     PB.dragging = PB.volDrag = false; PB.seekContext = null;
     PB.seekPending = PB.volPending = 0;
+    rememberFocus(deviceKey);
   }
   PB.nodeId = playbackNodeID(deviceKey);
   PB.device = availablePlaybackDevice(deviceKey) || (PB.device && playbackDeviceKey(PB.device) === deviceKey ? PB.device : null);
@@ -1804,7 +1828,7 @@ function refreshPlayerBar() {
         PB.devices = PB.registry.filter(d => d.enabled !== false && d.present && d.online);
       }
       if (!PB.chosen && !PB.devicesError && PB.devices.length) {
-        PB.deviceKey = playbackDeviceKey(PB.devices[0]); PB.chosen = true;
+        PB.deviceKey = playbackDeviceKey(initialPlaybackDevice(PB.devices)); PB.chosen = true;
         PB.trackID = ""; PB.track = null;
       }
     }

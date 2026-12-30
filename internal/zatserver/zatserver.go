@@ -75,6 +75,11 @@ type PlayDevice struct {
 	// driven by an agent; "dlna" is a renderer the server tells to pull a stream, and
 	// the console labels it as one.
 	Transport string `json:"transport,omitempty"`
+	// PlayState marks the output holding this terminal's live session: "playing"
+	// or "paused", empty when nothing runs through it. One session per terminal,
+	// so at most one row carries it — enough for the picker to badge the busy
+	// output and to prefer it when the console has no remembered focus.
+	PlayState string `json:"play_state,omitempty"`
 	// Eos is set when the output is an Eversolo streamer's native engine and a
 	// play is live: what the DAC-facing output actually reports, and whether
 	// that counts as bit-perfect. It is read-only telemetry riding the play.
@@ -2776,6 +2781,22 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 	// The machine running the server has no agent to guarantee a machine default,
 	// so on that row only what enumeration found counts as an output.
 	host := s.nodes.IsLocal(nodeID)
+	// The live session is read once here: playDevices runs outside the endpoint
+	// lock (StatusDevice unlocks before calling it), so it takes the lock itself.
+	var activeKey, activeState string
+	if e := s.endpoint(nodeID); e != nil {
+		e.mu.Lock()
+		if e.play != nil {
+			activeKey = e.play.deviceKey
+			switch e.state {
+			case zat.StatePlaying:
+				activeState = "playing"
+			case zat.StatePaused:
+				activeState = "paused"
+			}
+		}
+		e.mu.Unlock()
+	}
 	var out []PlayDevice
 	for _, r := range rows {
 		if !r.Enabled {
@@ -2799,7 +2820,12 @@ func (s *Server) playDevices(nodeID string, reported []string, info []zat.ALSADe
 		if r.Transport != "alsa" {
 			transport = r.Transport
 		}
-		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: makeDeviceKey(nodeID, r.HW), HW: r.HW, Name: name, Present: isPresent, Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: host, Transport: transport})
+		key := makeDeviceKey(nodeID, r.HW)
+		state := ""
+		if key == activeKey {
+			state = activeState
+		}
+		out = append(out, PlayDevice{NodeID: nodeID, DeviceKey: key, HW: r.HW, Name: name, Present: isPresent, Online: s.endpoint(nodeID) != nil, Volume: r.Volume, DSPEnabled: r.DSPEnabled, Local: host, Transport: transport, PlayState: state})
 	}
 	return out
 }

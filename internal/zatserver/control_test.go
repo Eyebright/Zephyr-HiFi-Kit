@@ -1863,3 +1863,66 @@ func TestVolumeModeStrictEQRefuse(t *testing.T) {
 	}
 	waitEvent(t, events, zat.TypeStop, 5*time.Second)
 }
+
+// TestActiveDevicesCarryLiveSessionState pins the console focus contract: the row
+// for the output holding the terminal's live session carries play_state
+// ("playing"/"paused") and no other row does; the badge clears with the session.
+func TestActiveDevicesCarryLiveSessionState(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-focus-state", true)
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:1,0", true); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 64)
+	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret,
+		ctrlOpts{caps: zat.Caps{MaxChannels: 2, ALSADevices: []string{"hw:0,0", "hw:1,0"}}, persistent: true}, ready, events)
+	<-ready
+	e := h.srv.endpoint(nodeID)
+	if e == nil {
+		t.Fatal("fake terminal never connected")
+	}
+	states := func() map[string]string {
+		m := map[string]string{}
+		for _, d := range h.srv.ActiveDevices() {
+			if d.NodeID == nodeID {
+				m[d.HW] = d.PlayState
+			}
+		}
+		return m
+	}
+	// The inventory converges asynchronously; wait for both outputs before pinning anything.
+	waitFor(t, 5*time.Second, func() bool {
+		m := states()
+		_, a := m["hw:0,0"]
+		_, b := m["hw:1,0"]
+		return a && b
+	})
+	e.mu.Lock()
+	e.play = &playState{sessionID: "focus-1", deviceKey: makeDeviceKey(nodeID, "hw:1,0"), rate: 44100}
+	e.state = zat.StatePlaying
+	e.mu.Unlock()
+	t.Cleanup(func() {
+		e.mu.Lock()
+		e.play, e.state = nil, zat.StateIdle
+		e.mu.Unlock()
+	})
+	if m := states(); m["hw:1,0"] != "playing" || m["hw:0,0"] != "" {
+		t.Fatalf("live session badge = %+v, want only the holding output marked", m)
+	}
+	e.mu.Lock()
+	e.state = zat.StatePaused
+	e.mu.Unlock()
+	if m := states(); m["hw:1,0"] != "paused" || m["hw:0,0"] != "" {
+		t.Fatalf("paused badge = %+v", m)
+	}
+	e.mu.Lock()
+	e.play, e.state = nil, zat.StateIdle
+	e.mu.Unlock()
+	if m := states(); m["hw:1,0"] != "" || m["hw:0,0"] != "" {
+		t.Fatalf("badge survived the session: %+v", m)
+	}
+}
