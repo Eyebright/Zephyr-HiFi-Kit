@@ -302,12 +302,17 @@ function paintPlayerLive() {
   // 连接状态、输出码率与播放状态不再单列：此处只保留格式与异常披露类徽标。
   // A degraded MQA play (per-device software processing) keeps the MQA mark but
   // drops the bit-perfect claim — its tooltip states what was given up instead.
+  // A converted stream is not necessarily a DSD one: a format with no native decoder in
+  // this build (MP3, OGG, ADTS AAC, 32-bit float WAV) reaches the terminal as ffmpeg PCM
+  // too, and the DSD wording would describe a negotiation that never happened.
+  const dsdConv = !!p.converted && (Number(p.dsd_rate) > 0
+    || String(t.codec || (libraryTrack && libraryTrack.codec) || "").toLowerCase() === "dsd");
   set("#ply-badges",
     (p.mqa ? (p.mqa_degraded
       ? " " + codecMark("mqa", "MQA", appT("mqaDegradedBadge"))
       : " " + codecMark("mqa", "MQA") + (p.bit_perfect ? " " + badge(appT("mqaBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn"))) : "") +
     (p.dop ? " " + codecMark("dsd", "DSD") + (p.bit_perfect ? " " + badge(appT("dopBitPerfect"), "ok") : " " + badge(appT("mqaNotBitPerfect"), "warn")) : "") +
-    (p.converted ? " " + codecMark("pcm", "DSD→PCM", [appT("dsdConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
+    (p.converted ? " " + codecMark("pcm", dsdConv ? "DSD→PCM" : appT("formatConvertedMark"), [dsdConv ? appT("dsdConverted") : appT("formatConverted"), ratePairTip(p)].filter(Boolean).join(" · ")) : "") +
     // T3①: the terminal reopened the same card through ALSA's plug layer after a
     // strict hw direct-out failed — disclosed, not silently converted.
     (p.output_fallback ? " " + codecMark("pcm", I18n.t("features.outputFallbackMark"), I18n.t("features.outputFallback", { device: p.output_fallback })) : "") +

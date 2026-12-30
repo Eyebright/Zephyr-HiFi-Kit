@@ -12314,6 +12314,39 @@
     },
     {
       "indent": "  ",
+      "key": "formatConvertedMark",
+      "quoted": true,
+      "values": [
+        "已转换",
+        "已轉換",
+        "Converted"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "formatConverted",
+      "quoted": true,
+      "values": [
+        "ffmpeg 转为 PCM 播放（本服务无该格式的原生解码器），非位完美",
+        "ffmpeg 轉為 PCM 播放（本服務無此格式的原生解碼器），非位完美",
+        "Played as PCM converted by ffmpeg (this build has no native decoder for the format), not bit-perfect"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "sigPathFormatPcm",
+      "quoted": true,
+      "values": [
+        "该格式已由 ffmpeg 转为 PCM",
+        "該格式已由 ffmpeg 轉為 PCM",
+        "This format was converted to PCM by ffmpeg"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "playFailedToast",
       "quoted": true,
       "values": [

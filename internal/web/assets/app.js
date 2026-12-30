@@ -164,7 +164,10 @@ function signalPathTip(p, flags) {
   if (flags.mqaSoft) steps.push(appT("sigPathMqaCore"));
   else if (flags.mqa) steps.push(appT("sigPathMqa"));
   else if (flags.dop) steps.push(appT("sigPathDop"));
-  else if (flags.converted) steps.push(appT("sigPathDsdPcm"));
+  // A converted stream is not necessarily a DSD one: a format this build has no native
+  // decoder for reaches the terminal as ffmpeg PCM too, and "DAC did not accept DoP"
+  // would describe a negotiation that never happened.
+  else if (flags.converted) steps.push(appT(p && p.dsd_rate > 0 ? "sigPathDsdPcm" : "sigPathFormatPcm"));
   // 增益承载看位置值：fixed/strict 的施加读数恒 100，库存位置才是用户拧的杠杆。
   const pos = storedPlayPosition(p, PB.deviceKey);
   const v = clamp(Math.round(Number(pos != null ? pos : (Number(p.volume) || 0))), 0, 100);
@@ -1924,14 +1927,17 @@ function paintPlayerBar() {
   paintBarEq(key);
   const mqa = !!(active && p.mqa), mqaSoft = !!(active && p.mqa_degraded), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = (mqa && !mqaSoft) || dop;
   const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
+  // Which conversion ran decides what the mark may claim: p.dsd_rate is only set when the
+  // source was DSD, and an MP3 that reached PCM through the format fallback has no such story.
+  const dsdConv = converted && (p.dsd_rate > 0 || String((t && t.codec) || "").toLowerCase() === "dsd");
   const mqaBadge = $("#pb-mqa");
   if (mqaBadge) {
     mqaBadge.hidden = !(strict || mqaSoft || converted || fallbackTip);
-    if (converted) mqaBadge.innerHTML = codecMark("pcm", "DSD→PCM");
+    if (converted) mqaBadge.innerHTML = codecMark("pcm", dsdConv ? "DSD→PCM" : appT("formatConvertedMark"));
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
     else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
-    const convTip = converted ? [appT("dsdConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
+    const convTip = converted ? [dsdConv ? appT("dsdConverted") : appT("formatConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
     const spTip = signalPathTip(p, { active, mqa, mqaSoft, dop, converted });
     const legacyTip = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge"))
       : (mqaSoft ? appT("mqaDegradedBadge") : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"))));

@@ -372,11 +372,28 @@ test('控制台报出源采样率、位深与声道，并在双速率时给换�
   await expect(tags).toContainText('96 kHz');
   await expect(tags).toContainText('32 bit');
   await expect(tags).toContainText('2 ch');
-  await expect(page.locator('#ply-badges')).toContainText('DSD→PCM');
+  await expect(page.locator('#ply-badges')).toContainText('已转换');
   await expect(page.locator('#ply-badges .codec-icon.pcm[title]')).toHaveCount(1);
   const tip = await page.locator('#ply-badges .codec-icon.pcm').first().getAttribute('title');
   expect(tip).toMatch(/96 kHz/);
   expect(tip).toMatch(/48 kHz/);
+  // 换算是速率证据，不是 DSD 证据：状态帧没有 dsd_rate，徽标就不能宣称 DSD→PCM。
+  expect(tip).toMatch(/原生解码器/);
+});
+
+test('只有状态帧给出 DSD 速率时换算徽标才自称 DSD→PCM', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed);
+  const st = hw.state(hw.primary());
+  Object.assign(st, { converted: true, source_rate: 2822400, output_rate: 88200, dsd_rate: 2822400 });
+  await tick(page, hw);
+  const pcm = page.locator('#ply-badges .codec-icon.pcm').first();
+  await expect(pcm).toContainText('DSD→PCM');
+  expect(await pcm.getAttribute('title')).toMatch(/DAC 未接受 DoP/);
+  // 同一帧去掉 dsd_rate 就落回通用文案：两条分支由服务端字段区分，不由前端猜格式。
+  st.dsd_rate = 0;
+  await tick(page, hw);
+  await expect(page.locator('#ply-badges .codec-icon.pcm').first()).toContainText('已转换');
 });
 
 test('buffer 水位只画终端自己的缓冲，量不出电平的输出直接不显示', async ({ page, request }) => {
