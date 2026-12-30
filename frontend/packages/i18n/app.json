@@ -13323,6 +13323,204 @@
         "The server never upgrades its own machine. Run the command on the host instead."
       ],
       "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioTitle",
+      "quoted": true,
+      "values": [
+        "随意听",
+        "隨意聽",
+        "Radio"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioOffTip",
+      "quoted": true,
+      "values": [
+        "开启随意听，服务端会自动续排曲目",
+        "開啟隨意聽，服務端會自動續排曲目",
+        "Turn on radio. The server keeps queueing tracks for you."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioOnTip",
+      "quoted": true,
+      "values": [
+        "关闭随意听，已排入的曲目保留",
+        "關閉隨意聽，已排入的曲目保留",
+        "Turn radio off. Tracks already queued stay in the queue."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStalledTip",
+      "quoted": true,
+      "values": [
+        "随意听暂时补不上曲目",
+        "隨意聽暫時補不上曲目",
+        "Radio has no more tracks to queue right now."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNeedDevice",
+      "quoted": true,
+      "values": [
+        "先选择播放设备",
+        "先選擇播放裝置",
+        "Pick a playback device first"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStartedToast",
+      "quoted": true,
+      "values": [
+        "随意听已开启，累计排入 {count} 首",
+        "隨意聽已開啟，累計排入 {count} 首",
+        "Radio on. {count} tracks queued so far."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStoppedToast",
+      "quoted": true,
+      "values": [
+        "随意听已关闭",
+        "隨意聽已關閉",
+        "Radio off"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyTitle",
+      "quoted": true,
+      "values": [
+        "为什么放这首",
+        "為什麼放這首",
+        "Why this track"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyGenre",
+      "quoted": true,
+      "values": [
+        "流派相近",
+        "流派相近",
+        "Similar genre"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyGenre2",
+      "quoted": true,
+      "values": [
+        "流派高度重合",
+        "流派高度重合",
+        "Same genre"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyUnheard",
+      "quoted": true,
+      "values": [
+        "从没听过",
+        "從未聽過",
+        "Never played"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyArtist",
+      "quoted": true,
+      "values": [
+        "同艺人",
+        "同藝人",
+        "Same artist"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyLoved",
+      "quoted": true,
+      "values": [
+        "常听完",
+        "常聽完",
+        "Usually finished"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyFav",
+      "quoted": true,
+      "values": [
+        "收藏过",
+        "收藏過",
+        "Favorited"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyAway",
+      "quoted": true,
+      "values": [
+        "久未听",
+        "久未聽",
+        "Long unheard"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPace",
+      "quoted": true,
+      "values": [
+        "时长相近",
+        "時長相近",
+        "Similar length"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyCooling",
+      "quoted": true,
+      "values": [
+        "刚播过仍排入",
+        "剛播過仍排入",
+        "Just played, still queued"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyLoose",
+      "quoted": true,
+      "values": [
+        "间隔已放宽",
+        "間隔已放寬",
+        "Spacing rules relaxed"
+      ],
+      "sep": ", "
     }
   ]
 }
