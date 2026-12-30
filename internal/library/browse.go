@@ -107,6 +107,15 @@ func init() {
 				h ^= uint64(s[i])
 				h *= 1099511628211
 			}
+			// Without this avalanche step the ordering is dominated by the bits the early
+			// bytes wrote: ids that share a prefix (path-derived, sequential) sort as a
+			// block, so a LIMIT over the lowest keys returns neighbours rather than a
+			// spread. The murmur3 finalizer mixes the trailing bytes into the high bits.
+			h ^= h >> 33
+			h *= 0xff51afd7ed558ccd
+			h ^= h >> 33
+			h *= 0xc4ceb9fe1a85ec53
+			h ^= h >> 33
 			return fmt.Sprintf("%016x", h)
 		},
 	}
