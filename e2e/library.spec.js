@@ -108,10 +108,10 @@ test('曲库首屏渲染岛骨架、面包屑标题与总数文案', async ({ pa
   for (const region of ['#lb-header', '#lb-body', '#lb-pages']) {
     await expect(page.locator(`.lb-browser > ${region}`)).toHaveCount(1);
   }
-  // 面包屑即标题：只有一段，当前段禁用。
+  // 面包屑即标题：只有一段，当前段是 aria-current 文本而非可点按钮（b4dc73f 起）。
   await expect(crumbs(page)).toHaveCount(1);
   await expect(currentCrumb(page)).toHaveText(CRUMBS.albums);
-  await expect(currentCrumb(page)).toBeDisabled();
+  await expect(currentCrumb(page)).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#lb-header .page-head > h1')).toHaveClass(/lb-title-crumbs/);
   await expect(page.locator('#lb-header nav.lb-crumbs')).toHaveAttribute('aria-label', '浏览路径');
   await expect(page.locator('#lb-total')).toHaveText('3 项 · 3 首曲目（批量操作包含全部页，仅选择可解码曲目）');
