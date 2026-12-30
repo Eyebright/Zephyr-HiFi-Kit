@@ -1227,6 +1227,7 @@ I18n.registerLocale("zh-TW", "app", {
     radioStalledTip: "隨意聽暫時補不上曲目",
     radioNeedDevice: "先選擇播放裝置",
     radioStartedToast: "隨意聽已開啟，累計排入 {count} 首",
+    radioStartedArmedToast: "隨意聽已開啟，手頭隊列播完後續排",
     radioStoppedToast: "隨意聽已關閉",
     radioWhyTitle: "為什麼放這首",
     radioWhyGenre: "流派相近",

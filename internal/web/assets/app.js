@@ -1500,19 +1500,19 @@ function paintModePopover(prefix, mode, enabled) {
     b.setAttribute("aria-checked", String(on));
   });
 }
-// 随意听是服务端在补队列，控制台只需一个开关：按下开、再按下关。电台态与选曲理由都挂在
-// 队列轮询自带的字段上（radio / reason），所以这个键不再另起一条每秒请求。
-function pbRadioShell(prefix = "pb") {
-  return `<button class="pb-eq-btn pb-radio-btn" id="${prefix}-radio-btn" data-act="pb-radio-toggle" aria-pressed="false" disabled title="${appH("radioTitle")}" aria-label="${appH("radioTitle")}">${icon("radio", 15)}</button>`;
+// 随意听是服务端在补队列，控件放在队列操作条里当开关：按下开、再按下关。电台态与选曲理由
+// 都挂在队列轮询自带的字段上（radio / reason），所以这颗键不另起一条每秒请求。
+function plyRadioShell(deviceKey) {
+  return `<button class="btn xs ghost ply-radio" id="ply-radio-toggle" data-act="ply-radio-toggle" data-id="${esc(deviceKey || "")}" aria-pressed="false" disabled title="${appH("radioTitle")}" aria-label="${appH("radioTitle")}">${icon("radio", 12)} ${appH("radioTitle")}</button>`;
 }
-function paintRadioBtn(prefix, deviceKey, enabled) {
-  const btn = $(`#${prefix}-radio-btn`);
+function paintRadioBtn(deviceKey, enabled) {
+  const btn = $("#ply-radio-toggle");
   if (!btn) return;
   const radio = (S.nodeQueue[deviceKey] || {}).radio || {};
   const on = !!radio.active;
   // 候选见底补不上曲目时只把键转琥珀：那句错误是服务端中文原文，直抄进界面会破多语。
   const stalled = on && !!(radio.session && radio.session.last_error);
-  btn.classList.toggle("on", on);
+  btn.classList.toggle("active", on);
   btn.classList.toggle("stale", stalled);
   btn.setAttribute("aria-pressed", String(on));
   btn.disabled = !enabled || PB.radioBusy === deviceKey;
@@ -1535,7 +1535,9 @@ async function radioToggle(deviceKey) {
       const active = p.playing || p.state === "paused";
       const r = await api("POST", `/nodes/${enc(target.id)}/radio/start`, { device_key: deviceKey, track_id: active ? p.track_id || "" : "" });
       if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
-      toast(appT("radioStartedToast", { count: Number(r && r.radio && r.radio.served) || 0 }), "ok");
+      const served = Number(r && r.radio && r.radio.served) || 0;
+      // 队列跑道还长时开启一首都不塞，回执 served 为 0：这时说「播完后续排」，别报「排入 0 首」。
+      toast(appT(served ? "radioStartedToast" : "radioStartedArmedToast", { count: served }), "ok");
     } else {
       await api("POST", `/nodes/${enc(target.id)}/radio/stop`, { device_key: deviceKey });
       if (S.nodeQueue[deviceKey]) delete S.nodeQueue[deviceKey].radio;
@@ -1828,7 +1830,6 @@ function playerBarShell() {
         ${volumePopoverHtml()}
         <button class="pb-eq-btn" id="pb-eq" data-act="pb-eq" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
         ${pbModeShell()}
-        ${pbRadioShell()}
         ${sleepPopoverHtml("pb", "")}
       </div>
     </div>
@@ -1992,7 +1993,6 @@ function paintPlayerBar() {
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
-  paintRadioBtn("pb", key, connected);
   paintBarEq(key);
   const mqa = !!(active && p.mqa), mqaSoft = !!(active && p.mqa_degraded), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = (mqa && !mqaSoft) || dop;
   const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
@@ -5200,11 +5200,8 @@ Object.assign(ACT, {
       if (wrap) wrap.classList.remove("busy");
     }
   },
-  // 随意听键与模式键同处辅助区，取焦点设备的口径也照搬 pb-mode-set。
-  "pb-radio-toggle": (ds, el) => {
-    const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
-    return busyAct(el, () => radioToggle(inConsole ? PLY.deviceKey : PB.deviceKey));
-  },
+  // 开关只活在队列操作条，设备键随行上的 data-id 走（与 ply-clear 同口径），PLY 只是兜底。
+  "ply-radio-toggle": (ds, el) => busyAct(el, () => radioToggle(ds.id || PLY.deviceKey)),
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
 

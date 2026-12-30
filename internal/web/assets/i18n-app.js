@@ -1229,6 +1229,7 @@ I18n.register("app", {
   "radioStalledTip": ["随意听暂时补不上曲目", "隨意聽暫時補不上曲目", "Radio has no more tracks to queue right now."],
   "radioNeedDevice": ["先选择播放设备", "先選擇播放裝置", "Pick a playback device first"],
   "radioStartedToast": ["随意听已开启，累计排入 {count} 首", "隨意聽已開啟，累計排入 {count} 首", "Radio on. {count} tracks queued so far."],
+  "radioStartedArmedToast": ["随意听已开启，手头队列播完后续排", "隨意聽已開啟，手頭隊列播完後續排", "Radio on. It queues more once this queue runs out."],
   "radioStoppedToast": ["随意听已关闭", "隨意聽已關閉", "Radio off"],
   "radioWhyTitle": ["为什么放这首", "為什麼放這首", "Why this track"],
   "radioWhyGenre": ["流派相近", "流派相近", "Similar genre"],
