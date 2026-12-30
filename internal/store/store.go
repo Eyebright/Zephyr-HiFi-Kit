@@ -158,6 +158,12 @@ func (s *Store) additiveMigrate() error {
 		// tracks: CUE-split virtual tracks reference a sample window in the image.
 		{"tracks", "cue_start", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "cue_end", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: convertible marks a file this build has no native decoder for but
+		// ffmpeg can turn into PCM, so the probe gave a sample rate and a channel count.
+		// It is a property of the format alone and never changes at runtime; decodable
+		// is the playable answer, and library.SyncConvertibleDecodable keeps it equal to
+		// "native or (ffmpeg present and convertible)" as the dependency comes and goes.
+		{"tracks", "convertible", "INTEGER NOT NULL DEFAULT 0"},
 		// tracks: album-view grouping is derived per release, not read from a file.
 		{"tracks", "compilation", "INTEGER NOT NULL DEFAULT 0"},
 		{"tracks", "album_group_artist", "TEXT NOT NULL DEFAULT ''"},

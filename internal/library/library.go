@@ -183,14 +183,19 @@ type Track struct {
 	TotalSamples     uint64 `json:"total_samples"`
 	DurationMS       int    `json:"duration_ms"`
 	Decodable        bool   `json:"decodable"`
-	MQA              bool   `json:"mqa"`
-	MQAChecked       bool   `json:"-"`
-	CueStart         uint64 `json:"cue_start,omitempty"`
-	CueEnd           uint64 `json:"cue_end,omitempty"`
-	Size             int64  `json:"size"`
-	MtimeNS          int64  `json:"mtime_ns"`
-	ScannedAt        int64  `json:"scanned_at"`
-	CoverHash        string `json:"cover_hash"`
+	// Convertible is the format half of "can this play": no native decoder in this
+	// build, but ffmpeg can turn it into PCM. Decodable is the derived answer, so it
+	// also needs ffmpeg to be installed, which is why the two are stored apart and
+	// reconciled at boot by SyncConvertibleDecodable. Internal, like MQAChecked.
+	Convertible bool   `json:"-"`
+	MQA         bool   `json:"mqa"`
+	MQAChecked  bool   `json:"-"`
+	CueStart    uint64 `json:"cue_start,omitempty"`
+	CueEnd      uint64 `json:"cue_end,omitempty"`
+	Size        int64  `json:"size"`
+	MtimeNS     int64  `json:"mtime_ns"`
+	ScannedAt   int64  `json:"scanned_at"`
+	CoverHash   string `json:"cover_hash"`
 	// DupOf is the id of the un-stamped twin when this row is a timestamped
 	// duplicate of it (see internal/library/copies.go). It rides on the wire only
 	// for the rows that carry one, so the console can badge a copy it shows after
@@ -1152,14 +1157,15 @@ func (s *Service) scanChangesLocked(ctx context.Context, id string, full bool) (
 func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO tracks
 		(id,source_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
-		 total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
+		 total_samples,duration_ms,decodable,convertible,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
 		 album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
 		 compilation,album_group_artist,album_group_kind)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET path=excluded.path,title=excluded.title,artist=excluded.artist,
 		album=excluded.album,codec=excluded.codec,container=excluded.container,rate=excluded.rate,
 		channels=excluded.channels,bits=excluded.bits,total_samples=excluded.total_samples,
-		bit_rate=excluded.bit_rate,duration_ms=excluded.duration_ms,decodable=excluded.decodable,mqa=excluded.mqa,
+		bit_rate=excluded.bit_rate,duration_ms=excluded.duration_ms,decodable=excluded.decodable,
+		convertible=excluded.convertible,mqa=excluded.mqa,
 		mqa_checked=excluded.mqa_checked,size=excluded.size,
 		scanned_at=excluded.scanned_at,cover_hash=excluded.cover_hash,genre=excluded.genre,
 		album_artist=excluded.album_artist,composer=excluded.composer,year=excluded.year,
@@ -1168,7 +1174,7 @@ func (s *Service) upsertTrack(ctx context.Context, tx *sql.Tx, t Track) error {
 		compilation=excluded.compilation,album_group_artist=excluded.album_group_artist,
 		album_group_kind=excluded.album_group_kind`,
 		t.ID, t.SourceID, t.Path, t.RelPath, t.Title, t.Artist, t.Album, t.Codec, t.Container,
-		t.Rate, t.Channels, t.Bits, t.BitRate, t.TotalSamples, t.DurationMS, boolInt(t.Decodable), boolInt(t.MQA), boolInt(t.MQAChecked), t.Size,
+		t.Rate, t.Channels, t.Bits, t.BitRate, t.TotalSamples, t.DurationMS, boolInt(t.Decodable), boolInt(t.Convertible), boolInt(t.MQA), boolInt(t.MQAChecked), t.Size,
 		t.ScannedAt, t.CoverHash, t.AddedAt, t.Genre, t.AlbumArtist, t.Composer,
 		t.Year, t.DiscNumber, t.TrackNumber, t.MtimeNS, t.CueStart, t.CueEnd,
 		boolInt(t.Compilation), t.AlbumGroupArtist, t.AlbumGroupKind)
@@ -1530,7 +1536,7 @@ func (s *Service) scanChanges(ctx context.Context, id string, full bool) (ScanRe
 			DiscNumber:  tags.DiscNumber, TrackNumber: tags.TrackNumber,
 			Codec: pr.Codec, Container: pr.Container, Rate: pr.Rate, Channels: pr.Channels,
 			Bits: pr.Bits, BitRate: pr.BitRate, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
-			Decodable: pr.Decodable, MQA: pr.MQA, MQAChecked: mqaChecked, Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), ScannedAt: now,
+			Decodable: playableAt(pr), Convertible: convertibleOf(pr), MQA: pr.MQA, MQAChecked: mqaChecked, Size: info.Size(), MtimeNS: info.ModTime().UnixNano(), ScannedAt: now,
 		})
 		batchChanged = append(batchChanged, changed[len(changed)-1])
 		if len(batchChanged) >= 400 {
@@ -2106,19 +2112,20 @@ func (s *Service) coverCreatedAt(hash string) time.Time {
 }
 
 const trackCols = `id,source_id,path,rel_path,title,artist,album,codec,container,rate,channels,bits,bit_rate,
-	total_samples,duration_ms,decodable,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
+	total_samples,duration_ms,decodable,convertible,mqa,mqa_checked,size,scanned_at,cover_hash,added_at,genre,
 	album_artist,composer,year,disc_number,track_number,mtime_ns,cue_start,cue_end,
 	compilation,album_group_artist,album_group_kind,dup_of`
 
 func scanTrack(row interface{ Scan(...any) error }) (Track, error) {
 	var t Track
-	var decodable, mqa, checked, compilation int
+	var decodable, convertible, mqa, checked, compilation int
 	err := row.Scan(&t.ID, &t.SourceID, &t.Path, &t.RelPath, &t.Title, &t.Artist, &t.Album,
 		&t.Codec, &t.Container, &t.Rate, &t.Channels, &t.Bits, &t.BitRate, &t.TotalSamples, &t.DurationMS,
-		&decodable, &mqa, &checked, &t.Size, &t.ScannedAt, &t.CoverHash, &t.AddedAt, &t.Genre,
+		&decodable, &convertible, &mqa, &checked, &t.Size, &t.ScannedAt, &t.CoverHash, &t.AddedAt, &t.Genre,
 		&t.AlbumArtist, &t.Composer, &t.Year, &t.DiscNumber, &t.TrackNumber, &t.MtimeNS, &t.CueStart, &t.CueEnd,
 		&compilation, &t.AlbumGroupArtist, &t.AlbumGroupKind, &t.DupOf)
 	t.Decodable = decodable == 1
+	t.Convertible = convertible == 1
 	t.MQA = mqa == 1
 	t.MQAChecked = checked == 1
 	t.Compilation = compilation == 1

@@ -404,7 +404,7 @@ func (s *Service) IndexLiveTracks(ctx context.Context, sourceID string, paths, d
 			Compilation: tags.Compilation, DiscNumber: tags.DiscNumber, TrackNumber: tags.TrackNumber,
 			Codec: pr.Codec, Container: pr.Container, Rate: pr.Rate, Channels: pr.Channels,
 			Bits: pr.Bits, BitRate: pr.BitRate, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
-			Decodable: pr.Decodable, Size: entry.Size, MtimeNS: mtime, ScannedAt: now,
+			Decodable: playableAt(pr), Convertible: convertibleOf(pr), Size: entry.Size, MtimeNS: mtime, ScannedAt: now,
 		}
 		resolver.apply(&t)
 		resolver.groupAlbums([]*Track{&t})

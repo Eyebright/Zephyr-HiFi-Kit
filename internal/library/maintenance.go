@@ -98,6 +98,7 @@ type backupTrack struct {
 	CueEnd           int64  `json:"cue_end,omitempty"`
 	DurationMS       int64  `json:"duration_ms"`
 	Decodable        bool   `json:"decodable"`
+	Convertible      bool   `json:"convertible,omitempty"`
 	Size             int64  `json:"size"`
 	MtimeNS          int64  `json:"mtime_ns,omitempty"`
 	ScannedAt        int64  `json:"scanned_at"`
@@ -279,10 +280,10 @@ func (s *Service) ExportLibrary(ctx context.Context) ([]byte, error) {
 	}); err != nil {
 		return nil, ErrLibraryMaintenance
 	}
-	query := `SELECT id,source_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,` + maintenanceOptional(trackCols, "compilation", "0") + `,` + maintenanceOptional(trackCols, "album_group_artist", "''") + `,` + maintenanceOptional(trackCols, "album_group_kind", "''") + `,added_at,codec,container,rate,channels,bits,` + maintenanceOptional(trackCols, "bit_rate", "0") + `,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
+	query := `SELECT id,source_id,path,rel_path,title,artist,album,` + maintenanceOptional(trackCols, "album_artist", "''") + `,` + maintenanceOptional(trackCols, "composer", "''") + `,` + maintenanceOptional(trackCols, "year", "0") + `,` + maintenanceOptional(trackCols, "disc_number", "0") + `,` + maintenanceOptional(trackCols, "track_number", "0") + `,genre,` + maintenanceOptional(trackCols, "compilation", "0") + `,` + maintenanceOptional(trackCols, "album_group_artist", "''") + `,` + maintenanceOptional(trackCols, "album_group_kind", "''") + `,added_at,codec,container,rate,channels,bits,` + maintenanceOptional(trackCols, "bit_rate", "0") + `,total_samples,duration_ms,decodable,size,` + maintenanceOptional(trackCols, "mtime_ns", "0") + `,` + maintenanceOptional(trackCols, "cue_start", "0") + `,` + maintenanceOptional(trackCols, "cue_end", "0") + `,` + maintenanceOptional(trackCols, "convertible", "0") + `,scanned_at,cover_hash FROM tracks ORDER BY id`
 	if err := backupReadRows(ctx, tx, query, func(r *sql.Rows) error {
 		var v backupTrack
-		if err := r.Scan(&v.ID, &v.SourceID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.Compilation, &v.AlbumGroupArtist, &v.AlbumGroupKind, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.BitRate, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.ScannedAt, &v.CoverHash); err != nil {
+		if err := r.Scan(&v.ID, &v.SourceID, &v.Path, &v.RelPath, &v.Title, &v.Artist, &v.Album, &v.AlbumArtist, &v.Composer, &v.Year, &v.DiscNumber, &v.TrackNumber, &v.Genre, &v.Compilation, &v.AlbumGroupArtist, &v.AlbumGroupKind, &v.AddedAt, &v.Codec, &v.Container, &v.Rate, &v.Channels, &v.Bits, &v.BitRate, &v.TotalSamples, &v.DurationMS, &v.Decodable, &v.Size, &v.MtimeNS, &v.CueStart, &v.CueEnd, &v.Convertible, &v.ScannedAt, &v.CoverHash); err != nil {
 			return err
 		}
 		return appendBackupRecord(&b.Tracks, v, &encodedBytes)
@@ -893,7 +894,7 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 			{"album_artist", v.AlbumArtist, v.AlbumArtist != ""}, {"composer", v.Composer, v.Composer != ""}, {"year", v.Year, v.Year != 0}, {"disc_number", v.DiscNumber, v.DiscNumber != 0}, {"track_number", v.TrackNumber, v.TrackNumber != 0},
 			{"compilation", v.Compilation, v.Compilation}, {"album_group_artist", v.AlbumGroupArtist, v.AlbumGroupArtist != ""}, {"album_group_kind", v.AlbumGroupKind, v.AlbumGroupKind != ""},
 			{"mtime_ns", v.MtimeNS, v.MtimeNS != 0}, {"cue_start", v.CueStart, v.CueStart != 0}, {"cue_end", v.CueEnd, v.CueEnd != 0},
-			{"bit_rate", v.BitRate, v.BitRate != 0},
+			{"bit_rate", v.BitRate, v.BitRate != 0}, {"convertible", v.Convertible, v.Convertible},
 		} {
 			if trackCols[field.name] {
 				cols += "," + field.name
@@ -949,6 +950,15 @@ func (s *Service) RestoreLibrary(ctx context.Context, data []byte) error {
 func (s *Service) rebuildSnapshotAfterSwap(ctx context.Context, what string) {
 	if err := s.RebuildTrackKeys(ctx); err != nil {
 		slog.Warn("rebuild track keys after "+what, "err", err)
+	}
+	// A restored index carries the decodable verdict the exporting server computed, which is a
+	// statement about that machine's ffmpeg. Reconciling here keeps the console honest on the
+	// server the backup landed on instead of waiting for its next start. A cleanup rewrites no
+	// playability, so the reconcile costs nothing there.
+	if n, err := s.SyncConvertibleDecodable(); err != nil {
+		slog.Warn("reconcile convertible tracks after "+what, "err", err)
+	} else if n > 0 && what == "restore" {
+		slog.Info("恢复后按本机 ffmpeg 可用性校正可播状态", "tracks", n)
 	}
 	s.refreshDupDirsAfter(ctx, what)
 }

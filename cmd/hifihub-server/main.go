@@ -68,12 +68,12 @@ func main() {
 	cfg := config.Load()
 	// ffmpeg 是安装期依赖（install.sh 会检测并自动补装，容器镜像内置，
 	// start.ps1 缺失时给出安装命令）。启动时把解析到的可执行文件记一笔，
-	// 缺失则点名警告：DSD→PCM 转换与网盘在线播放到时会明确报错，
-	// 但管理与原生 S16LE 播放不受影响，所以不阻断启动。
+	// 缺失则点名警告：DSD→PCM 转换、网盘在线播放与没有原生解码器的格式（MP3/OGG/AAC）
+	// 到时会明确报错，但管理与原生 S16LE 播放不受影响，所以不阻断启动。
 	if path, ok := decode.FFmpegExecutable(); ok {
 		slog.Info("ffmpeg ready", "path", path)
 	} else {
-		slog.Warn("未找到 ffmpeg：DSD→PCM 转换与网盘在线播放需要它。Linux：apt-get install -y ffmpeg；Windows：winget install Gyan.FFmpeg；或用 HIFIHUB_FFMPEG 指向可执行文件后重启服务端")
+		slog.Warn("未找到 ffmpeg：DSD→PCM 转换、网盘在线播放与 MP3/OGG/AAC 等格式播放需要它。Linux：apt-get install -y ffmpeg；Windows：winget install Gyan.FFmpeg；或用 HIFIHUB_FFMPEG 指向可执行文件后重启服务端")
 	}
 	if err := os.MkdirAll(cfg.ArtifactsDir, 0o755); err != nil {
 		logger.Error("create artifacts dir", "err", err)
@@ -450,6 +450,17 @@ func main() {
 	// start changes nothing. The library logs how many rows it converted.
 	if _, err := lib.MigrateAutoScanDefaults(); err != nil {
 		slog.Warn("音乐源自动扫描设置换算失败，旧数据按启用处理", "err", err)
+	}
+	// decodable is derived from two facts: the native decoder set stored per row, and
+	// whether this process can run ffmpeg. The first is only known at scan time, the
+	// second only at boot, so the index is reconciled here once before any scan or
+	// browse reads it. Rows indexed before the convertible column existed are rebuilt
+	// by the same statement, which is what makes an MP3 already on disk show up as
+	// playable without a full rescan.
+	if n, err := lib.SyncConvertibleDecodable(); err != nil {
+		slog.Warn("可转换曲目可播状态对账失败，界面按索引原样显示", "err", err)
+	} else if n > 0 {
+		slog.Info("已按 ffmpeg 可用性更新可播状态", "tracks", n)
 	}
 	go lib.AutoScanLoop(ctx)
 

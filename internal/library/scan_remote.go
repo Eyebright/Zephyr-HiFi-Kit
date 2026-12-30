@@ -236,7 +236,7 @@ func (s *Service) scanRemoteChanges(ctx context.Context, m Mount, full bool) (Sc
 			Compilation: tags.Compilation, DiscNumber: tags.DiscNumber, TrackNumber: tags.TrackNumber,
 			Codec: pr.Codec, Container: pr.Container, Rate: pr.Rate, Channels: pr.Channels,
 			Bits: pr.Bits, BitRate: pr.BitRate, TotalSamples: pr.TotalSamples, DurationMS: pr.DurationMS,
-			Decodable: pr.Decodable, Size: e.Size, MtimeNS: mtime, ScannedAt: now,
+			Decodable: playableAt(pr), Convertible: convertibleOf(pr), Size: e.Size, MtimeNS: mtime, ScannedAt: now,
 			// MQA stays unchecked: detecting it needs the first seconds of PCM, which
 			// over this link means downloading the track to learn one flag.
 		}
