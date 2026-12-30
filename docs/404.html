@@ -10,14 +10,14 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/style.css">
-<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/">
-<link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/zh.html">
+<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/zh-Hant.html">
+<link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/">
 <link rel="alternate" hreflang="en" href="https://zephyr.hk/en.html">
 <link rel="alternate" hreflang="x-default" href="https://zephyr.hk/">
 <script>
 (function(){
   var list=(navigator.languages&&navigator.languages.length)?navigator.languages:[navigator.language||""];
-  var pick="zh-Hant";
+  var pick="zh-CN";
   for(var i=0;i<list.length;i++){
     var tag=String(list[i]||"").toLowerCase();
     if(!tag) continue;
@@ -71,8 +71,8 @@ html[data-nf-lang="en"] .nf-in[lang="en"]{display:block}
     <h1>這個連結上沒有可交付的產物</h1>
     <p>你請求的路徑不在簽名倉庫的清單中。回到首頁，或直接到 GitHub Releases 取得最新安裝包。</p>
     <div class="nf-act">
-      <a class="btn gold" href="/">返回首頁</a>
-      <a class="btn ghost" href="/zh.html" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+      <a class="btn gold" href="/zh-Hant.html">返回首頁</a>
+      <a class="btn ghost" href="/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
       <a class="btn ghost" href="/en.html" hreflang="en" lang="en">English</a>
       <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">查看 Releases</a>
     </div>
@@ -88,8 +88,8 @@ html[data-nf-lang="en"] .nf-in[lang="en"]{display:block}
     <h1>这个链接上没有可交付的产物</h1>
     <p>你请求的路径不在签名仓库的清单中。回到首页，或直接到 GitHub Releases 获取最新安装包。</p>
     <div class="nf-act">
-      <a class="btn gold" href="/zh.html">返回首页</a>
-      <a class="btn ghost" href="/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+      <a class="btn gold" href="/">返回首页</a>
+      <a class="btn ghost" href="/zh-Hant.html" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
       <a class="btn ghost" href="/en.html" hreflang="en" lang="en">English</a>
       <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">查看 Releases</a>
     </div>
@@ -106,8 +106,8 @@ html[data-nf-lang="en"] .nf-in[lang="en"]{display:block}
     <p>The path you requested is not in the signed repository's manifest. Head back to the home page, or fetch the latest packages straight from GitHub Releases.</p>
     <div class="nf-act">
       <a class="btn gold" href="/en.html">Back to home</a>
-      <a class="btn ghost" href="/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
-      <a class="btn ghost" href="/zh.html" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+      <a class="btn ghost" href="/zh-Hant.html" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+      <a class="btn ghost" href="/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
       <a class="btn ghost" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">View Releases</a>
     </div>
     <p class="nf-note">Taking you back to the home page…</p>
@@ -116,11 +116,11 @@ html[data-nf-lang="en"] .nf-in[lang="en"]{display:block}
 <script>
 (function(){
   var pages={
-    "zh-Hant":{title:"404 · 找不到頁面 · Zephyr HiFi Kit · 和風HiFi音樂播放套件",home:"/"},
-    "zh-CN":{title:"404 · 页面不存在 · Zephyr HiFi Kit · 和风HiFi音乐播放套件",home:"/zh.html"},
+    "zh-Hant":{title:"404 · 找不到頁面 · Zephyr HiFi Kit · 和風HiFi音樂播放套件",home:"/zh-Hant.html"},
+    "zh-CN":{title:"404 · 页面不存在 · Zephyr HiFi Kit · 和风HiFi音乐播放套件",home:"/"},
     "en":{title:"404 · Page not found · Zephyr HiFi Kit",home:"/en.html"}
   };
-  var page=pages[window.__zfLang||"zh-Hant"]||pages["zh-Hant"];
+  var page=pages[window.__zfLang||"zh-CN"]||pages["zh-CN"];
   document.title=page.title;
   if(document.contentType==="text/html"){
     setTimeout(function(){ if(!document.hidden) location.replace(page.home); },2200);

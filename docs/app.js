@@ -13,7 +13,7 @@
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   /* ─────────── language ─────────── */
-  // index.html is zh-Hant (the landing page), zh.html is zh-CN, en.html is English.
+  // index.html is zh-CN (the landing page), zh-Hant.html is zh-Hant, en.html is English.
   var LANG_ATTR = (document.documentElement.lang || "").toLowerCase();
   var LANG = /^en/.test(LANG_ATTR) ? "en" : /hant|tw|hk/.test(LANG_ATTR) ? "tw" : /^zh/.test(LANG_ATTR) ? "cn" : "en";
   // tw falls back to the simplified copy so a missing variant can never blank out a string.
@@ -1122,7 +1122,7 @@
     var btn = $(".copy", box), pre = $("pre", box);
     if (!btn || !pre) return;
     btn.addEventListener("click", function () {
-      var txt = pre.textContent;
+      var txt = pre.textContent.trim();
       var isText = box.hasAttribute("data-copy-text");
       var done = function () {
         btn.textContent = T("Copied", "已复制", "已複製"); btn.classList.add("ok");
@@ -1147,6 +1147,21 @@
     try { document.execCommand("copy"); done(); } catch (e) { toast(T("Copy failed, please select the command manually", "复制失败，请手动选择命令", "複製失敗，請手動選擇命令"), "err"); }
     ta.remove();
   }
+  /* ─────────── image fallback ─────────── */
+  function imgPlaceholder(img) {
+    if (img.dataset.fb) return;
+    img.dataset.fb = "1";
+    var label = T("Image unavailable", "图片加载失败", "圖片載入失敗");
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1018"><rect width="1400" height="1018" fill="#141a24"/><text x="700" y="509" fill="#8a94a6" font-family="sans-serif" font-size="44" text-anchor="middle" dominant-baseline="middle">' + label + "</text></svg>";
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+  document.addEventListener("error", function (e) {
+    var t = e.target;
+    if (t && t.tagName === "IMG" && t.closest(".shot, .hero-peek")) imgPlaceholder(t);
+  }, true);
+  $$(".shot img, .hero-peek img").forEach(function (img) {
+    if (img.complete && img.naturalWidth === 0) imgPlaceholder(img);
+  });
   /* Language switch keeps the current section across the two pages. */
   $$("[data-lang-switch]").forEach(function (a) {
     a.addEventListener("click", function () {

@@ -1,6 +1,6 @@
 "use strict";
 
-// Marketing-site guard: the landing page is Traditional Chinese, the three language
+// Marketing-site guard: the landing page is Simplified Chinese, the three language
 // pages cross-reference each other, and the per-language background music is a synthesised
 // piano score with no audio payload anywhere in the tree. Everything here is static analysis of docs/.
 const test = require("node:test");
@@ -11,11 +11,11 @@ const path = require("node:path");
 
 const docs = path.join(__dirname, "..", "..", "docs");
 const read = f => fs.readFileSync(path.join(docs, f), "utf8");
-const PAGES = { "index.html": "zh-Hant", "zh.html": "zh-CN", "en.html": "en" };
-const URLS = { "index.html": "https://zephyr.hk/", "zh.html": "https://zephyr.hk/zh.html", "en.html": "https://zephyr.hk/en.html" };
+const PAGES = { "index.html": "zh-CN", "zh-Hant.html": "zh-Hant", "en.html": "en" };
+const URLS = { "index.html": "https://zephyr.hk/", "zh-Hant.html": "https://zephyr.hk/zh-Hant.html", "en.html": "https://zephyr.hk/en.html" };
 const ALTERNATES = [
-  ["zh-Hant", "https://zephyr.hk/"],
-  ["zh-CN", "https://zephyr.hk/zh.html"],
+  ["zh-Hant", "https://zephyr.hk/zh-Hant.html"],
+  ["zh-CN", "https://zephyr.hk/"],
   ["en", "https://zephyr.hk/en.html"],
   ["x-default", "https://zephyr.hk/"]
 ].map(([code, href]) => '<link rel="alternate" hreflang="' + code + '" href="' + href + '">').join("\n");
@@ -26,21 +26,21 @@ const MUST_NOT_APPEAR = ["风", "乐", "设", "时", "术", "显", "图", "数",
   "网", "络", "务", "门", "闭", "长", "间", "问", "题", "实", "让", "说", "语", "请", "关", "飞", "马",
   "高", "从", "个", "么", "儿", "几", "为", "后", "里", "签"];
 
-test("the landing page is the Traditional Chinese one", () => {
+test("the landing page is the Simplified Chinese one", () => {
   const html = read("index.html");
-  assert.match(html, /^<html lang="zh-Hant">/m, "index.html must announce zh-Hant");
+  assert.match(html, /^<html lang="zh-CN">/m, "index.html must announce zh-CN");
   assert.equal(html.indexOf('<link rel="canonical" href="https://zephyr.hk/">') > 0, true, "index.html is the canonical root");
-  assert.match(html, /<meta property="og:locale" content="zh_TW">/);
-  assert.match(html, /"inLanguage": "zh-Hant"/);
+  assert.match(html, /<meta property="og:locale" content="zh_CN">/);
+  assert.match(html, /"inLanguage": "zh-CN"/);
   const en = read("en.html");
   assert.match(en, /^<html lang="en">/m, "English lives on en.html now");
   assert.equal(fs.existsSync(path.join(docs, "bgm.js")), false, "the standalone bgm script merged into app.js");
 });
 
 test("the zh-Hant page carries no simplified-only glyph", () => {
-  const html = read("index.html");
+  const html = read("zh-Hant.html");
   const hits = MUST_NOT_APPEAR.filter(ch => html.includes(ch));
-  assert.deepEqual(hits, [], "simplified residue in index.html: " + hits.join(""));
+  assert.deepEqual(hits, [], "simplified residue in zh-Hant.html: " + hits.join(""));
 });
 
 test("every language page declares the same alternate set", () => {
@@ -77,13 +77,17 @@ test("the language switch offers exactly the other two languages", () => {
 
 test("the 404 page and the sitemap cover all three languages", () => {
   const nf = read("404.html");
-  for (const href of ["/", "/zh.html", "/en.html"]) {
+  for (const href of ["/", "/zh-Hant.html", "/en.html"]) {
     assert.ok(nf.includes('href="' + href + '"'), "404 links " + href);
   }
   assert.ok(nf.includes(ALTERNATES), "404 carries the hreflang set");
   const sm = read("sitemap.xml");
   for (const url of Object.values(URLS)) assert.ok(sm.includes("<loc>" + url + "</loc>"), "sitemap lists " + url);
   assert.equal((sm.match(/<url>/g) || []).length, 3, "sitemap has exactly three pages");
+  // The legacy zh.html URL stays alive as a redirect stub so old bookmarks land on the simplified root.
+  const stub = read("zh.html");
+  assert.ok(stub.includes('http-equiv="refresh" content="0; url=./"'), "legacy zh.html redirects to the simplified landing");
+  assert.ok(stub.includes('<link rel="canonical" href="https://zephyr.hk/">'), "stub canonical points at the root");
 });
 
 test("background music is one synthesised piano track per page language, with no audio files", () => {
@@ -205,21 +209,21 @@ test("site copy resolves through the three-way translator", () => {
 });
 
 test("P1 copy governance: zh-CN vocabulary fence, first-mention glosses, share blurbs", () => {
-  const tw = read("index.html"), cn = read("zh.html");
+  const tw = read("zh-Hant.html"), cn = read("index.html");
   // The Simplified Chinese page must stay on mainland vocabulary end to end.
   for (const w of ["喇叭", "裝置", "佇列", "取樣", "位元完美", "位完美", "每台装置"]) {
-    assert.equal(cn.includes(w), false, "zh.html must not carry " + w);
+    assert.equal(cn.includes(w), false, "index.html must not carry " + w);
   }
-  assert.ok(cn.includes("比特完美"), "zh.html standardises on 比特完美");
-  // And the Traditional landing page must not pick up the Simplified coinages.
+  assert.ok(cn.includes("比特完美"), "index.html standardises on 比特完美");
+  // And the Traditional page must not pick up the Simplified coinages.
   for (const w of ["音箱", "队列", "采样率", "比特完美", "主屏幕", "每台装置", "设备直接"]) {
-    assert.equal(tw.includes(w), false, "index.html must not carry " + w);
+    assert.equal(tw.includes(w), false, "zh-Hant.html must not carry " + w);
   }
-  assert.ok(tw.includes("位元完美") && tw.includes("主螢幕"), "index.html keeps 位元完美 / 主螢幕");
+  assert.ok(tw.includes("位元完美") && tw.includes("主螢幕"), "zh-Hant.html keeps 位元完美 / 主螢幕");
   // First visible mention of each acronym carries a plain-language gloss, per page language.
   const GLOSSES = {
-    "index.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 協議（", "DAC（"],
-    "zh.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 协议（", "DAC（"],
+    "zh-Hant.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 協議（", "DAC（"],
+    "index.html": ["DoP（", "MQA（", "AAudio（", "SRC（", "mDNS（", "ZAT 协议（", "DAC（"],
     "en.html": ["DoP (", "MQA (", "AAudio (", "SRC (", "mDNS (", "ZAT protocol (", "DAC ("]
   };
   for (const [file, glosses] of Object.entries(GLOSSES)) {

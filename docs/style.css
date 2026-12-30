@@ -366,6 +366,7 @@ html.js .rv.in{opacity:1;transform:none}
 .ctl{display:flex;flex-direction:column;gap:7px}
 .ctl label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
 .ctl output{font-family:var(--mono);font-size:11.5px;color:var(--gold);background:rgba(var(--amber-rgb),.09);border:1px solid rgba(var(--amber-rgb),.2);padding:1px 8px;border-radius:6px;min-width:46px;text-align:center}
+.ctl-h{display:block;font-size:10.5px;line-height:1.45;color:var(--faint);margin-top:-3px}
 input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;cursor:pointer;margin:0}
 input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:4px;background:linear-gradient(90deg,var(--amber) var(--fill,50%),var(--soft) var(--fill,50%));border:1px solid var(--line)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:15px;height:15px;border-radius:50%;margin-top:-6px;
@@ -504,6 +505,11 @@ select:focus{border-color:var(--amber);outline:none}
 .fq-i::before{left:0;top:7px;width:16px;height:2px}
 .fq-i::after{left:7px;top:0;width:2px;height:16px}
 .faq details[open] .fq-i::after{transform:rotate(90deg) scaleX(0)}
+.faq-nav{display:flex;flex-wrap:wrap;gap:8px;margin:-20px 0 26px}
+.faq-nav a{font-size:12.5px;padding:7px 14px;border-radius:18px;border:1px solid var(--line);color:var(--muted);background:rgba(var(--hl-rgb),.03);transition:color .2s,border-color .2s}
+.faq-nav a:hover{border-color:var(--amber);color:var(--gold)}
+.faq-g{font-family:var(--mono);font-size:12.5px;letter-spacing:.14em;color:var(--amber);margin:20px 0 2px;scroll-margin-top:calc(var(--nav-h) + 14px)}
+.faq-g:first-child{margin-top:0}
 .fq-b{padding:0 20px 18px;color:var(--muted);font-size:13.8px;animation:fqIn .3s var(--ease)}
 @keyframes fqIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 
@@ -592,6 +598,12 @@ select:focus{border-color:var(--amber);outline:none}
   .demo-detail{position:static;width:auto;margin-top:0;animation:none}
   .demo-detail[hidden]{display:none}
   .ds-canvas-wrap{height:360px}
+}
+/* ── compact nav: nine anchors fit only with tighter padding and without the docs/download duplicates ── */
+@media (max-width:1240px){
+  .links a{padding:8px 9px}
+  .links a[href*="INSTALL.md"]{display:none}
+  .nav-act .btn{display:none}
 }
 /* ── mobile hotfix: keep the nav right cluster (lang + burger) inside the viewport ── */
 @media (max-width:768px){
@@ -702,3 +714,17 @@ select:focus{border-color:var(--amber);outline:none}
 .theme-ic{display:none}
 [data-theme-pref="auto"] .theme-ic-auto,[data-theme-pref="light"] .theme-ic-light,[data-theme-pref="dark"] .theme-ic-dark{display:inline-block}
 .nav-act .theme-toggle{cursor:pointer;font:inherit;vertical-align:middle;padding:7px 10px}
+
+/* ── mobile spec cards: stack label over value instead of a squeezed two-column table ── */
+@media (max-width:520px){
+  .spec-t,.spec-t tbody,.spec-t tr,.spec-t th,.spec-t td{display:block;width:auto}
+  .spec-t tr{padding:12px 0}
+  .spec-t th,.spec-grid.one .spec-t th{width:auto;white-space:normal;padding:0 0 4px;color:var(--amber);font-size:11.5px;letter-spacing:.06em}
+  .spec-t td{padding:0}
+}
+/* ── touch devices: taller slider track hit area and a bigger thumb ── */
+@media (pointer:coarse){
+  input[type=range]{height:32px}
+  input[type=range]::-webkit-slider-thumb{width:22px;height:22px;margin-top:-9.5px}
+  input[type=range]::-moz-range-thumb{width:20px;height:20px}
+}

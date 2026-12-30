@@ -12,8 +12,8 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#07090d">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f4ef">
 <link rel="canonical" href="https://zephyr.hk/en.html">
-<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/">
-<link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/zh.html">
+<link rel="alternate" hreflang="zh-Hant" href="https://zephyr.hk/zh-Hant.html">
+<link rel="alternate" hreflang="zh-CN" href="https://zephyr.hk/">
 <link rel="alternate" hreflang="en" href="https://zephyr.hk/en.html">
 <link rel="alternate" hreflang="x-default" href="https://zephyr.hk/">
 <meta property="og:type" content="website">
@@ -34,7 +34,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=1.23-5">
+<link rel="stylesheet" href="style.css?v=1.23-7">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -126,8 +126,11 @@
     <nav class="links" id="nav-links" aria-label="Page navigation">
       <a href="#check" data-spy="check">Self-check</a>
       <a href="#features" data-spy="features">Features</a>
+      <a href="#start" data-spy="start">Setup</a>
       <a href="#demo" data-spy="demo">Demo</a>
+      <a href="#specs" data-spy="specs">Specs</a>
       <a href="#install" data-spy="install">Install</a>
+      <a href="#faq" data-spy="faq">FAQ</a>
       <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Docs</a>
       <a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub</a>
       <a class="links-dl" href="#install">Download v1.23</a>
@@ -135,8 +138,8 @@
     <div class="nav-act">
       <button class="lang-switch theme-toggle" id="theme-toggle" type="button" aria-label="Appearance theme" title="Appearance theme"><svg class="ic theme-ic theme-ic-auto" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg><svg class="ic theme-ic theme-ic-light" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="ic theme-ic theme-ic-dark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
 
-      <a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
-      <a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
+      <a class="lang-switch" href="zh-Hant.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a>
+      <a class="lang-switch" href="index.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a>
       <a class="btn gold sm" href="#install">Download v1.23</a>
       <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
     </div>
@@ -166,6 +169,7 @@
       <li>mDNS discovery</li>
       <li>Signed self-update</li>
       <li>Single Go binary</li>
+      <li><b class="hl">3 free</b> terminal seats</li>
       <li class="stars" id="gh-stars" hidden>GitHub ★ <b id="gh-stars-n">—</b></li>
     </ul>
     <div class="hero-meta rv" style="--d:420ms">Version v1.23 <span>·</span> Platforms Linux / Windows / Android / DLNA / AirPlay <span>·</span> License AGPL-3.0</div>
@@ -379,19 +383,19 @@
           <div class="demo-ctrl" id="demo-ctrl" aria-label="Fleet parameter console">
             <div class="dc-h"><span class="dc-t">CONTROL DECK</span><span class="dc-sub">13 live parameters</span></div>
             <div class="dc-body">
-              <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"></div>
-              <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"></div>
-              <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"></div>
-              <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"></div>
-              <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"></div>
-              <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"></div>
-              <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"></div>
-              <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"></div>
-              <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"></div>
-              <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"></div>
-              <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div></div>
-              <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select></div>
-              <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select></div>
+              <div class="ctl"><label for="c-count">Terminals <output id="o-count">18</output></label><input type="range" id="c-count" min="4" max="48" step="1" value="18"><small class="ctl-h">How many terminals in the simulated fleet</small></div>
+              <div class="ctl"><label for="c-seats">Licensed seats <output id="o-seats">16</output></label><input type="range" id="c-seats" min="4" max="48" step="1" value="16"><small class="ctl-h">Seats the licence allows online at once</small></div>
+              <div class="ctl"><label for="c-play">Playing share <output id="o-play">35%</output></label><input type="range" id="c-play" min="0" max="100" step="1" value="35"><small class="ctl-h">Share of terminals currently playing</small></div>
+              <div class="ctl"><label for="c-hb">Heartbeat interval <output id="o-hb">15s</output></label><input type="range" id="c-hb" min="5" max="60" step="1" value="15"><small class="ctl-h">How often each terminal reports in</small></div>
+              <div class="ctl"><label for="c-speed">Telemetry rate <output id="o-speed">1.0×</output></label><input type="range" id="c-speed" min="20" max="300" step="5" value="100"><small class="ctl-h">Pace of status updates and animation</small></div>
+              <div class="ctl"><label for="c-off">Offline threshold <output id="o-off">45s</output></label><input type="range" id="c-off" min="15" max="180" step="5" value="45"><small class="ctl-h">Silence longer than this marks a terminal offline</small></div>
+              <div class="ctl"><label for="c-glow">Glow intensity <output id="o-glow">60</output></label><input type="range" id="c-glow" min="0" max="100" step="1" value="60"><small class="ctl-h">Brightness of the node glow</small></div>
+              <div class="ctl"><label for="c-size">Node size <output id="o-size">1.0×</output></label><input type="range" id="c-size" min="60" max="180" step="5" value="100"><small class="ctl-h">Size of each terminal dot</small></div>
+              <div class="ctl"><label for="c-orbit">Orbit spread <output id="o-orbit">50</output></label><input type="range" id="c-orbit" min="0" max="100" step="1" value="50"><small class="ctl-h">How far nodes spread from the centre</small></div>
+              <div class="ctl"><label for="c-links">Links <output id="o-links">On</output></label><input type="range" id="c-links" min="0" max="1" step="1" value="1"><small class="ctl-h">Draw server-to-terminal links</small></div>
+              <div class="ctl stepper"><label id="l-rings">Rollout rings</label><div class="stp"><button type="button" id="ring-dec" aria-label="Remove a rollout ring">−</button><output id="o-rings">3</output><button type="button" id="ring-inc" aria-label="Add a rollout ring">+</button></div><small class="ctl-h">Canary rings an upgrade rolls through, small first</small></div>
+              <div class="ctl"><label for="c-mode">Signing mode</label><select id="c-mode"><option value="enforce" selected>enforce · signatures required</option><option value="dev">dev · skip verification</option></select><small class="ctl-h">enforce rejects unsigned packages; dev is for debugging</small></div>
+              <div class="ctl"><label for="c-theme">Signal palette</label><select id="c-theme"><option value="amber" selected>Amber · tube glow</option><option value="cyan">Signal cyan · cool chain</option><option value="magenta">Magenta · mastering room</option><option value="green">Acid green · monitor desk</option></select><small class="ctl-h">Recolour the status lights</small></div>
               <div class="ctl toggles">
                 <label class="sw sm"><input type="checkbox" id="c-playgate" checked><span class="sw-t"></span><span class="sw-l">Playback gate</span></label>
                 <label class="sw sm"><input type="checkbox" id="c-grid"><span class="sw-t"></span><span class="sw-l">Reference grid</span></label>
@@ -529,9 +533,9 @@
           <span class="pill">one command works too</span>
         </div>
         <div class="dl-stack">
-          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.23/Zephyr-HiFi-Kit-server-1.20.tar.gz">
+          <a class="dl-item" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.23/Zephyr-HiFi-Kit-server-1.23.tar.gz">
             <span class="dl-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg></span>
-            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.20.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
+            <span class="dl-txt"><b>Zephyr-HiFi-Kit-server-1.23.tar.gz</b><i>Multi-arch Linux management bundle: server + admin terminal debs for 3 arches + installer</i></span>
             <span class="dl-go">Download</span>
           </a>
           <div class="dl-sub">
@@ -612,22 +616,30 @@
       <span class="kicker">FAQ</span>
       <h2>Frequently asked</h2>
     </header>
+    <nav class="faq-nav rv" aria-label="FAQ categories">
+      <a href="#faq-install">Install &amp; deploy</a><a href="#faq-audio">Sound quality</a><a href="#faq-library">Library</a><a href="#faq-license">Terminals &amp; licensing</a><a href="#faq-trouble">Troubleshooting</a>
+    </nav>
     <div class="faq" id="faq-list">
+      <h3 class="faq-g" id="faq-install">Install &amp; deploy</h3>
       <details class="rv"><summary>Does the server need internet access?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. Signature checks only need public keys, and the master key and licenses can all be minted offline. Installers and update manifests can point at an intranet mirror (<code>HIFIHUB_UPDATE_MANIFEST</code>), so the whole chain closes inside an isolated LAN. Terminal installers pull packages from the server's <code>/dl/</code> path and never touch the public internet.</p></div></details>
-      <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p><details class="dev"><summary>Technical detail · full format matrix and limits</summary><p>DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support.</p></details></div></details>
-      <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
-      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 11+ installs the stream endpoint APK from GitHub Releases; dual-handshake discovery surfaces it in the console for a one-click claim, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
-      <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
-      <details class="rv"><summary>Upgraded from 0.4.x and the self-update went silent?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.23 manually once and the signed self-update channel resumes; library and settings are untouched.</p></div></details>
-      <details class="rv"><summary>Windows reports the update as failed?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows ships no background self-update service yet, so the notice is expected. Download setup.exe or the ZIP again from the download section and install over the top — your data stays.</p></div></details>
       <details class="rv"><summary>Settings and library gone after the NAS container restarts?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The image carries no persistent layer — mount the server's data directory onto host storage (volume / bind mount). Compose examples live in <code>packaging/docker/</code>; see INSTALL.md section 8.</p></div></details>
       <details class="rv"><summary>The console won't open from other rooms?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Create the admin account on the server itself at <code>http://localhost:8080/</code> first; other devices use the LAN address, e.g. <code>http://192.168.1.20:8080/</code> — localhost only resolves on the host.</p></div></details>
-      <details class="rv"><summary>Freshly copied music isn't showing up?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Confirm in the console that the source path is readable and listed for scanning; the first pass indexes the whole library, later scans are incremental. For big network shares, copying locally first is recommended.</p></div></details>
-      <details class="rv"><summary>The terminal can't find the server?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Make sure both devices are on the same subnet. When switches or APs isolate multicast, mDNS discovery fails and the terminal falls back to subnet scanning with signed probing; if it still can't connect, enter the server address manually and pair with the one-time token from the console.</p></div></details>
-      <details class="rv"><summary>How do I verify nothing was resampled?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The console's full-chain status labels every sampling and bit-handling stage, and any conversion (plug fallback, downmix) is visible. FLAC and 16/24-bit integer WAV stay bit-identical from decode through ALSA / AAudio output.</p></div></details>
       <details class="rv"><summary>What's the difference between dev and enforce?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Production runs enforce: unverified artifacts hard-fail and the current state is kept. dev skips signature checks for local debugging only. The CONTROL DECK demo lets you flip between them and watch the behaviour.</p></div></details>
-      <details class="rv"><summary>Can a failed upgrade break the deployment?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. The update chain verifies the signature, then parses, then checks SHA256 after download; any failed step keeps the current state and can be retried. Terminal versions converge batch by batch per the compatibility matrix — never half-migrated.</p></div></details>
+      <h3 class="faq-g" id="faq-audio">Sound quality</h3>
+      <details class="rv"><summary>Which audio files are supported? Is it bit-perfect?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>FLAC and 16/24-bit integer WAV decode natively on the server and play out bit-perfect; any conversion (plugin fallback, downmix) is disclosed end-to-end in the console.</p><details class="dev"><summary>Technical detail · full format matrix and limits</summary><p>DSF/DFF are packaged over DoP (stereo, up to roughly DSD256); MQA and MQA-CD are detected and passed through bit-perfect for the DAC to unfold; MP3 / AAC / ALAC / OGG / OPUS are catalogued as usual and streamed file-intact whenever the DLNA device declares support.</p></details></div></details>
+      <details class="rv"><summary>How do I verify nothing was resampled?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The console's full-chain status labels every sampling and bit-handling stage, and any conversion (plug fallback, downmix) is visible. FLAC and 16/24-bit integer WAV stay bit-identical from decode through ALSA / AAudio output.</p></div></details>
+      <h3 class="faq-g" id="faq-library">Library</h3>
+      <details class="rv"><summary>Can different rooms play different songs?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. Every playback device owns its queue, play mode and volume while sharing one library, favorites and listening stats; an idle device starts playing the moment something is queued. The server performs no cross-terminal clock sync, so this is not a synchronised multi-room system — for one soundstage across the whole house, pick speakers with built-in sync.</p></div></details>
+      <details class="rv"><summary>Freshly copied music isn't showing up?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Confirm in the console that the source path is readable and listed for scanning; the first pass indexes the whole library, later scans are incremental. For big network shares, copying locally first is recommended.</p></div></details>
+      <h3 class="faq-g" id="faq-license">Terminals &amp; licensing</h3>
+      <details class="rv"><summary>Is it paid? How does licensing work?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>The software is free and open source under GNU AGPL-3.0. The server ships with 3 terminal licenses; beyond that a private issuer can mint extra licenses offline, and the server only verifies signatures and tallies seat usage. Terminals never need to purchase their own credential.</p></div></details>
+      <details class="rv"><summary>How do phones and tablets fit in?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Any arm64 / armv7 device on Android 11+ installs the stream endpoint APK from GitHub Releases; dual-handshake discovery surfaces it in the console for a one-click claim, playing bit-perfect through AAudio. The console itself is a PWA, so a phone browser can add it to the home screen as well.</p></div></details>
       <details class="rv"><summary>Only DLNA / AirPlay speakers, no PC for a terminal — still usable?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Yes. DLNA renderers connect through the server acting as control point, each with its own queue and volume; AirPlay speakers go through the <code>cliairplay</code> bridge on the Linux server (44.1 kHz / 16-bit). Onboarding and per-device toggles all live in the console's Audio devices page.</p></div></details>
+      <h3 class="faq-g" id="faq-trouble">Troubleshooting</h3>
+      <details class="rv"><summary>Upgraded from 0.4.x and the self-update went silent?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Early updaters had the old package name baked in and can't see new releases — a known issue. Install v1.23 manually once and the signed self-update channel resumes; library and settings are untouched.</p></div></details>
+      <details class="rv"><summary>Windows reports the update as failed?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Windows ships no background self-update service yet, so the notice is expected. Download setup.exe or the ZIP again from the download section and install over the top — your data stays.</p></div></details>
+      <details class="rv"><summary>The terminal can't find the server?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>Make sure both devices are on the same subnet. When switches or APs isolate multicast, mDNS discovery fails and the terminal falls back to subnet scanning with signed probing; if it still can't connect, enter the server address manually and pair with the one-time token from the console.</p></div></details>
+      <details class="rv"><summary>Can a failed upgrade break the deployment?<span class="fq-i" aria-hidden="true"></span></summary><div class="fq-b"><p>No. The update chain verifies the signature, then parses, then checks SHA256 after download; any failed step keeps the current state and can be retried. Terminal versions converge batch by batch per the compatibility matrix — never half-migrated.</p></div></details>
     </div>
   </div>
 </section>
@@ -640,7 +652,7 @@
       <h2>Let music <span class="grad-warm">follow your heart</span></h2>
       <p>Install the server with one command; every terminal joins with one more. Release status follows the automated checks on v1.20.</p>
       <div class="cta-btns">
-        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.23/Zephyr-HiFi-Kit-server-1.20.tar.gz">Download v1.23</a>
+        <a class="btn gold lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.23/Zephyr-HiFi-Kit-server-1.23.tar.gz">Download v1.23</a>
         <a class="btn line lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">View source</a>
         <a class="btn ghost lg" href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">Deploy guide</a>
       </div>
@@ -676,7 +688,7 @@
         <div class="foot-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
       <div class="foot-col"><h4>Product</h4><a href="#check">30-second check</a><a href="#features">At a glance</a><a href="#start">Three steps</a><a href="#demo">Real interface</a><a href="#specs">Specs</a></div>
-      <div class="foot-col"><h4>Resources</h4><a href="#install">Downloads &amp; deployment</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="index.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a><a class="lang-switch" href="zh.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a></div>
+      <div class="foot-col"><h4>Resources</h4><a href="#install">Downloads &amp; deployment</a><a href="#faq">FAQ</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/INSTALL.md" target="_blank" rel="noopener">INSTALL.md</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/releases" target="_blank" rel="noopener">All releases</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a><a class="lang-switch" href="zh-Hant.html" hreflang="zh-Hant" lang="zh-Hant" data-lang-switch title="Switch to Traditional Chinese">繁</a><a class="lang-switch" href="index.html" hreflang="zh-CN" lang="zh-CN" data-lang-switch title="Switch to Simplified Chinese">简</a></div>
       <div class="foot-col"><h4>Contact</h4><a href="mailto:services@zephyr.hk">services@zephyr.hk</a><a href="https://www.zephyr.hk" target="_blank" rel="noopener">www.zephyr.hk</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/Eyebright/Zephyr-HiFi-Kit/issues" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
     <div class="foot-bar">
@@ -696,6 +708,6 @@
 <div class="toast-root" id="toast-root" aria-live="polite"></div>
 
 <script src="bgm/config.js"></script>
-<script src="app.js?v=1.23-5"></script>
+<script src="app.js?v=1.23-7"></script>
 </body>
 </html>
