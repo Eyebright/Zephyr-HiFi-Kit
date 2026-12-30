@@ -128,6 +128,7 @@ const ICONS = {
   modeLoopAll: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>',
   modeLoopOne: '<path d="M17 2l3 3-3 3"/><path d="M3 10V9a4 4 0 014-4h13"/><path d="M7 22l-3-3 3-3"/><path d="M21 14v1a4 4 0 01-4 4H4"/><path d="M12 11v4"/><path d="M11 12h1"/>',
   modeShuffle: '<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
+  radio: '<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 010 8.4M7.8 16.2a6 6 0 010-8.4M18.6 5.4a10 10 0 010 13.2M5.4 18.6a10 10 0 010-13.2"/>',
   mqa: '<path d="M3 12h3l2-6 4 12 2-6h7"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   listView: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -1499,14 +1500,80 @@ function paintModePopover(prefix, mode, enabled) {
     b.setAttribute("aria-checked", String(on));
   });
 }
+// 随意听是服务端在补队列，控制台只需一个开关：按下开、再按下关。电台态与选曲理由都挂在
+// 队列轮询自带的字段上（radio / reason），所以这个键不再另起一条每秒请求。
+function pbRadioShell(prefix = "pb") {
+  return `<button class="pb-eq-btn pb-radio-btn" id="${prefix}-radio-btn" data-act="pb-radio-toggle" aria-pressed="false" disabled title="${appH("radioTitle")}" aria-label="${appH("radioTitle")}">${icon("radio", 15)}</button>`;
+}
+function paintRadioBtn(prefix, deviceKey, enabled) {
+  const btn = $(`#${prefix}-radio-btn`);
+  if (!btn) return;
+  const radio = (S.nodeQueue[deviceKey] || {}).radio || {};
+  const on = !!radio.active;
+  // 候选见底补不上曲目时只把键转琥珀：那句错误是服务端中文原文，直抄进界面会破多语。
+  const stalled = on && !!(radio.session && radio.session.last_error);
+  btn.classList.toggle("on", on);
+  btn.classList.toggle("stale", stalled);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.disabled = !enabled || PB.radioBusy === deviceKey;
+  const tip = !enabled ? appT("radioNeedDevice") : stalled ? appT("radioStalledTip") : on ? appT("radioOnTip") : appT("radioOffTip");
+  if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+}
+async function radioToggle(deviceKey) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const q = S.nodeQueue[deviceKey] || {};
+  const turningOn = !(q.radio && q.radio.active);
+  const prev = q.radio;
+  const p = S.play[deviceKey] || {};
+  // 乐观回显：按下即亮/灭，写失败滚回；行上的理由要等轮询带回服务端真态才出现。
+  PB.radioBusy = deviceKey;
+  if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].radio = turningOn ? { active: true, queue_len: (q.tracks || []).length, tail: 0 } : undefined;
+  paintTransit(deviceKey);
+  try {
+    if (turningOn) {
+      const active = p.playing || p.state === "paused";
+      const r = await api("POST", `/nodes/${enc(target.id)}/radio/start`, { device_key: deviceKey, track_id: active ? p.track_id || "" : "" });
+      if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+      toast(appT("radioStartedToast", { count: Number(r && r.radio && r.radio.served) || 0 }), "ok");
+    } else {
+      await api("POST", `/nodes/${enc(target.id)}/radio/stop`, { device_key: deviceKey });
+      if (S.nodeQueue[deviceKey]) delete S.nodeQueue[deviceKey].radio;
+      toast(appT("radioStoppedToast"), "ok");
+    }
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].radio = prev;
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
+}
+// 服务端给的理由是打分时顺手产出的闭集 token，不是自由文案：认得的翻成词条，认不出的整段
+// 丢掉——宁可不显示，也不把内部字段名播报给用户。
+const RADIO_REASON_KEYS = {
+  genre: "radioWhyGenre", genre2: "radioWhyGenre2", unheard: "radioWhyUnheard", artist: "radioWhyArtist",
+  loved: "radioWhyLoved", fav: "radioWhyFav", away: "radioWhyAway", pace: "radioWhyPace",
+  cooling: "radioWhyCooling", loose: "radioWhyLoose"
+};
+function radioReasonText(reason) {
+  if (!reason) return "";
+  return String(reason).split("|").map(tok => RADIO_REASON_KEYS[tok]).filter(Boolean).map(k => appT(k)).join("·");
+}
+function radioReasonSuffix(reason) {
+  const text = radioReasonText(reason);
+  return text ? ` · <span class="q-reason" title="${appH("radioWhyTitle")}">${esc(text)}</span>` : "";
+}
 const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
   seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, muteBusy: "", pendingTransport: null,
   // 批次1乐观态：transit 记每台设备在途的传输写（pause/resume/start/prev/next/stop），
-  // modeBusy 是队列模式写的单飞闸；写入确认或失败前，按钮锁定、轮询不回填真实态。
-  transit: {}, modeBusy: null,
+  // modeBusy 是队列模式写的单飞闸；radioBusy 同理，管随意听开关那一次写。
+  // 写入确认或失败前，按钮锁定、轮询不回填真实态。
+  transit: {}, modeBusy: null, radioBusy: null,
   // Last play_error toasted per device: the console toasts a new failure once,
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
@@ -1761,6 +1828,7 @@ function playerBarShell() {
         ${volumePopoverHtml()}
         <button class="pb-eq-btn" id="pb-eq" data-act="pb-eq" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
         ${pbModeShell()}
+        ${pbRadioShell()}
         ${sleepPopoverHtml("pb", "")}
       </div>
     </div>
@@ -1924,6 +1992,7 @@ function paintPlayerBar() {
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
   paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
+  paintRadioBtn("pb", key, connected);
   paintBarEq(key);
   const mqa = !!(active && p.mqa), mqaSoft = !!(active && p.mqa_degraded), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = (mqa && !mqaSoft) || dop;
   const fallbackTip = active && p.output_fallback ? I18n.t("features.outputFallback", { device: p.output_fallback }) : "";
@@ -3413,7 +3482,8 @@ function queueTrackTitle(t) {
   return `<span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>`;
 }
 function queueTrackSub(t, extra) {
-  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}</span>`;
+  // 理由排在末位：没有 reason 的行（不含电台的队列、歌单页）与原样逐字节一致。
+  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}${radioReasonSuffix(t.reason)}</span>`;
 }
 // One button carries both directions of the page selection. It only offers to clear once every
 // playable track on the page is ticked, so a partial selection keeps the way to finish it instead
@@ -5129,6 +5199,11 @@ Object.assign(ACT, {
       PB.modeBusy = null;
       if (wrap) wrap.classList.remove("busy");
     }
+  },
+  // 随意听键与模式键同处辅助区，取焦点设备的口径也照搬 pb-mode-set。
+  "pb-radio-toggle": (ds, el) => {
+    const inConsole = !!$("#ply-body") && !!PLY.deviceKey;
+    return busyAct(el, () => radioToggle(inConsole ? PLY.deviceKey : PB.deviceKey));
   },
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });

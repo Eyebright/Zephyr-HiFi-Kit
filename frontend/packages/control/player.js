@@ -170,6 +170,7 @@ function playerShell() {
             ${volumePopoverHtml("ply")}
             <button class="pb-eq-btn" id="ply-eq-toggle" data-act="ply-eq-toggle" aria-expanded="false" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
             ${pbModeShell("ply")}
+            ${pbRadioShell("ply")}
             ${sleepPopoverHtml("ply", deviceKey)}
           </div>
         </div>
@@ -373,6 +374,7 @@ function paintPlayerLive() {
   const busyId = { prev: "ply-prev", next: "ply-next", start: "ply-pp", pause: "ply-pp", resume: "ply-pp", stop: "ply-stop" }[tOp] || "";
   for (const b of [prev, next, stop, pp]) if (b) b.classList.toggle("busy", b.id === busyId);
   paintModePopover("ply", mode, connected);
+  paintRadioBtn("ply", deviceKey, connected);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
   paintPlayerAddToggle();

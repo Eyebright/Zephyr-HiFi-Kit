@@ -360,16 +360,16 @@ select.inp option { background: var(--card); color: var(--text); }
 .spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* 批次1（传输乐观态）：写入在途的传输键压暗原图标并叠一圈转环，未确认的滑杆整体淡化。 */
-.btn.busy { position: relative; pointer-events: none; }
-.btn.busy > .ic { opacity: .25; }
-.btn.busy::after, .pop.busy > summary::after {
+.btn.busy, .pb-radio-btn.busy { position: relative; pointer-events: none; }
+.btn.busy > .ic, .pb-radio-btn.busy > .ic { opacity: .25; }
+.btn.busy::after, .pop.busy > summary::after, .pb-radio-btn.busy::after {
   content: ""; position: absolute; inset: 0; margin: auto; width: 13px; height: 13px; box-sizing: border-box;
   border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--amber); animation: spin .8s linear infinite;
 }
 .pop.busy > summary { position: relative; }
 .pop.busy > summary .ic { opacity: .25; }
 input[type="range"].pending { opacity: .6; }
-@media (prefers-reduced-motion: reduce) { .btn.busy::after, .pop.busy > summary::after { animation-duration: 2s; } }
+@media (prefers-reduced-motion: reduce) { .btn.busy::after, .pop.busy > summary::after, .pb-radio-btn.busy::after { animation-duration: 2s; } }
 /* 批次2：静音即整钮琥珀（悬停不褪色）、危险候选的琥珀确认色（清空按钮判定窗）。 */
 .pop summary.muted, .pop summary.muted:hover { color: var(--amber); border-color: var(--amber); background: rgba(var(--amber-rgb), .12); }
 .btn.arm { border-color: var(--amber); color: var(--amber); }
@@ -899,6 +899,10 @@ img.cover.big { object-fit: cover; background: none; }
 .pb-eq-btn[aria-expanded="true"] { border-color: rgba(var(--gold-rgb),.35); }
 .pb-eq-btn.on { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pb-eq-btn[disabled] { opacity: .45; }
+/* 随意听键共用 EQ 键的形与点亮，停顿态（候选见底补不上曲目）转深一档琥珀以示仍在但没在续排。 */
+.pb-radio-btn.stale { color: var(--amber); border-color: rgba(var(--amber-rgb),.55); background: rgba(var(--amber-rgb),.08); }
+/* 队列行的选曲理由：文字仍走副信息的淡色，点线下划线只提示可悬停看全称。 */
+.q-reason { border-bottom: 1px dotted rgba(var(--gold-rgb),.55); cursor: help; }
 .pop[open] > summary, .pb-sleep.active > summary { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pop[data-disabled="1"] > summary { opacity: .4; pointer-events: none; }
 .pop-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 70; min-width: 170px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }

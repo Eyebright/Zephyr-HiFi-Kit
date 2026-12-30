@@ -185,7 +185,7 @@ function harness(t) {
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move)|radio\/(start|stop))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
         const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
@@ -211,6 +211,18 @@ function harness(t) {
           if (position < 0) position = q.position || 0;
           h.queues[key] = { ...q, tracks, position };
           return { queue: h.queues[key] };
+        }
+        if (action === "radio/start") {
+          // 网页队列视图的电台态与理由由服务端在同一个响应里带回，终端读到的队列没有这些字段。
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const served = (q.tracks || []).length;
+          h.queues[key] = { ...q, radio: { active: true, session: { served }, queue_len: served, tail: served } };
+          return { radio: h.queues[key].radio.session, queue: h.queues[key] };
+        }
+        if (action === "radio/stop") {
+          const q = h.queues[key];
+          if (q) delete q.radio;
+          return { stopped: !!q };
         }
         return {};
       }
@@ -4637,4 +4649,109 @@ test("global search remembers recent terms, defers IME composition and answers C
   h.run("gsHistoryClear()");
   assert.equal(h.run("localStorage.getItem(GS_HISTORY_KEY) === null"), true, "clear-history drops the stored list");
   assert.equal(h.run("!!gsPanel()"), false, "and folds the panel back");
+});
+
+/* ---- 随意听（服务端补队列）在控制台的入口 ---- */
+test("the radio key lights off the queue poll alone and marks a stalled filler", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  assert.ok(h.el("pb-radio-btn"), "the player bar mounts the radio key beside the mode key");
+  assert.equal(h.el("pb-radio-btn").disabled, false, "a connected output enables it");
+  assert.equal(h.el("pb-radio-btn").classList.contains("on"), false, "the filler starts off");
+  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioOffTip')"));
+  h.queues[key] = { tracks: ["song-a", "song-b"], position: 0, radio: { active: true, session: { served: 12 }, queue_len: 2, tail: 2 } };
+  await h.tick();
+  assert.equal(h.el("pb-radio-btn").classList.contains("on"), true, "the radio block carried by the queue poll lights the key");
+  assert.equal(h.el("pb-radio-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioOnTip')"));
+  h.queues[key] = { tracks: ["song-a"], position: 0, radio: { active: true, session: { served: 12, last_error: "候选池已空" } } };
+  await h.tick();
+  assert.equal(h.el("pb-radio-btn").classList.contains("stale"), true, "a filler that cannot top up shows it on the key");
+  assert.equal(h.el("pb-radio-btn").title, h.run("appT('radioStalledTip')"), "and the tooltip stays ours, not the server sentence");
+  assert.ok(!h.el("pb-sub").textContent.includes("候选池"), "the raw error text never reaches the bar");
+  await h.run("openPlayer('a::hw:1')");
+  assert.ok(h.el("ply-radio-btn"), "the console screen gets the same key");
+  assert.equal(h.el("ply-radio-btn").classList.contains("on"), true, "both screens read one state");
+});
+
+test("pressing the radio key anchors the session on the playing track", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['pb-radio-toggle']()");
+  const call = h.calls.find(c => c.route === "/nodes/a/radio/start");
+  assert.ok(call, "the write goes to the radio start verb");
+  assert.deepEqual(call.body, { device_key: key, track_id: "song-a" }, "the playing track seeds the anchor");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.active"), true, "the response queue view owns the lit state");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedToast', { count: 2 })"), "ok"], "the toast counts what the session served");
+});
+
+test("the radio starts unanchored while the bar is idle", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.plays[key] = { connected: true, playing: false, state: "idle", track_id: "" };
+  await h.tick();
+  h.calls.length = 0;
+  await h.run("ACT['pb-radio-toggle']()");
+  assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "" }, "no anchor means the pool picks its own opener");
+});
+
+test("a second press stops the filler and leaves the queued rows alone", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }], position: 0, radio: { active: true, session: { served: 2 } } };
+  await h.tick();
+  assert.equal(h.el("pb-radio-btn").classList.contains("on"), true);
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run("ACT['pb-radio-toggle']()");
+  assert.deepEqual(h.paths().filter(p => p.endsWith("/radio/stop")), ["/nodes/a/radio/stop"]);
+  assert.equal(h.calls.filter(c => c.method === "POST" && c.route.split("?")[0] === "/nodes/a/queue").length, 0, "stopping the radio never rewrites the queue");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio"), undefined, "the lit state clears once the stop is confirmed");
+  assert.deepEqual(queueIds(h), ["song-a", "song-b"], "what the radio already served stays queued");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStoppedToast')"), "ok"]);
+});
+
+test("a refused radio start rolls the optimistic light back", async t => {
+  const h = harness(t); await h.live();
+  let seen = null;
+  h.override = (method, route) => {
+    if (route !== "/nodes/a/radio/start") return undefined;
+    seen = [h.el("pb-radio-btn").classList.contains("on"), h.el("pb-radio-btn").disabled];
+    throw new Error("库里没有可随意听的曲目");
+  };
+  await h.run("ACT['pb-radio-toggle']()");
+  h.override = null;
+  assert.deepEqual(seen, [true, true], "the key lights and locks before the answer arrives");
+  assert.equal(h.el("pb-radio-btn").classList.contains("on"), false, "a refused start falls back to off");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio"), undefined, "and nothing of the guess survives on the queue");
+  assert.deepEqual(h.actions.at(-1), ["库里没有可随意听的曲目", "err"], "the server reason is what gets toasted");
+});
+
+test("the radio key ignores a second press while its write is in flight", async t => {
+  const h = harness(t); await h.live();
+  const pending = deferred();
+  h.override = (method, route) => route === "/nodes/a/radio/start" ? pending.promise : undefined;
+  const first = h.run("ACT['pb-radio-toggle']()");
+  await flush();
+  await h.run("ACT['pb-radio-toggle']()");
+  pending.resolve({ radio: { served: 2 }, queue: { tracks: ["song-a", "song-b"], position: 0, radio: { active: true } } });
+  await first;
+  assert.equal(h.count("/nodes/a/radio/start"), 1, "one in-flight write per device");
+});
+
+test("queue rows name why the radio served them and drop tokens the console does not know", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const rows = id => ({ track_id: id, artist: "歌手", album: "专辑", duration_ms: 61000 });
+  h.queues[key] = {
+    tracks: [{ ...rows("song-a"), reason: "genre|fav" }, { ...rows("song-b"), reason: "loose|mystery" }, rows("song-c")],
+    position: 0, radio: { active: true, session: { served: 3 } }
+  };
+  await h.tick();
+  const html = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.equal(html.length, 3, "one segment per row");
+  assert.ok(html[0].includes(h.run("appT('radioWhyGenre')")) && html[0].includes(h.run("appT('radioWhyFav')")), "both credits of the row reach the sub line");
+  assert.ok(html[1].includes(h.run("appT('radioWhyLoose')")), "a known token still translates beside an unknown one");
+  assert.ok(!html[1].includes("mystery"), "an unrecognised token never reaches the screen");
+  assert.ok(!html[2].includes("q-reason"), "a row without a reason paints exactly as before");
 });
