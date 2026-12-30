@@ -108,8 +108,7 @@ func (a *API) deviceRows(id string) ([]map[string]any, error) {
 			"enabled": d.Enabled, "sort": d.Sort, "volume": d.Volume, "device_key": id + "::" + d.HW,
 			"present": (d.HW == "default" && !host) || present[d.HW], "online": st.Connected,
 			"dsp_enabled": d.DSPEnabled, "dsd_mode": d.DSDMode, "local": host,
-			"mqa_software": d.MQASoftware,
-			"volume_mode":  d.VolumeMode,
+			"volume_mode": d.VolumeMode,
 		})
 	}
 	return out, nil
@@ -151,33 +150,6 @@ func (a *API) setNodeDeviceDSDMode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "dsd_mode": mode})
-}
-
-func (a *API) setNodeDeviceMQASoftware(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Allow *bool `json:"allow"`
-	}
-	if err := decode(r, &body); err != nil || body.Allow == nil {
-		writeErrorCode(w, http.StatusBadRequest, "bad_json", "需要布尔字段 allow")
-		return
-	}
-	if err := a.nodes.SetDeviceMQASoftware(r.PathValue("id"), r.PathValue("hw"), *body.Allow); err != nil {
-		fail(w, err)
-		return
-	}
-	devices, err := a.nodes.Devices(r.PathValue("id"))
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	allow := *body.Allow
-	for _, d := range devices {
-		if d.HW == r.PathValue("hw") {
-			allow = d.MQASoftware
-			break
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mqa_software": allow})
 }
 
 func (a *API) setNodeDeviceVolumeMode(w http.ResponseWriter, r *http.Request) {

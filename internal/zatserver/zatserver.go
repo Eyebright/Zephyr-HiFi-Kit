@@ -1404,12 +1404,14 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		dec, dop, earlyConverted = nd, false, true
 	}
 	format := dec.Format()
-	// Per-device opt-in: with MQA software processing allowed the track is served
-	// as its decoded core PCM — negotiated, EQ'd, volume-scaled like any other —
-	// and every strict-path rule below treats it as plain PCM. The DAC's unfold
-	// and auth cannot survive software gain or filtering, so the honest price of
-	// a live volume slider here is an unauthenticated, unfolded stream.
-	mqaDegraded := track.MQA && (swGain || s.deviceMQASoftware(nodeID, target.HW))
+	// MQA follows the chain it lands on, with no per-device opt-in: a software
+	// chain serves the track as its decoded core PCM — negotiated, EQ'd,
+	// volume-scaled like any other — and every strict-path rule below treats it
+	// as plain PCM. The DAC's unfold and auth cannot survive software gain or
+	// filtering, so the honest price of a live volume slider here is an
+	// unauthenticated, unfolded stream; a bit-perfect chain keeps the strict
+	// passthrough.
+	mqaDegraded := track.MQA && swGain
 	if !dop && (!track.MQA || mqaDegraded) {
 		want := negotiatePCM(format, caps)
 		if want != format {

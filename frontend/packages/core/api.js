@@ -161,7 +161,6 @@
     "POST /nodes/{id}/devices/{hw}/activate\n" +
     "PUT /nodes/{id}/devices/{hw}/dsp\n" +
     "PATCH /nodes/{id}/devices/{hw}/dsd\n" +
-    "PATCH /nodes/{id}/devices/{hw}/mqa\n" +
     "PATCH /nodes/{id}/devices/{hw}/volume-mode\n" +
     "* /nodes/{id}/console/{rest...}\n" +
     "* /nodes/{id}/local/api/{rest...}\n" +

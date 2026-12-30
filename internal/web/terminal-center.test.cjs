@@ -114,26 +114,27 @@ test("heartbeat timestamps and telemetry do not replace the device table", async
   assert.equal(h.run("playbackDeviceKey({node_id:'a',hw:'hw:0,0'})"), "a::hw:0,0");
 });
 
-// MQA 按设备软件处理开关：默认严格直通，切到软件处理后要落库并更新缓存行。
-test("device rows offer the MQA strict/soft choice and it round-trips", async () => {
+// MQA 不再有按设备开关：行内只留音量模式，MQA 随所选链路自动直通或降级。
+test("device rows drop the per-device MQA switch and keep the volume policy", async () => {
   const h = harness(); h.nodes = [h.node("a", "online")];
   h.devices.a = [{ hw: "hw:0,0", reported_name: "USB DAC", enabled: true, present: true, online: true }];
   await h.run("refreshTerminalCenter()");
   h.run("TC.expanded.add('a'); TC.admin=true; paintNodeTable()");
   const html = h.elements.get("#nd-table").innerHTML;
-  assert.match(html, /data-change="tc-dev-mqa" data-id="a" data-hw="hw:0,0"/);
-  assert.match(html, /<option value="strict" selected>严格直通<\/option>/);
+  assert.doesNotMatch(html, /tc-dev-mqa/);
+  assert.match(html, /data-change="tc-dev-volmode" data-id="a" data-hw="hw:0,0"/);
+  assert.match(html, /<option value="auto" selected>自动（硬件优先）<\/option>/);
   h.override = async (method, route, body) => {
-    if (method === "PATCH" && route === "/nodes/a/devices/hw%3A0%2C0/mqa") {
-      assert.equal(body.allow, true);
-      return { ok: true, mqa_software: true };
+    if (method === "PATCH" && route === "/nodes/a/devices/hw%3A0%2C0/volume-mode") {
+      assert.equal(body.mode, "strict");
+      return { ok: true, volume_mode: "strict" };
     }
   };
-  await h.run("CHG['tc-dev-mqa']({ value: 'soft' }, { id: 'a', hw: 'hw:0,0' })");
-  assert.equal(h.devices.a[0].mqa_software, true);
-  assert.deepEqual(h.actions.at(-1), ["MQA 输出: 软件处理", "warn"]);
+  await h.run("CHG['tc-dev-volmode']({ value: 'strict' }, { id: 'a', hw: 'hw:0,0' })");
+  assert.equal(h.devices.a[0].volume_mode, "strict");
+  assert.deepEqual(h.actions.at(-1), ["音量模式: 严格（宁拒勿降）", "ok"]);
   h.run("paintNodeTable()");
-  assert.match(h.elements.get("#nd-table").innerHTML, /<option value="soft" selected>软件处理<\/option>/);
+  assert.match(h.elements.get("#nd-table").innerHTML, /<option value="strict" selected>严格（宁拒勿降）<\/option>/);
 });
 
 // A card stand-in whose switches read the live DOM: every query re-parses the painted HTML,
@@ -797,8 +798,8 @@ test("local server node is visible but excluded from selection, seats and remote
   assert.equal((html.match(/data-change="tc-dev-act" data-id="local"/g) || []).length, 2);
   assert.equal((html.match(/data-act="tc-dev-rename" data-id="local"/g) || []).length, 2);
   assert.doesNotMatch(html, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
-  // The MQA switch is not transport-bound: the host's own outputs keep it.
-  assert.equal((html.match(/data-change="tc-dev-mqa" data-id="local"/g) || []).length, 2);
+  // The MQA switch is gone for every output: MQA follows the volume policy's chain.
+  assert.doesNotMatch(html, /tc-dev-mqa/);
 });
 
 test("local server node drawer only reads devices and playback without remote controls", async () => {
@@ -823,7 +824,7 @@ test("local server node drawer only reads devices and playback without remote co
   assert.doesNotMatch(h.drawer.body, /播放概况/);
   assert.match(h.drawer.body, /data-change="tc-dev-act" data-id="local"/);
   assert.doesNotMatch(h.drawer.body, /tc-dev-dsd" data-change="tc-dev-dsd" data-id="local"/);
-  assert.match(h.drawer.body, /data-change="tc-dev-mqa" data-id="local"/);
+  assert.doesNotMatch(h.drawer.body, /tc-dev-mqa/);
   assert.doesNotMatch(h.drawer.body, /local::default/);
   assert.doesNotMatch(h.drawer.body, /data-act="tc-detail-tab"|data-act="tc-install"|data-act="node-auth"|data-act="node-reboot"|data-act="node-shutdown"|data-act="node-suspend"/);
 });

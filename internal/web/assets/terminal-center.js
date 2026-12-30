@@ -862,12 +862,8 @@ function tcDeviceTable(n, devices, opts = {}) {
   const id = n.node_id, editable = !!opts.editable;
   // The server's own outputs decode DSD to PCM, so that choice is not theirs to make.
   const showDSD = editable && TC.admin && !opts.local;
-  // The MQA strict/soft choice belongs to every output, the host's own included:
-  // the bit-perfect lock lives in the playback path, not in the transport.
-  const showMQA = editable && TC.admin;
-  // The gain policy row sits beside MQA strict/soft: auto is today's smart
-  // decide, software forces the processed chain, fixed pins bit-perfect play
-  // at unity for a downstream preamp.
+  // The gain policy row owns the whole bit-perfect question now: MQA follows the
+  // chain the volume mode picks, so there is no separate per-device MQA switch.
   const showVolMode = editable && TC.admin;
   const rows = devices.map(d => {
     const deviceKey = playbackDeviceKey(d) || id + "::" + d.hw;
@@ -890,7 +886,7 @@ function tcDeviceTable(n, devices, opts = {}) {
     // The local drawer merges the device list and the playback summary into one table:
     // its rows carry the live play cell alongside the activation switch.
     const playCell = editable && !opts.local ? "" : `<td>${playable ? terminalPlaySummary(opts.playStates?.[deviceKey]) : ""}</td>`;
-    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey.slice(deviceKey.indexOf("::") + 2))}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}${showMQA ? `<select class="inp xs tc-dev-mqa" data-change="tc-dev-mqa" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcMqaMode"))}" title="${esc(tcT("tcMqaSoftHint"))}"><option value="strict" ${d.mqa_software ? "" : "selected"}>${esc(tcT("tcMqaStrict"))}</option><option value="soft" ${d.mqa_software ? "selected" : ""}>${esc(tcT("tcMqaSoft"))}</option></select>` : ""}${showVolMode ? `<select class="inp xs tc-dev-volmode" data-change="tc-dev-volmode" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcVolMode"))}" title="${esc(tcT("tcVolModeHint"))}"><option value="auto" ${(d.volume_mode || "auto") === "auto" ? "selected" : ""}>${esc(tcT("tcVolAuto"))}</option><option value="software" ${d.volume_mode === "software" ? "selected" : ""}>${esc(tcT("tcVolSoftware"))}</option><option value="fixed" ${d.volume_mode === "fixed" ? "selected" : ""}>${esc(tcT("tcVolFixed"))}</option><option value="strict" ${d.volume_mode === "strict" ? "selected" : ""}>${esc(tcT("tcVolStrict"))}</option></select>` : ""}</td>${playCell}</tr>`;
+    return `<tr class="tc-device-row ${d.enabled ? "on" : ""} ${d.present ? "" : "absent"}">${activateCell}<td>${nameCell}</td><td class="mono tc-dev-key">${esc(deviceKey.slice(deviceKey.indexOf("::") + 2))}</td><td><div class="tc-dev-states">${states.join("")}</div>${showDSD ? `<select class="inp xs tc-dev-dsd" data-change="tc-dev-dsd" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcDsdMode"))}" title="${esc(tcT("tcDsdMode"))}"><option value="pcm" ${d.dsd_mode !== "dop" ? "selected" : ""}>${esc(tcT("tcDsdPcm"))}</option><option value="dop" ${d.dsd_mode === "dop" ? "selected" : ""}>${esc(tcT("tcDsdDop"))}</option></select>` : ""}${showVolMode ? `<select class="inp xs tc-dev-volmode" data-change="tc-dev-volmode" data-id="${esc(id)}" data-hw="${esc(d.hw)}" aria-label="${esc(tcT("tcVolMode"))}" title="${esc(tcT("tcVolModeHint"))}"><option value="auto" ${(d.volume_mode || "auto") === "auto" ? "selected" : ""}>${esc(tcT("tcVolAuto"))}</option><option value="software" ${d.volume_mode === "software" ? "selected" : ""}>${esc(tcT("tcVolSoftware"))}</option><option value="fixed" ${d.volume_mode === "fixed" ? "selected" : ""}>${esc(tcT("tcVolFixed"))}</option><option value="strict" ${d.volume_mode === "strict" ? "selected" : ""}>${esc(tcT("tcVolStrict"))}</option></select>` : ""}</td>${playCell}</tr>`;
   }).join("");
   return `<div class="tc-device-table-wrap${opts.inline ? " inline" : ""}"><table class="tbl tc-device-table"><tbody>${rows}</tbody></table></div>`;
 }
@@ -1488,13 +1484,6 @@ CHG["tc-dev-dsd"] = async (el, ds) => {
   const d = (S.nodeDevs[ds.id] || []).find(x => x.hw === ds.hw);
   if (d) d.dsd_mode = el.value;
   toast(tcT("tcDsdMode") + ": " + tcT(el.value === "dop" ? "tcDsdDop" : "tcDsdPcm"), "ok");
-};
-CHG["tc-dev-mqa"] = async (el, ds) => {
-  const allow = el.value === "soft";
-  await api("PATCH", `/nodes/${enc(ds.id)}/devices/${enc(ds.hw)}/mqa`, { allow });
-  const d = (S.nodeDevs[ds.id] || []).find(x => x.hw === ds.hw);
-  if (d) d.mqa_software = allow;
-  toast(tcT("tcMqaMode") + ": " + tcT(allow ? "tcMqaSoft" : "tcMqaStrict"), allow ? "warn" : "ok");
 };
 CHG["tc-dev-volmode"] = async (el, ds) => {
   await api("PATCH", `/nodes/${enc(ds.id)}/devices/${enc(ds.hw)}/volume-mode`, { mode: el.value });

@@ -3863,42 +3863,6 @@
     },
     {
       "indent": "  ",
-      "key": "tcMqaMode",
-      "values": [
-        "MQA 输出",
-        "MQA 輸出",
-        "MQA output"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "tcMqaStrict",
-      "values": [
-        "严格直通",
-        "嚴格直通",
-        "Strict"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "tcMqaSoft",
-      "values": [
-        "软件处理",
-        "軟體處理",
-        "Software"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "tcMqaSoftHint",
-      "values": [
-        "软件处理将 MQA 以解码后的核心 PCM 播放：可调节音量与 EQ，但放弃 DAC 硬件展开与认证链路；严格直通（默认）保持位完美输出并锁定音量。",
-        "軟體處理將 MQA 以解碼後的核心 PCM 播放：可調節音量與 EQ，但放棄 DAC 硬體展開與認證鏈路；嚴格直通（預設）保持位完美輸出並鎖定音量。",
-        "Software plays MQA as its decoded core PCM: volume and EQ stay adjustable, but DAC hardware unfold and the authenticated path are given up. Strict (default) keeps bit-perfect output and locks volume."
-      ]
-    },
-    {
-      "indent": "  ",
       "key": "tcVolMode",
       "values": [
         "音量模式",

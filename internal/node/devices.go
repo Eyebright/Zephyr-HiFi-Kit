@@ -21,10 +21,6 @@ type Device struct {
 	Volume       int    `json:"volume"`
 	DSPEnabled   bool   `json:"dsp_enabled"`
 	DSDMode      string `json:"dsd_mode"`
-	// MQASoftware opts this output into degraded MQA play: the track streams as
-	// decoded core PCM so software volume and EQ work, instead of the locked
-	// bit-perfect passthrough that keeps the DAC's unfold and auth intact.
-	MQASoftware bool `json:"mqa_software"`
 	// VolumeMode is the output's gain policy: "auto" (hardware master volume
 	// when present, software degrade otherwise), "software" (always the
 	// processed chain) or "fixed" (bit-perfect pinned at unity, preamp downstream).
@@ -60,7 +56,7 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 		}
 	}
 	rows, err := s.db.Query(`SELECT d.hw,d.name,d.reported_name,d.enabled,d.sort,d.volume,COALESCE(e.enabled,0),d.dsd_mode,
-		COALESCE(d.transport,'alsa'),COALESCE(d.formats,''),COALESCE(d.max_rate,0),COALESCE(d.gapless,0),COALESCE(d.mqa_software,0),
+		COALESCE(d.transport,'alsa'),COALESCE(d.formats,''),COALESCE(d.max_rate,0),COALESCE(d.gapless,0),
 		COALESCE(NULLIF(d.volume_mode,''),'auto')
 		FROM node_devices d LEFT JOIN playback_device_dsp e ON e.device_key = d.node_id || '::' || d.hw
 		WHERE d.node_id=? ORDER BY d.sort, d.hw`, nodeID)
@@ -71,17 +67,16 @@ func (s *Service) Devices(nodeID string) ([]Device, error) {
 	var out []Device
 	for rows.Next() {
 		var d Device
-		var enabled, dspEnabled, gapless, mqaSoftware int
+		var enabled, dspEnabled, gapless int
 		var formats string
 		if err := rows.Scan(&d.HW, &d.Name, &d.ReportedName, &enabled, &d.Sort, &d.Volume, &dspEnabled, &d.DSDMode,
-			&d.Transport, &formats, &d.MaxRate, &gapless, &mqaSoftware, &d.VolumeMode); err != nil {
+			&d.Transport, &formats, &d.MaxRate, &gapless, &d.VolumeMode); err != nil {
 			return nil, err
 		}
 		if formats != "" {
 			d.Formats = strings.Split(formats, ",")
 		}
 		d.Gapless = gapless != 0
-		d.MQASoftware = mqaSoftware != 0
 		if n.Local && d.HW == LocalDeviceHW {
 			// "default" names no output on the machine running the server: it is the
 			// alias ALSA resolves to whatever the card table points at. A session
@@ -210,21 +205,6 @@ func (s *Service) SetDeviceDSDMode(nodeID, hw, mode string) error {
 	return s.notifyAffected(s.db.Exec(`INSERT INTO node_devices(node_id,hw,dsd_mode) VALUES(?,?,?)
 		ON CONFLICT(node_id,hw) DO UPDATE SET dsd_mode=excluded.dsd_mode
 		WHERE node_devices.dsd_mode IS NOT excluded.dsd_mode`, nodeID, hw, mode))
-}
-
-// SetDeviceMQASoftware opts one output in or out of degraded (software-
-// processed) MQA play. On, MQA tracks are served as decoded core PCM with
-// volume and EQ usable; off keeps the strict bit-perfect passthrough.
-func (s *Service) SetDeviceMQASoftware(nodeID, hw string, allow bool) error {
-	if hw == "" {
-		return fmt.Errorf("device hw required")
-	}
-	if _, err := s.Get(nodeID); err != nil {
-		return err
-	}
-	return s.notifyAffected(s.db.Exec(`INSERT INTO node_devices(node_id,hw,mqa_software) VALUES(?,?,?)
-		ON CONFLICT(node_id,hw) DO UPDATE SET mqa_software=excluded.mqa_software
-		WHERE node_devices.mqa_software IS NOT excluded.mqa_software`, nodeID, hw, boolInt(allow)))
 }
 
 // SetDeviceVolumeMode pins one output's gain policy: "auto" lets the server

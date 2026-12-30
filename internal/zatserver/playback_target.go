@@ -361,21 +361,6 @@ func (s *Server) deviceDSDMode(nodeID, hw string) string {
 	return "pcm"
 }
 
-// deviceMQASoftware reports whether MQA may be played software-processed
-// (degraded) on one output: core PCM with volume/EQ usable instead of the
-// locked bit-perfect passthrough. Unknown devices keep the strict default.
-func (s *Server) deviceMQASoftware(nodeID, hw string) bool {
-	rows, err := s.nodes.Devices(nodeID)
-	if err == nil {
-		for _, d := range rows {
-			if d.HW == hw {
-				return d.MQASoftware
-			}
-		}
-	}
-	return false
-}
-
 // deviceVolumeMode reports one output's stored gain policy: "auto", "software",
 // "fixed" or "strict". Unknown devices and unrecognised values fall back to
 // auto, the smart-decide status quo.

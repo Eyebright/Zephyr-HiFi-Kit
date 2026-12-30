@@ -733,56 +733,6 @@ func TestHWVolumeAckFallback(t *testing.T) {
 	waitEvent(t, events, zat.TypeStop, 5*time.Second)
 }
 
-// TestMQADegradedPlayback covers the per-device software-processing opt-in: an
-// MQA track on a device flagged mqa_software plays as its decoded core PCM, the
-// SETUP asks for no strict path, and the volume lock is gone. The badge keeps
-// telling the truth (mqa stays true) alongside the degraded marker.
-func TestMQADegradedPlayback(t *testing.T) {
-	h := setup(t)
-	nodeID, secret := h.register(t, "ep-mqa-degraded", true)
-	trackID, _ := h.addWAVTrack(t, 200000)
-	if _, err := h.st.DB.Exec(`UPDATE tracks SET mqa=1, mqa_checked=1 WHERE id=?`, trackID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.st.DB.Exec(`UPDATE nodes SET dac_device='hw:0,0' WHERE node_id=?`, nodeID); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.nodes.SetDeviceEnabled(nodeID, "hw:0,0", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.nodes.SetDeviceMQASoftware(nodeID, "hw:0,0", true); err != nil {
-		t.Fatal(err)
-	}
-	ready := make(chan struct{}, 1)
-	events := make(chan ctrlEvent, 512)
-	go runCtrlEndpointOpts(t, h.srv.Addr(), nodeID, secret, ctrlOpts{caps: zat.Caps{MaxChannels: 2, MQA: true, ALSADevices: []string{"hw:0,0"}, ALSADeviceInfo: []zat.ALSADevice{{HW: "hw:0,0", Name: "Test DAC"}}}, bitPerfect: true}, ready, events)
-	<-ready
-
-	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
-		t.Fatalf("StartPlay: %v", err)
-	}
-	su := waitEvent(t, events, zat.TypeSetup, 3*time.Second)
-	if su.setup.MQA {
-		t.Fatalf("degraded SETUP still requests the strict path: %+v", su.setup)
-	}
-	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
-		return st.MQA && st.MQADegraded
-	}, "mqa_degraded")
-	// Volume is the point of the opt-in: it moves, and moving it below 100
-	// takes the bit-perfect claim away with it (the same yardstick as any
-	// software-played track).
-	if err := h.srv.SetVolume(nodeID, 40); err != nil {
-		t.Fatalf("SetVolume during degraded MQA = %v want unlocked", err)
-	}
-	waitStatus(t, h.srv, nodeID, func(st PlayStatus) bool {
-		return st.Volume == 40 && !st.BitPerfect
-	}, "volume 40 / bit-perfect off")
-	if err := h.srv.Stop(nodeID); err != nil {
-		t.Fatal(err)
-	}
-	waitEvent(t, events, zat.TypeStop, 5*time.Second)
-}
-
 // TestEQEnableDegradesStrictMQA covers the other half of the unlock: turning the
 // EQ on during a strict MQA play moves that track to the software chain too —
 // an enabled curve that the passthrough would silently bypass is a lock by
