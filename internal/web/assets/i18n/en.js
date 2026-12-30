@@ -2068,6 +2068,7 @@ I18n.registerLocale("en", "errors", {
     file_not_found: "The file was not found.",
     metrics_unavailable: "Metrics are unavailable.",
     zat_unavailable: "The ZAT service is not enabled.",
+    radio_no_candidate: "No track is available for shuffle listening: the current scope may be exhausted, or holds nothing decodable.",
     dsp_preset_invalid: "A preset name must be 1-40 characters with no control characters.",
     dsp_preset_limit: "The saved preset limit is reached. Delete a curve you no longer use first.",
     dsp_preset_save_failed: "Failed to save the EQ preset. No curve was changed.",

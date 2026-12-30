@@ -1403,6 +1403,15 @@
     },
     {
       "indent": "  ",
+      "key": "radio_no_candidate",
+      "values": [
+        "没有可排进随意听的曲目：当前范围可能已播完，或范围内没有可解码的曲目。",
+        "沒有可排進隨意聽的曲目：目前範圍可能已播完，或範圍內沒有可解碼的曲目。",
+        "No track is available for shuffle listening: the current scope may be exhausted, or holds nothing decodable."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "dsp_preset_invalid",
       "values": [
         "预设名称需为 1-40 个字符，且不含控制字符。",

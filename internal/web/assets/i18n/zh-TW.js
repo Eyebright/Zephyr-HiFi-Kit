@@ -2068,6 +2068,7 @@ I18n.registerLocale("zh-TW", "errors", {
     file_not_found: "檔案不存在。",
     metrics_unavailable: "指標服務無法使用。",
     zat_unavailable: "ZAT 服務未啟用。",
+    radio_no_candidate: "沒有可排進隨意聽的曲目：目前範圍可能已播完，或範圍內沒有可解碼的曲目。",
     dsp_preset_invalid: "預設名稱需為 1-40 個字元，且不含控制字元。",
     dsp_preset_limit: "儲存的預設已達上限，請先刪除不再使用的曲線。",
     dsp_preset_save_failed: "儲存 EQ 預設失敗，曲線未變更。",

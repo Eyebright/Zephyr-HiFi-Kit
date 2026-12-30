@@ -1,0 +1,342 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"hifihub/server/internal/store"
+	"hifihub/server/internal/zatserver"
+)
+
+// The radio endpoints are thin, so these exercise what is easy to break from the queue
+// side: that a running radio keeps the tail fed through the ordinary step paths, that a
+// radio that was never started costs nothing, and that the tier stays play.
+
+// seedRadioLibrary registers a mount with n playable tracks across four artists.
+func seedRadioLibrary(t *testing.T, dir string, n int) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at,kind,status) VALUES('rsrc','localhost','Radio','/radio',1,'local','mounted')`); err != nil {
+		t.Fatal(err)
+	}
+	artists := []string{"Aurora", "Beacon", "Cinder", "Drift"}
+	for i := 0; i < n; i++ {
+		id := radioTrackID(i)
+		artist := artists[i%len(artists)]
+		album := artist + " Vol" + string(rune('1'+(i/len(artists))%3))
+		if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album_artist,album,genre,duration_ms,year,scanned_at,decodable)
+			VALUES(?,'rsrc',?,?,?,?,?,?,?,210000,2000,1,1)`,
+			id, "/radio/"+id+".flac", id+".flac", "Track "+id, artist, artist, album, "Electronic;Ambient"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func radioTrackID(i int) string {
+	return "rt" + string(rune('a'+i%26)) + string(rune('0'+i/26))
+}
+
+// servedArtists reads back which rows radio queued, grouped by artist.
+func servedArtists(t *testing.T, dir string) map[string]int {
+	t.Helper()
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rows, err := st.DB.Query(`SELECT artist, COUNT(*) FROM tracks WHERE last_radio_pick_at>0 GROUP BY artist`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var artist string
+		var n int
+		if err := rows.Scan(&artist, &n); err != nil {
+			t.Fatal(err)
+		}
+		out[artist] = n
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// stepQueue moves the cursor one entry. A test host has no connected terminal, so the
+// play call always fails; the queue write it follows has already landed, which is all
+// these assertions read.
+func stepQueue(t *testing.T, a *API, nodeID string) error {
+	t.Helper()
+	_, err := a.zat.QueueNextDevice(context.Background(), nodeID, "")
+	if err != nil && !errors.Is(err, zatserver.ErrNotConnected) && !errors.Is(err, zatserver.ErrQueueEnd) {
+		t.Fatalf("queue step: %v", err)
+	}
+	return err
+}
+
+func queueIDs(t *testing.T, a *API, nodeID string) []string {
+	t.Helper()
+	q, err := a.zat.QueueDevice(nodeID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(q.Tracks))
+	for _, tr := range q.Tracks {
+		ids = append(ids, tr.TrackID)
+	}
+	return ids
+}
+
+// putQueue installs a queue of already-seeded tracks; seedQueueAPI would insert them a
+// second time, which the library would correctly refuse.
+func putQueue(t *testing.T, base, nodeID string, ids []string, position int) {
+	t.Helper()
+	if s, b := doJSON(t, "PUT", base+"/nodes/"+nodeID+"/queue", map[string]any{"track_ids": ids, "position": position}); s != http.StatusOK {
+		t.Fatalf("seed queue: %d %s", s, b)
+	}
+}
+
+func TestRadioStartFeedsQueueThroughTheStepPath(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-feed")
+	seedRadioLibrary(t, dir, 40)
+
+	sess, q, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5)
+	if err != nil {
+		t.Fatalf("radio start: %v", err)
+	}
+	if sess.Served != 5 || len(q.Tracks) != 5 {
+		t.Fatalf("start seeded %d served / queue %d, want 5/5", sess.Served, len(q.Tracks))
+	}
+	seen := map[string]bool{}
+	for _, id := range queueIDs(t, a, nodeID) {
+		seen[id] = true
+	}
+	// Twelve steps over a five-entry runway: the tail must never run dry and a track
+	// already in the queue must never appear again.
+	for i := 0; i < 12; i++ {
+		if err := stepQueue(t, a, nodeID); errors.Is(err, zatserver.ErrQueueEnd) {
+			t.Fatalf("step %d reached the queue end while radio was on", i+1)
+		}
+		ids := queueIDs(t, a, nodeID)
+		if len(ids) < 5 {
+			t.Fatalf("after %d steps the queue shrank to %d entries", i+1, len(ids))
+		}
+		// No entry may appear twice in the queue at any moment, which is the promise a
+		// listener can actually see.
+		at := map[string]bool{}
+		for _, id := range ids {
+			if at[id] {
+				t.Fatalf("step %d queued %s twice at once", i+1, id)
+			}
+			at[id] = true
+			seen[id] = true
+		}
+	}
+	if len(seen) != 17 {
+		t.Fatalf("radio served %d distinct tracks across 17 entries", len(seen))
+	}
+	// Four artists and a 40% cap: no artist may own more than half the run.
+	counts := servedArtists(t, dir)
+	total, widest := 0, 0
+	for _, n := range counts {
+		total += n
+		if n > widest {
+			widest = n
+		}
+	}
+	if total < 17 {
+		t.Fatalf("pick markers cover %d rows, want at least 17", total)
+	}
+	if widest*2 > total {
+		t.Fatalf("one artist took %d of %d picks", widest, total)
+	}
+}
+
+func TestRadioInactiveLeavesQueueAlone(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-off")
+	seedRadioLibrary(t, dir, 30)
+
+	// Without a session the hook must not touch the queue at all: this is the assertion
+	// that keeps ordinary playback free of library traffic.
+	putQueue(t, base, nodeID, []string{radioTrackID(0), radioTrackID(1), radioTrackID(2), radioTrackID(3), radioTrackID(4)}, 4)
+	before := queueIDs(t, a, nodeID)
+	for i := 0; i < 6; i++ {
+		stepQueue(t, a, nodeID)
+	}
+	if after := queueIDs(t, a, nodeID); len(after) != len(before) {
+		t.Fatalf("queue grew without a radio session: %v -> %v", before, after)
+	}
+
+	// With a session the same steps keep the runway fed.
+	if _, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5); err != nil {
+		t.Fatalf("radio start: %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		stepQueue(t, a, nodeID)
+	}
+	grown := len(queueIDs(t, a, nodeID))
+	if grown <= len(before) {
+		t.Fatalf("radio added nothing: %d entries", grown)
+	}
+	stopped, err := a.zat.RadioStop(nodeID, "")
+	if err != nil || !stopped {
+		t.Fatalf("radio stop: %v %v", stopped, err)
+	}
+	if st, err := a.zat.RadioStatus(nodeID, ""); err != nil || st.Active {
+		t.Fatalf("status after stop: %+v %v", st, err)
+	}
+	// Entries already served stay, and the queue then behaves like any sequence queue:
+	// walking past its tail reports the end instead of filling again.
+	for i := 0; i < 30; i++ {
+		if err := stepQueue(t, a, nodeID); errors.Is(err, zatserver.ErrQueueEnd) {
+			if after := len(queueIDs(t, a, nodeID)); after != grown {
+				t.Fatalf("queue grew after the session ended: %d -> %d", grown, after)
+			}
+			return
+		}
+	}
+	t.Fatal("a stopped radio never reached the end of its queue")
+}
+
+func TestRadioScopeNarrowsThePool(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-scope")
+	seedRadioLibrary(t, dir, 40)
+
+	sess, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "Cinder"}, 5)
+	if err != nil {
+		t.Fatalf("scoped start: %v", err)
+	}
+	if sess.Served == 0 {
+		t.Fatal("a scoped session served nothing")
+	}
+	st, err := a.zat.RadioStatus(nodeID, "")
+	if err != nil || !st.Active || st.Session == nil {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+	if st.Session.Scope.Artist != "Cinder" {
+		t.Fatalf("session lost its scope: %+v", st.Session)
+	}
+	if st.QueueLen != st.Session.Served || st.Tail != st.QueueLen-1 {
+		t.Fatalf("status counts: %+v", st)
+	}
+	for i := 0; i < 10; i++ {
+		stepQueue(t, a, nodeID)
+	}
+	counts := servedArtists(t, dir)
+	if counts["Cinder"] == 0 {
+		t.Fatalf("the scoped pool served nothing: %v", counts)
+	}
+	for artist, n := range counts {
+		if artist != "Cinder" && n > 0 {
+			t.Fatalf("scope leaked: %s served %d times", artist, n)
+		}
+	}
+}
+
+func TestRadioStartWithoutCandidates(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-empty")
+	seedRadioLibrary(t, dir, 10)
+
+	_, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "NoSuchBand"}, 5)
+	if !errors.Is(err, zatserver.ErrRadioEmpty) {
+		t.Fatalf("unmatched scope: %v", err)
+	}
+	if q, err := a.zat.QueueDevice(nodeID, ""); err != nil || len(q.Tracks) != 0 {
+		t.Fatalf("a failed start left a queue: %v %v", q.Tracks, err)
+	}
+	// The HTTP surface answers with the dictionary code, not a bare 500.
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{"artist": "NoSuchBand"})
+	if s != http.StatusConflict || !strings.Contains(string(b), "radio_no_candidate") {
+		t.Fatalf("empty pool reply: %d %s", s, b)
+	}
+}
+
+func TestRadioEndpointPayloads(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-http")
+	seedRadioLibrary(t, dir, 20)
+
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{"novelty": 8})
+	if s != http.StatusOK {
+		t.Fatalf("start: %d %s", s, b)
+	}
+	var start struct {
+		Radio *struct {
+			Novelty int    `json:"novelty"`
+			Served  int    `json:"served"`
+			Seed    string `json:"seed"`
+		} `json:"radio"`
+		Queue json.RawMessage `json:"queue"`
+	}
+	if err := json.Unmarshal(b, &start); err != nil {
+		t.Fatal(err)
+	}
+	if start.Radio == nil || start.Radio.Served == 0 || start.Radio.Novelty != 8 || start.Radio.Seed == "" {
+		t.Fatalf("start payload: %s", b)
+	}
+	if len(start.Queue) == 0 || string(start.Queue) == "null" {
+		t.Fatalf("start payload lost the queue: %s", b)
+	}
+	s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/radio/status", nil)
+	if s != http.StatusOK || !strings.Contains(string(b), `"active":true`) {
+		t.Fatalf("status: %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", map[string]any{})
+	if s != http.StatusOK || !strings.Contains(string(b), `"stopped":true`) {
+		t.Fatalf("stop: %d %s", s, b)
+	}
+	// A second stop reports that nothing was running rather than failing.
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", nil); s != http.StatusOK || !strings.Contains(string(b), `"stopped":false`) {
+		t.Fatalf("repeat stop: %d %s", s, b)
+	}
+}
+
+// TestRadioEndpointsPlayScope pins the tier: radio starts and stops playback, so it
+// belongs to the play scope, never to the terminal-facing public surface.
+func TestRadioEndpointsPlayScope(t *testing.T) {
+	base, _, _, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-tier")
+	for _, call := range []struct{ method, path string }{
+		{"POST", "/nodes/" + nodeID + "/radio/start"},
+		{"GET", "/nodes/" + nodeID + "/radio/status"},
+		{"POST", "/nodes/" + nodeID + "/radio/stop"},
+	} {
+		if code := remoteGateCall(t, a, call.method, call.path, `{}`); code != http.StatusUnauthorized && code != http.StatusForbidden {
+			t.Fatalf("%s %s as a stranger: %d, want a play-tier refusal", call.method, call.path, code)
+		}
+	}
+	// A build with ZAT disabled answers before touching the store.
+	noZat := adminTestAPI(t)
+	for _, h := range []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"start", noZat.startRadio},
+		{"status", noZat.radioStatus},
+		{"stop", noZat.stopRadio},
+	} {
+		r := httptest.NewRequest("POST", "http://localhost/api/v1/nodes/n1/radio/"+h.name, strings.NewReader(`{}`))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.h(w, r)
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "zat_unavailable") {
+			t.Fatalf("zat disabled %s: %d %s", h.name, w.Code, w.Body.String())
+		}
+	}
+}
