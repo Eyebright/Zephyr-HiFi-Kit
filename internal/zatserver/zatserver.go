@@ -207,6 +207,9 @@ type Server struct {
 	flights     map[string]*playCall
 	advanceMu   sync.Mutex // guards advancing, one auto-advance per device
 	advancing   map[string]bool
+	// radio holds the "随意听" sessions, an in-memory mirror of the one server_state row
+	// that records them, plus the per-device top-up single-flight flag.
+	radio radioStore
 	detectSem   chan struct{}
 	sleepMu     sync.Mutex
 	sleepStop   map[string]int64

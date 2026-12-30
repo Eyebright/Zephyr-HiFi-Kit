@@ -1,0 +1,423 @@
+package zatserver
+
+import (
+	"math"
+	"strconv"
+	"testing"
+	"time"
+
+	"hifihub/server/internal/library"
+)
+
+// These cover the picker's arithmetic contracts from the survey's regression list
+// (R-SCORE / R-ALLOC / R-PICK). They run without a database on purpose: the ranking
+// rules are the part that silently degrades into "the same five songs forever", and a
+// library-backed test only shows that after a minute of playback.
+
+func radioSessionFor(anchor radioAnchor) *RadioSession {
+	return &RadioSession{
+		DeviceKey: "n1::dac",
+		NodeID:    "n1",
+		Seed:      "rs_test",
+		Novelty:   5,
+		Frac:      radioDefaultFrac,
+		FreshPct:  radioFreshShare,
+		Anchor:    anchor,
+	}
+}
+
+func TestRadioScoreBonusesAndCaps(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{Artist: " Band ", Album: "Album", Genres: "Rock;Jazz;Blues", DurMS: 200_000})
+	anchor := sess.Anchor.genreSet()
+	c := library.RadioCandidate{
+		ID: "t1", Artist: "band", Album: "album", Genre: "rock;jazz;blues",
+		DurationMS: 210_000, Favorited: true, PlayCount: 4,
+		LastPlayed: time.Now().Add(-200 * 24 * time.Hour).Unix(),
+		PlaysWindow: 5, Measured: 5,
+	}
+	score, fresh := radioScore(c, sess, anchor)
+	// +3 favourite, +20 genre (capped at two), +5 artist, -2 album, +3 stale,
+	// +1 duration, +4 completion.
+	if want := 3 + 20 + 5 - 2 + 3 + 1 + 4; score != want {
+		t.Fatalf("score = %d, want %d", score, want)
+	}
+	if !fresh {
+		t.Fatal("a track unheard for 200 days must count as fresh")
+	}
+	// Three shared genres must not beat two.
+	wide := c
+	wide.Genre = "rock;jazz;blues;metal"
+	if alt, _ := radioScore(wide, sess, anchor); alt != score {
+		t.Fatalf("genre bonus uncapped: %d vs %d", alt, score)
+	}
+	// A duration outside the ratio band earns nothing.
+	long := c
+	long.DurationMS = 480_000
+	if alt, _ := radioScore(long, sess, anchor); alt != score-1 {
+		t.Fatalf("duration band leaked: %d vs %d", alt, score)
+	}
+	// Untagged rows must not credit each other: the library splitter returns one
+	// empty value for an absent genre.
+	blank := radioSessionFor(radioAnchor{})
+	empty := blank.Anchor.genreSet()
+	if len(empty) != 0 {
+		t.Fatalf("an absent genre produced %v", empty)
+	}
+	untagged, _ := radioScore(library.RadioCandidate{ID: "u", Genre: "", PlayCount: 1, LastPlayed: time.Now().Unix()}, blank, empty)
+	if untagged != 0 {
+		t.Fatalf("two untagged rows earned %d points", untagged)
+	}
+}
+
+func TestRadioScoreNeedsTwoSamplesForCompletion(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	anchor := sess.Anchor.genreSet()
+	stale := time.Now().Add(-200 * 24 * time.Hour).Unix()
+	base, _ := radioScore(library.RadioCandidate{ID: "t0", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 0}, sess, anchor)
+	// One completed listen is not a rate: it must not move the score at all.
+	one, _ := radioScore(library.RadioCandidate{ID: "t1", PlayCount: 1, LastPlayed: stale, PlaysWindow: 1, Measured: 1}, sess, anchor)
+	if one != base {
+		t.Fatalf("a single completed listen moved the score from %d to %d", base, one)
+	}
+	good, _ := radioScore(library.RadioCandidate{ID: "t2", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 5}, sess, anchor)
+	bad, _ := radioScore(library.RadioCandidate{ID: "t3", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 1}, sess, anchor)
+	if good-base != 4 || bad-base != -3 {
+		t.Fatalf("completion bands: good %+d bad %+d (base %d)", good-base, bad-base, base)
+	}
+}
+
+func TestRadioWeightHasAFloor(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	now := time.Now().Unix()
+	// A disliked row deep in cooldown must stay reachable: the claim is downweighting,
+	// not exclusion, and exp(-40/6) alone would be ~1e-3 of any normal weight.
+	c := library.RadioCandidate{ID: "t", PlayCount: 9, LastPlayed: now - 60, PlaysRecent: 3, PlaysWindow: 9}
+	if w := radioWeight(-40, c, sess, now); !(w >= radioFloor) || math.IsNaN(w) {
+		t.Fatalf("weight %v fell below the floor %v", w, radioFloor)
+	}
+	if w := radioWeight(-40, library.RadioCandidate{ID: "t"}, sess, now); math.Abs(w-radioFloor) > 1e-9 {
+		t.Fatalf("an untouched over-penalised row should sit on the floor, got %v", w)
+	}
+	// The exp half must still rank: +20 genre beats +3 favourite by e^(17/6).
+	high := radioWeight(23, library.RadioCandidate{ID: "a"}, sess, now)
+	low := radioWeight(3, library.RadioCandidate{ID: "b"}, sess, now)
+	if !(high > low*2) {
+		t.Fatalf("score spread collapsed: %v vs %v", high, low)
+	}
+}
+
+func TestRadioCooldownDecaysAndReadsPicks(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	now := time.Now().Unix()
+	justPlayed := library.RadioCandidate{ID: "t", PlayCount: 2, LastPlayed: now - 60, PlaysRecent: 1}
+	pen, ok := radioCooldown(justPlayed, sess, now)
+	if !ok {
+		t.Fatal("a play one minute ago must apply a penalty")
+	}
+	if math.Abs(pen-radioPenFloor) > 0.06 {
+		t.Fatalf("fresh-play penalty %v, want the curve's floor %v", pen, radioPenFloor)
+	}
+	longAgo := library.RadioCandidate{ID: "t", PlayCount: 2, LastPlayed: now - int64((30 * 24 * time.Hour).Seconds())}
+	if pen, _ := radioCooldown(longAgo, sess, now); pen < 0.99 {
+		t.Fatalf("a 30-day gap should be back to neutral, got %v", pen)
+	}
+	// Queueing counts even though nothing was heard: an unheard batch is not "untouched".
+	picked := library.RadioCandidate{ID: "t", PlayCount: 2, LastPlayed: now - int64((10*24*time.Hour).Seconds()), LastPicked: now - 120}
+	if pen, _ := radioCooldown(picked, sess, now); pen > 0.75 {
+		t.Fatalf("a track queued two minutes ago was not held back: %v", pen)
+	}
+	if _, ok := radioCooldown(library.RadioCandidate{ID: "t"}, sess, now); ok {
+		t.Fatal("a row never played and never queued must carry no penalty")
+	}
+	if pen, _ := radioCooldown(library.RadioCandidate{ID: "t", LastPlayed: now + 3600}, sess, now); pen < radioPenFloor {
+		t.Fatalf("a clock-skewed future play broke the floor: %v", pen)
+	}
+	// A burst holds back harder than a single listen; a high-novelty radio holds back less.
+	single := library.RadioCandidate{ID: "t", PlayCount: 1, LastPlayed: now - 18*3600, PlaysRecent: 1}
+	burst := single
+	burst.PlaysRecent = 3
+	sessDefault := radioSessionFor(radioAnchor{})
+	sessDefault.Novelty = 0
+	exploratory := radioSessionFor(radioAnchor{})
+	exploratory.Novelty = 10
+	singlePen, _ := radioCooldown(single, sessDefault, now)
+	burstPen, _ := radioCooldown(burst, sessDefault, now)
+	if !(burstPen < singlePen) {
+		t.Fatalf("burst penalty %v should be stronger than a single listen %v", burstPen, singlePen)
+	}
+	explPen, _ := radioCooldown(single, exploratory, now)
+	if !(explPen > singlePen) {
+		t.Fatalf("novelty 10 should cool less than novelty 0: %v vs %v", explPen, singlePen)
+	}
+}
+
+func TestRadioScoreAllDropsQueuedAndAnchor(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	sess.AnchorID = "anchor"
+	now := time.Now().Unix()
+	cands := []library.RadioCandidate{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "anchor"}}
+	scored := radioScoreAll(cands, sess, []string{"b"}, now)
+	if len(scored) != 2 {
+		t.Fatalf("queued and anchor rows survived: %d picks", len(scored))
+	}
+	for i, p := range scored {
+		if p.ID == "b" || p.ID == "anchor" {
+			t.Fatalf("excluded row served: %s", p.ID)
+		}
+		if p.Weight < radioFloor {
+			t.Fatalf("weight below floor: %v", p.Weight)
+		}
+		if i > 0 && scored[i-1].Score < p.Score {
+			t.Fatal("the pool must stay ordered by score for the window to mean anything")
+		}
+	}
+	if len(radioScoreAll(cands, sess, []string{"a", "b", "c", "anchor"}, now)) != 0 {
+		t.Fatal("a fully queued pool must yield nothing rather than repeats")
+	}
+}
+
+func TestRadioArtistCapQuota(t *testing.T) {
+	if got := radioArtistCap(5, 0.4); got != 2 {
+		t.Fatalf("40%% of 5 = %d, want 2 (ceil, so the cap is not silently tightened)", got)
+	}
+	if got := radioArtistCap(5, 0.5); got != 3 {
+		t.Fatalf("50%% of 5 = %d, want 3", got)
+	}
+	for _, frac := range []float64{0, -1, math.NaN(), math.Inf(-1), 1.0 / 3} {
+		if got := radioArtistCap(5, frac); got < 1 || got > 5 {
+			t.Fatalf("fraction %v produced cap %d", frac, got)
+		}
+	}
+	for _, frac := range []float64{1, 2, math.Inf(1)} {
+		if got := radioArtistCap(5, frac); got != 5 {
+			t.Fatalf("fraction %v should allow the whole batch, got %d", frac, got)
+		}
+	}
+}
+
+func TestRadioFreshTargetCarriesRemainder(t *testing.T) {
+	// 30% of a five-track batch is 1.5 tracks. Rounding up every time would serve 40%;
+	// rounding down would serve 20%. The carry alternates instead.
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 30
+	var got []int
+	total := 0
+	for i := 0; i < 6; i++ {
+		target, carry := radioFreshTarget(5, sess.FreshPct, sess.FreshCarry)
+		got = append(got, target)
+		total += target
+		sess.FreshCarry = carry
+	}
+	want := []int{2, 1, 2, 1, 2, 1}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("fresh quota over six batches = %v, want %v", got, want)
+		}
+	}
+	if total != 9 {
+		t.Fatalf("six batches at 30%% of 5 should serve 9 fresh rows, got %d", total)
+	}
+	if c := radioClampCarry(-900); c != -50 {
+		t.Fatalf("debt escaped the clamp: %d", c)
+	}
+	if c := radioClampCarry(900); c != 50 {
+		t.Fatalf("credit escaped the clamp: %d", c)
+	}
+}
+
+func radioPool(artists, albums []string) []radioPick {
+	out := make([]radioPick, 0, len(artists))
+	for i := range artists {
+		out = append(out, radioPick{
+			ID: string(rune('a'+i)) + string(rune('0'+i/26)), Artist: artists[i], Album: albums[i],
+			Weight: 1, Fresh: i%2 == 0, Score: len(artists) - i,
+		})
+	}
+	return out
+}
+
+func TestRadioSampleRespectsArtistCapAndAlbumGap(t *testing.T) {
+	// Twelve rows, three artists, twelve distinct albums: every constraint is
+	// satisfiable, so the sampler must never need to relax.
+	artists := []string{"A", "A", "A", "A", "A", "A", "B", "B", "B", "C", "C", "C"}
+	albums := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}
+	scored := radioPool(artists, albums)
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 0
+	picked := radioSample(scored, 5, radioArtistCap(5, sess.Frac), sess, nil)
+	if len(picked) != 5 {
+		t.Fatalf("picked %d of a pool of 12", len(picked))
+	}
+	counts := map[string]int{}
+	seen := map[string]bool{}
+	seenAlbum := map[string]bool{}
+	for _, p := range picked {
+		counts[p.Artist]++
+		if seen[p.ID] {
+			t.Fatalf("duplicate inside one batch: %s", p.ID)
+		}
+		seen[p.ID] = true
+		if seenAlbum[p.Album] {
+			t.Fatalf("album %s repeated inside one batch", p.Album)
+		}
+		seenAlbum[p.Album] = true
+	}
+	for artist, n := range counts {
+		if n > 2 {
+			t.Fatalf("artist %s served %d times in a batch of 5 (cap 2)", artist, n)
+		}
+	}
+	// The tail of this batch suppresses its albums in the next one.
+	sess.LastAlbums = radioTailWindow(sess.LastAlbums, picked, radioGap, func(p radioPick) string { return p.Album })
+	sess.LastArtists = radioTailWindow(sess.LastArtists, picked, radioGap, func(p radioPick) string { return p.Artist })
+	if len(sess.LastAlbums) != radioGap {
+		t.Fatalf("album window should hold the last %d picks, got %v", radioGap, sess.LastAlbums)
+	}
+	next := radioSample(scored, 5, radioArtistCap(5, sess.Frac), sess, nil)
+	gap := map[string]bool{sess.LastAlbums[0]: true, sess.LastAlbums[1]: true}
+	for _, p := range next {
+		if gap[p.Album] {
+			t.Fatalf("album %s repeated across the batch boundary", p.Album)
+		}
+	}
+}
+
+func TestRadioSampleSpacesArtistsAcrossBatches(t *testing.T) {
+	// Eight artists, two rows each: the batch quota alone would happily serve the same
+	// artist in every batch, so the spacing window is what keeps a big artist from
+	// turning the run into an artist radio.
+	artists := []string{}
+	albums := []string{}
+	for i := 0; i < 16; i++ {
+		artists = append(artists, string(rune('A'+i/2)))
+		albums = append(albums, "al"+strconv.Itoa(i))
+	}
+	scored := radioPool(artists, albums)
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 0
+	first := radioSample(scored, 5, radioArtistCap(5, sess.Frac), sess, nil)
+	sess.LastArtists = radioTailWindow(nil, first, radioArtistSpacing, func(p radioPick) string { return p.Artist })
+	if len(sess.LastArtists) != radioArtistSpacing {
+		t.Fatalf("the spacing window should hold %d picks, got %v", radioArtistSpacing, sess.LastArtists)
+	}
+	second := radioSample(scored, 5, radioArtistCap(5, sess.Frac), sess, nil)
+	if len(second) != 5 {
+		t.Fatalf("spacing stalled the batch at %d picks", len(second))
+	}
+	spaced := map[string]bool{}
+	for _, a := range sess.LastArtists {
+		spaced[a] = true
+	}
+	for _, p := range second {
+		if spaced[p.Artist] {
+			t.Fatalf("artist %s returned inside the %d-pick spacing window", p.Artist, radioArtistSpacing)
+		}
+	}
+	// A pool with no other artist must relax the spacing rather than stop serving.
+	one := radioSample(radioPool([]string{"Solo", "Solo"}, []string{"x", "y"}), 2, 2,
+		&RadioSession{Frac: radioDefaultFrac, LastArtists: []string{"Solo", "Solo"}}, nil)
+	if len(one) != 2 {
+		t.Fatalf("an unavoidable repeat cost the batch: %d of 2 picks", len(one))
+	}
+}
+
+func TestRadioSampleRelaxesBeforeGivingUp(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 0
+	// One artist owns the top of the ranking and the albums collide, so a naive picker
+	// either breaks a constraint or returns fewer rows than asked for. Serving all five
+	// with a broken gap beats stalling.
+	scored := radioPool(
+		[]string{"A", "A", "A", "A", "A", "B", "C"},
+		[]string{"x", "x", "x", "y", "y", "x", "y"},
+	)
+	picked := radioSample(scored, 5, 2, sess, nil)
+	if len(picked) != 5 {
+		t.Fatalf("picker stalled at %d picks", len(picked))
+	}
+	seen := map[string]bool{}
+	for _, p := range picked {
+		if seen[p.ID] {
+			t.Fatalf("duplicate after relaxation: %s", p.ID)
+		}
+		seen[p.ID] = true
+	}
+}
+
+func TestRadioSampleFillsFreshQuota(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 100
+	scored := radioPool(
+		[]string{"A", "B", "C", "D", "E", "F", "G", "H"},
+		[]string{"1", "2", "3", "4", "5", "6", "7", "8"},
+	)
+	// radioPool marks even indices fresh, so a full quota must draw only those.
+	picked := radioSample(scored, 4, 4, sess, nil)
+	if len(picked) != 4 {
+		t.Fatalf("picked %d", len(picked))
+	}
+	for _, p := range picked {
+		if !p.Fresh {
+			t.Fatalf("a 100%% discovery quota served the known row %s", p.ID)
+		}
+	}
+	if sess.FreshCarry != 0 {
+		t.Fatalf("a met quota left debt behind: %d", sess.FreshCarry)
+	}
+	// With nothing fresh left, the batch must still fill rather than stall.
+	known := radioPool([]string{"A", "B", "C", "D"}, []string{"1", "2", "3", "4"})
+	for i := range known {
+		known[i].Fresh = false
+	}
+	sess.FreshCarry = 0
+	if got := radioSample(known, 4, 4, sess, nil); len(got) != 4 {
+		t.Fatalf("an unreachable quota stalled the batch: %d of 4", len(got))
+	}
+}
+
+func TestRadioSampleHandlesTinyPoolAndBadWeights(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	tiny := []radioPick{{ID: "a", Artist: "A", Album: "x", Weight: 1, Fresh: true}}
+	if got := radioSample(tiny, 5, 2, sess, nil); len(got) != 1 {
+		t.Fatalf("tiny pool served %d picks", len(got))
+	}
+	broken := []radioPick{
+		{ID: "a", Artist: "A", Album: "x", Weight: math.NaN()},
+		{ID: "b", Artist: "B", Album: "y", Weight: math.Inf(1)},
+		{ID: "c", Artist: "C", Album: "z", Weight: 0},
+		{ID: "d", Artist: "D", Album: "w", Weight: 2},
+	}
+	for _, rnd := range []func() float64{nil, func() float64 { return math.NaN() }, func() float64 { return -1 }, func() float64 { return 0.5 }} {
+		if got := radioSample(broken, 4, 4, sess, rnd); len(got) != 4 {
+			t.Fatalf("invalid weights or random source cost picks: %d of 4", len(got))
+		}
+	}
+	if radioSample(nil, 5, 2, sess, nil) != nil {
+		t.Fatal("an empty pool must return nothing")
+	}
+}
+
+func TestRadioSampleDrawsByWeight(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{})
+	sess.FreshPct = 0
+	scored := radioPool([]string{"A", "B", "C"}, []string{"1", "2", "3"})
+	scored[0].Weight, scored[1].Weight, scored[2].Weight = 100, 1, radioFloor
+	// r=0 always lands on the first slice of the distribution, which the heaviest row
+	// owns; r near 1 walks to the tail, which must still be drawable.
+	bottom := 0
+	for i := 0; i < 200; i++ {
+		if radioSample(scored, 1, 1, sess, func() float64 { return 0 })[0].ID == scored[0].ID {
+			bottom++
+		}
+	}
+	if bottom != 200 {
+		t.Fatalf("the heaviest row won %d/200 draws at r=0", bottom)
+	}
+	tail := map[string]int{}
+	for i := 0; i < 200; i++ {
+		tail[radioSample(scored, 1, 1, sess, func() float64 { return 0.9999 })[0].ID]++
+	}
+	if tail[scored[2].ID] == 0 {
+		t.Fatal("a floored weight was never reachable: downweighting became exclusion")
+	}
+}
