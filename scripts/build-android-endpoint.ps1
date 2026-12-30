@@ -14,7 +14,7 @@ $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Project = Join-Path $Root "android-endpoint"
 # Bump per release: the OTA client compares version_code against the installed
 # package, so republishing the same number leaves devices saying "已是最新版本".
-$Version = if ($env:VERSION) { $env:VERSION } else { "1.22" }
+$Version = if ($env:VERSION) { $env:VERSION } else { "1.23" }
 
 $Ndk = "D:\android-tools\android-sdk\ndk\26.3.11579264"
 $Llvm = Join-Path $Ndk "toolchains\llvm\prebuilt\windows-x86_64\bin"
