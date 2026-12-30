@@ -9,6 +9,28 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.24 — 2026-12-30
+
+**中文**
+
+- **ffmpeg 兜底解码：MP3 / AAC / OGG / 浮点 WAV 能播了**：这几类格式服务端一直没有原生解码器，过去在曲库里直接灰着选不中；现在打开失败且属于"ffmpeg 转得动"的格式时自动改走 ffmpeg 转 PCM，起播、进度、seek 与队列连播跟其它格式一样，本地源与网络共享源都覆盖，CUE 整轨的采样窗在转换链上照样保留。
+- **"格式能不能转"与"这台机器装没装 ffmpeg"分开记账**：曲目新增一条格式事实（探测得出采样率与声道且非 DSD 即为可转换），可播标志回到它该有的派生身份；服务端每次启动按本机 ffmpeg 可用性两向对账——装上就重启即可选、卸掉就退回不可选，原生解码器支持的曲目永不被撤销，也不用重扫整库。
+- **缺依赖给明确原因，不拖到播一半失败**：转换链找不到 ffmpeg 时播放请求直接回"播放该格式需要 ffmpeg，请安装后重试"并带上格式名，简中、繁中与英文词条同批补齐；认得出是音频却读不出采样率的行提示重扫该源。
+- **徽标说实话**：走格式兜底的播放在播放条与控制台显示"已转换"，同时不再冒充"位完美"；只有真正带 DSD 速率的播放才自称 DSD→PCM，信号路径弹层为这一档单独立一条措辞。
+- **严格位完美会话对这类曲目放行**：`strict` 音量模式遇到只有转换通路的曲目按选型放行（没有更优的备选可拒），既有的 EQ 硬锁拒绝口径一字未动。
+- **备份带走格式事实**：曲库备份导出包含"可转换"，恢复到另一台服务端时按落地机器的 ffmpeg 可用性重算可播状态，不继承导出机器的结论；旧版备份缺这一字段照样能恢复。
+- **质量底线**：Go 48 个包全量绿、1,037 项前端守卫用例（网页控制台 995 + 端侧 42）全过；本轮在服务端用线上曲库快照起独立实例做端到端验收——57 行可转换曲目随 ffmpeg 可用性在 55,286 与 55,229 之间双向对账、转换播放零欠载且 seek 正常、严格模式放行、备份导出与恢复按本机重算，系统 ffmpeg 全程未被改动。
+
+**English**
+
+- **ffmpeg fallback decoding: MP3 / AAC / OGG / float WAV now play**: these formats never had a native decoder and simply stayed greyed out in the library. When opening a file fails and ffmpeg can turn it into PCM, the server now falls back to that path automatically — start, progress, seeking and queue advance behave as with any other format, on local and network shares alike, and the CUE sample window survives the conversion chain.
+- **"Can this format be converted" is now separate from "does this machine have ffmpeg"**: a track records a format fact (identifiable rate and channel count, not DSD) while the playable flag returns to being derived. Each start reconciles it both ways against this host's ffmpeg — install it and restart to make rows selectable, remove it and they go back to unselectable. Natively decodable formats are never revoked and no rescan is required.
+- **A missing dependency says so up front**: if the conversion path cannot find ffmpeg, the play request answers immediately with "this format needs ffmpeg, please install it and retry (format named)", with the Simplified, Traditional and English strings shipped in the same batch; rows the probe recognised as audio but could not measure ask for a rescan of that source instead.
+- **The badge tells the truth**: a fallback-converted play shows "converted" on the player bar and in the console and no longer claims bit-perfect; only a stream that really carries a DSD rate calls itself DSD→PCM, and the signal-path sheet gained its own wording for this case.
+- **Strict volume mode admits these tracks**: a `strict` bit-perfect session plays a track whose only path is conversion rather than refusing it, since there is no better candidate to prefer; the existing EQ hard-lock is untouched.
+- **Backups carry the format fact**: the library backup exports "convertible", and restoring onto another server recomputes playability from that machine's ffmpeg instead of inheriting the exporter's verdict; backups written before this column still restore cleanly.
+- **Quality floor**: all 48 Go packages pass and the 1,037 front-end guard cases (995 console + 42 endpoint-side) are green; the change was signed off against a snapshot of the production library on the server itself in an isolated instance — 57 convertible rows reconciled between 55,286 and 55,229 playable both ways, converted playback with zero underruns and working seeks, strict mode admitting the track, and backup export/restore reconciled per host, all without touching the system ffmpeg.
+
 ## 1.23 — 2026-12-30
 
 **中文**
