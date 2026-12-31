@@ -351,7 +351,9 @@ test("the scrub card reports database rows and keeps the browse cache read-only"
       { id: "dist-packages", count: 0, bytes: 0, deletable: true },
       { id: "update-nodes", count: 12, bytes: 0, deletable: true },
       { id: "volume-discoveries", count: 2, bytes: 0, deletable: true },
-      { id: "browse-cache", count: 40, bytes: 524288, deletable: false, reason: "auto_prune" }
+      { id: "browse-cache", count: 40, bytes: 524288, deletable: false, reason: "auto_prune" },
+      { id: "command-history", count: 5, bytes: 20480, deletable: true },
+      { id: "task-history", count: 3, bytes: 4096, deletable: true }
     ],
     preview_token: "tok-rows"
   };
@@ -375,6 +377,10 @@ test("the scrub card reports database rows and keeps the browse cache read-only"
   assert.match(body, /40 行 · /);
   assert.match(body, /随曲库代际自动收敛/);
   assert.match(body, /disabled[^>]*data-id="browse-cache"|data-id="browse-cache"[^>]*disabled/);
+  assert.match(body, /超期命令历史/);
+  assert.match(body, /5 行 · /);
+  assert.match(body, /超期任务历史/);
+  assert.match(body, /3 行 · /);
 
   await h.run("CHG['settings-scrub-pick']({dataset:{id:'update-nodes'},checked:true})");
   await h.run("CHG['settings-scrub-pick']({dataset:{id:'volume-discoveries'},checked:true})");

@@ -7488,6 +7488,22 @@
     },
     {
       "indent": "  ",
+      "key": "超期命令历史",
+      "values": [
+        "逾期命令歷史",
+        "Overdue command history"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "超期任务历史",
+      "values": [
+        "逾期任務歷史",
+        "Overdue task history"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "{count} 项 · {size}",
       "values": [
         "{count} 項 · {size}",

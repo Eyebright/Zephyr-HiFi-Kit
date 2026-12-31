@@ -2220,10 +2220,10 @@ async function settingsVersionsCheck() {
 // 不可用的行带着机读原因降级展示，绝不因一项失败让整卡报错。
 const SETTINGS_SCRUB_PREVIEW_TASK = "settings-scrub-preview";
 const SETTINGS_SCRUB_TASK = "settings-scrub-run";
-const SCRUB_ITEM_LABELS = { stage: "升级暂存目录", "feed-cache": "发布渠道缓存", "dist-packages": "下载库安装包", "update-nodes": "终端收敛残留记录", "volume-discoveries": "超期未确认的 U 盘候选", "browse-cache": "浏览缓存（仅报告）" };
+const SCRUB_ITEM_LABELS = { stage: "升级暂存目录", "feed-cache": "发布渠道缓存", "dist-packages": "下载库安装包", "update-nodes": "终端收敛残留记录", "volume-discoveries": "超期未确认的 U 盘候选", "browse-cache": "浏览缓存（仅报告）", "command-history": "超期命令历史", "task-history": "超期任务历史" };
 // The row items count database records, not files: the console says 行 and skips the
 // byte wording (their bytes are 0 or, for the browse cache, only informational).
-const SCRUB_ROW_ITEMS = { "update-nodes": true, "volume-discoveries": true, "browse-cache": true };
+const SCRUB_ROW_ITEMS = { "update-nodes": true, "volume-discoveries": true, "browse-cache": true, "command-history": true, "task-history": true };
 const SCRUB_REASON_NOTES = {
   not_configured: "该目录尚未启用，无需清理。",
   unwritable: "目录当前不可写（可能归属 root 或其他服务），这里无法删除。",

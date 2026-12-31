@@ -589,6 +589,8 @@ const SETTINGS_I18N_ADMIN_ENTRIES = {
   "终端收敛残留记录": ["終端收斂殘留記錄", "Terminal convergence leftovers"],
   "超期未确认的 U 盘候选": ["超期未確認的 U 盤候選", "Overdue unconfirmed USB candidates"],
   "浏览缓存（仅报告）": ["瀏覽快取（僅報告）", "Browse cache (report only)"],
+  "超期命令历史": ["逾期命令歷史", "Overdue command history"],
+  "超期任务历史": ["逾期任務歷史", "Overdue task history"],
   "{count} 项 · {size}": ["{count} 項 · {size}", "{count} items · {size}"],
   "{count} 行": ["{count} 列", "{count} rows"],
   "{count} 行 · {size}": ["{count} 列 · {size}", "{count} rows · {size}"],
