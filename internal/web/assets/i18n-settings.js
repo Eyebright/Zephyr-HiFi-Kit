@@ -351,5 +351,15 @@ const SETTINGS_I18N_ENTRIES = {
   "随意听偏好已保存到此浏览器。": ["隨意聽偏好已儲存到此瀏覽器。", "Radio preference saved in this browser."],
   "随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。": ["隨意聽偏好已儲存到此瀏覽器，正在隨意聽的播放裝置已一併重調。", "Radio preference saved in this browser, and every device on radio was retuned."],
   "浏览器无法保存随意听偏好，本次改动仍已生效；关闭页面后可能恢复原设置。": ["瀏覽器無法儲存隨意聽偏好，本次改動仍已生效；關閉頁面後可能恢復原設定。", "The browser could not save the radio preference. It still applies now, but may revert after closing this page."],
+  "服务端": ["伺服器", "Server"],
+  "终端收敛": ["終端收斂", "Terminal convergence"],
+  "待升级": ["待更新", "Pending upgrade"],
+  "升级中": ["更新中", "Upgrading"],
+  "等待空闲": ["等待閒置", "Waiting for idle"],
+  "待用户确认": ["待使用者確認", "Awaiting user confirmation"],
+  "已暂停": ["已暫停", "Suspended"],
+  "离线": ["離線", "Offline"],
+  "不支持": ["不支援", "Unsupported"],
+  "立即检查": ["立即檢查", "Check now"],
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

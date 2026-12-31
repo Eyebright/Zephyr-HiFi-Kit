@@ -210,6 +210,61 @@ test("metadata organization rejects an incomplete preview token", async () => {
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /补齐预览结果无效/);
 });
 
+test("the version card stays a locked note until the admin unlocks it", async () => {
+  const h = harness(); h.open("maintenance");
+  await h.run("settingsRefreshVersions()");
+  assert.equal(h.calls.filter(c => c.route.endsWith("/settings/maintenance/versions")).length, 0);
+  assert.match(h.elements.get("#settings-versions-body").innerHTML, /解锁管理员后读取版本体检/);
+});
+
+test("the maintenance version card paints the aggregate and points each gap at its acting section", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  const report = {
+    server: { current: "0.9.0", latest: "0.9.1", available: true, state: "idle", checked_at: 100, auto_apply: false },
+    manifest: { kind: "github", trust: "none", channel: "stable" },
+    fleet: { target: "0.9.0", target_source: "server", counts: { converged: 2, suspended: 1, waiting_idle: 1 }, nodes: [] },
+    android: { channel: "1.2.0", published: "1.1.0", ahead_nodes: 1 }
+  };
+  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/versions"); return response(report); };
+  await h.run("settingsRefreshVersions(() => true)");
+  assert.deepEqual(h.calls.filter(c => c.route.endsWith("/versions")), [{ method: "GET", route: "/api/v1/settings/maintenance/versions" }]);
+  const body = h.elements.get("#settings-versions-body").innerHTML;
+  assert.match(body, /当前版本 0\.9\.0 · 发现新版本 0\.9\.1/);
+  assert.match(body, /data-act="settings-goto-about"/);
+  assert.match(body, /data-act="settings-goto-packages"/);
+  assert.match(body, /等待空闲的终端正在播放/);
+  assert.match(body, /渠道已发布 1\.2\.0，尚未复制到本机下载库/);
+  assert.match(body, /1 台安卓终端正等待用户在设备上确认升级/);
+  assert.match(body, /data-act="settings-versions-check"/);
+  // 未签名渠道要如实报"未启用"，不能画成校验通过。
+  assert.match(body, /未启用签名校验/);
+});
+
+test("the version check polls the feed once through /update/check and reloads the card", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  const report = { server: { current: "0.9.0", latest: "0.9.1", available: true, state: "idle", checked_at: 200 }, manifest: { kind: "github", trust: "none" }, fleet: { counts: {} }, android: {} };
+  let checked = false;
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/update/check") { checked = true; assert.equal(opts.method, "POST"); return response({ current: "0.9.0", latest: "0.9.1", available: true, state: "idle", checked_at: 200 }); }
+    assert.ok(checked, "the card only reloads after the check answered");
+    assert.equal(route, "/api/v1/settings/maintenance/versions");
+    return response(report);
+  };
+  h.calls.length = 0;
+  await h.run("ACT['settings-versions-check']()");
+  assert.deepEqual(h.calls.map(c => c.route), ["/api/v1/update/check", "/api/v1/settings/maintenance/versions"]);
+  assert.equal(h.run("SETTINGS.busy.has('settings-versions-check')"), false);
+  assert.match(h.elements.get("#settings-versions-body").innerHTML, /当前版本 0\.9\.0/);
+
+  // 更新服务未接线时聚合读退化为卡内一句说明，不拖红整页。
+  h.calls.length = 0;
+  h.fetchHandler = () => errorResponse(503, "update_unavailable");
+  await h.run("settingsRefreshVersions(() => true)");
+  assert.match(h.elements.get("#settings-versions-body").innerHTML, /settings-note err/);
+});
+
 test("late metadata preview cannot restore data after logout, session loss or view changes", async () => {
   for (const change of ["logout", "session", "view"]) {
     const h = harness(); h.open("maintenance");
@@ -256,9 +311,9 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 8, "eight cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 9, "nine cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
+  for (const title of ["音乐数据概况", "版本迭代体检", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;

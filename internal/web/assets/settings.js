@@ -272,7 +272,7 @@ const SETTINGS_SECTION_LOADERS = {
     () => refreshCatalog(),
     () => settingsRefreshAptSources()
   ],
-  maintenance: [current => settingsRefreshMaintenance(current)],
+  maintenance: [current => settingsRefreshMaintenance(current), current => settingsRefreshVersions(current)],
   about: [
     current => settingsAdmin() ? settingsRefreshConnect(current) : null,
     () => $("#settings-content-about") ? settingsMcpTokensRefresh() : null,
@@ -2030,6 +2030,7 @@ function settingsGreetName() {
 
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
+    <section class="card"><h3>${icon("refresh", 17)} ${settingsT("版本迭代体检")}</h3><p>${settingsT("汇总服务端、发布渠道、终端与安卓安装包的已知版本状态；这里只读本地记录，点「立即检查」才会查询发布源一次。")}</p><div id="settings-versions-body">${settingsNote("解锁管理员后读取版本体检。")}</div><div id="settings-versions-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("grid", 17)} ${settingsT("封面管理")}</h3><p>${settingsT("封面记录与图片都存在服务端；这里读用量、补全封面并清理，原音频不受影响。")}</p><div id="settings-covers-body">${settingsNote("解锁管理员后读取封面统计。")}</div><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("listView", 17)} ${settingsT("歌词管理")}</h3><p>${settingsT("歌词按曲目缓存在服务端；终端播放时按需在线拉取，这里只读统计与清理。")}</p><div id="settings-lyrics-body">${settingsNote("解锁管理员后读取歌词统计。")}</div><div id="settings-lyrics-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("曲库信息修复")}</h3><p>两种修复都只改写曲库记录，不动原音频；先预览，确认后才写曲库。</p><div class="settings-maintenance-row"><div><strong>${settingsT("补齐缺失标签")}</strong><p>${settingsT("读取每个候选文件的标签，按标签与目录规则填空，并重新合并这些曲目的专辑卡片。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "metadata-preview", icon: "eye", busyLabel: "正在预览…" })}${settingsButton("metadata-apply", "按预览补齐…", { domId: "metadata-apply", admin: true, task: "metadata-apply", className: "danger sm", busyLabel: "正在补齐…", blocked: true })}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite"></div><div class="settings-maintenance-row"><div><strong>${settingsT("修复乱码标签")}</strong><p>${settingsT("只依据文件名和上级目录改写损坏字段；不读音频、不改曲目 ID。")}</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye", task: "text-repair-preview", busyLabel: "正在预览…" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "text-repair-apply", className: "danger sm", busyLabel: "正在修复…" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
@@ -2045,6 +2046,7 @@ async function settingsRefreshMaintenance(current) {
     const el = $("#settings-maintenance-counts"); if (el) el.innerHTML = settingsNote("维护统计、备份、恢复与清理均需管理员解锁。");
     settingsPaintMetadataOrganization();
     settingsSyncCoverFillPoll();
+    SETTINGS.versions = null; SETTINGS.versionsError = ""; settingsPaintVersions();
     return;
   }
   // Paint the last known stats instantly; the fresh fetch replaces them in
@@ -2110,6 +2112,106 @@ function settingsPaintLyrics() {
     ${have === 0 ? settingsNote("曲库还没有歌词缓存。扫描带词文件或在终端播放后这里才会出现记录。") : ""}
     <div class="settings-maintenance-row"><div><strong>${settingsT("清理在线歌词")}</strong><p>${settingsT("删除在线抓到的歌词，以及它留下的未命中与待补记录；下次播放重新查找。内嵌与同名侧车歌词不受影响。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清理在线歌词…", { admin: true, task: SETTINGS_LYRICS_TASKS.online, kind: "online", busyLabel: "正在清理…" })}</span></div>
     <div class="settings-maintenance-row"><div><strong>${settingsT("清空全部歌词缓存")}</strong><p>${settingsT("删除全部歌词缓存行；内嵌与 .lrc 文件本身不动，重扫或播放后重建。")}</p></div><span class="acts">${settingsButton("settings-lyrics-clear", "清空全部歌词缓存…", { admin: true, task: SETTINGS_LYRICS_TASKS.all, kind: "all", className: "danger sm", busyLabel: "正在清空…" })}</span></div>`;
+}
+// --- 版本迭代体检 ---
+// 这张卡回答"谁落后了、该去哪儿动手"：四行全部取自营点子系统的本地快照，聚合端点不碰网络；
+// 唯一会查询发布源的出口是下面的「立即检查」按钮，升级动作本身仍留在「关于我们」页执行。
+const SETTINGS_VERSIONS_TASK = "settings-versions-check";
+async function settingsRefreshVersions(current) {
+  if (!settingsAdmin()) { SETTINGS.versions = null; SETTINGS.versionsError = ""; settingsPaintVersions(); return; }
+  try {
+    const report = await api("GET", "/settings/maintenance/versions");
+    if (current && !current()) return;
+    SETTINGS.versions = report || null; SETTINGS.versionsError = "";
+  } catch (e) {
+    if (current && !current()) return;
+    SETTINGS.versions = null;
+    // 会话过期交给统一的会话复查处理；其余失败只在卡内留一句可重试的说明。
+    SETTINGS.versionsError = e && e.status === 401 ? "" : String((e && e.message) || settingsT("无法读取版本体检状态。"));
+  }
+  settingsPaintVersions();
+}
+function settingsVersionsRow(title, text, acts) {
+  return settingsHTML`<div class="settings-maintenance-row"><div><strong>${esc(settingsT(title))}</strong><p>${esc(text)}</p></div>${acts ? `<span class="acts">${acts}</span>` : ""}</div>`;
+}
+function settingsVersionsServerRow(v) {
+  const s = v.server || {};
+  let fact;
+  if (s.state === "applying") fact = settingsT("正在升级服务端，请稍候。");
+  else if (s.state === "restarting") fact = settingsT("服务端正在重启以落地新版本。");
+  else if (s.restart_required) fact = settingsT("新版已就位，重启后生效。");
+  else if (s.state === "failed") fact = s.detail ? settingsT("上次升级未完成：{detail}", { detail: s.detail }) : settingsT("上次升级未完成。");
+  else if (s.state === "offline") fact = settingsT("发布源暂不可达，这里显示的是上次检查的结果。");
+  else if (s.available) fact = settingsT("发现新版本 {latest}，请到「关于我们」执行升级。", { latest: s.latest });
+  else if (s.checked_at) fact = settingsT("已是发布源已知的最新版本。");
+  else fact = settingsT("尚未查询过发布源，可点下方「立即检查」。");
+  const bits = [settingsT("当前版本 {current}", { current: s.current || "—" }), fact];
+  if (s.auto_apply) bits.push(settingsT("自动升级已开启"));
+  const calm = s.state !== "applying" && s.state !== "restarting" && !s.restart_required;
+  const acts = s.available && calm ? settingsButton("settings-goto-about", "前往「关于我们」", { icon: "chevR" }) : "";
+  return settingsVersionsRow("服务端", bits.join(" · "), acts);
+}
+function settingsVersionsChannelRow(v) {
+  const m = v.manifest || {};
+  const trusts = {
+    verified: settingsT("文档已通过内置公钥校验"),
+    cached: settingsT("当前使用上次校验通过的缓存文档"),
+    fallback: settingsT("已回退到未签名的发布渠道"),
+    invalid: settingsT("文档校验失败，自动升级已停用")
+  };
+  const bits = [m.kind === "manifest" ? settingsT("已签名渠道文档") : settingsT("GitHub 发布渠道")];
+  if (m.channel) bits.push(settingsT("渠道 {channel}", { channel: m.channel }));
+  bits.push(trusts[m.trust] || settingsT("未启用签名校验"));
+  if (m.error) bits.push(settingsT("最近一次读取失败：{error}", { error: m.error }));
+  return settingsVersionsRow("发布渠道", bits.join(" · "));
+}
+function settingsVersionsFleetRow(v) {
+  const f = v.fleet || {}, c = f.counts || {};
+  const head = [f.target ? settingsT("目标版本 {target}", { target: f.target }) : settingsT("尚无目标版本")];
+  head.push(f.target_source === "manifest" ? settingsT("终端按渠道兼容矩阵跟随") : settingsT("终端跟随服务端版本"));
+  const labels = [["converged", "已收敛"], ["pending", "待升级"], ["upgrading", "升级中"], ["waiting_idle", "等待空闲"], ["await_confirm", "待用户确认"], ["suspended", "已暂停"], ["offline", "离线"], ["unsupported", "不支持"]];
+  const tiles = labels.filter(([key]) => Number(c[key]) > 0).map(([key, label]) => settingsT(label) + " " + settingsNumber(Number(c[key])));
+  if (tiles.length) head.push(tiles.join(" · "));
+  const notes = [];
+  if (Number(c.waiting_idle) > 0) notes.push(settingsT("等待空闲的终端正在播放，空闲后会自动续跑升级。"));
+  if (Number(c.suspended) > 0) notes.push(settingsT("有终端升级失败被暂停，可在「组件与软件包」重试。"));
+  const acts = Number(c.suspended) > 0 ? settingsButton("settings-goto-packages", "前往「组件与软件包」", { icon: "chevR" }) : "";
+  return settingsVersionsRow("终端收敛", [head.join("；") + "。"].concat(notes).join(" "), acts);
+}
+function settingsVersionsAndroidRow(v) {
+  const a = v.android || {};
+  const bits = [a.published ? settingsT("下载库已发布 {version}", { version: a.published }) : settingsT("本机下载库尚未发布安卓安装包")];
+  if (a.channel && a.channel !== a.published) bits.push(settingsT("渠道已发布 {version}，尚未复制到本机下载库", { version: a.channel }));
+  const notes = [];
+  if (Number(a.ahead_nodes) > 0) notes.push(settingsT("{n} 台安卓终端正等待用户在设备上确认升级。", { n: settingsNumber(Number(a.ahead_nodes)) }));
+  return settingsVersionsRow("安卓终端", [bits.join("；") + "。"].concat(notes).join(" "));
+}
+function settingsPaintVersions() {
+  const el = $("#settings-versions-body"); if (!el) return;
+  if (!settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取版本体检。"); return; }
+  const v = SETTINGS.versions;
+  if (!v) { el.innerHTML = SETTINGS.versionsError ? settingsNote(SETTINGS.versionsError, "err") : settingsNote("正在读取版本状态…"); return; }
+  el.innerHTML = settingsHTML`${settingsVersionsServerRow(v)}${settingsVersionsChannelRow(v)}${settingsVersionsFleetRow(v)}${settingsVersionsAndroidRow(v)}
+    <div class="settings-maintenance-row"><div><strong>${esc(settingsT("发布源检查"))}</strong><p>${esc(settingsT("检查会查询发布源一次并刷新卡内状态；执行升级仍需到「关于我们」确认。"))}</p></div><span class="acts">${settingsButton("settings-versions-check", "立即检查", { admin: true, task: SETTINGS_VERSIONS_TASK, icon: "refresh", busyLabel: "正在检查…" })}</span></div>`;
+}
+async function settingsVersionsCheck() {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_VERSIONS_TASK)) return;
+  SETTINGS.busy.add(SETTINGS_VERSIONS_TASK); settingsApplyAccess(); settingsPaintVersions();
+  settingsError("settings-versions-error", "");
+  try {
+    const st = await api("POST", "/update/check");
+    // 检查改写的正是聚合读的四块状态；回读一次让整张卡来自同一次现状，而不是逐块猜测。
+    await settingsRefreshVersions(() => true);
+    const s = (SETTINGS.versions && SETTINGS.versions.server) || st;
+    if (s && s.state === "offline") settingsToast(settingsT("发布源暂时不可达，请稍后重试。"), "warn");
+    else if (s && s.state === "failed") settingsToast(settingsT("版本检查未能完成，请查看服务端状态。"), "err");
+    else if (s && s.available) settingsToast(settingsT("发现新版本 {latest}。", { latest: s.latest }), "ok");
+    else settingsToast(settingsT("服务端已是最新版本。"), "ok");
+  } catch (e) {
+    await settingsFailure(e, "settings-versions-error", settingsT("版本检查失败，请刷新状态核实。"));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_VERSIONS_TASK); settingsApplyAccess(); settingsPaintVersions();
+  }
 }
 // --- 歌词缓存清理 ---
 // A lyric row is a cache: deleting one costs a re-read or a request to the provider on the next
@@ -2476,7 +2578,7 @@ function settingsLanguageChanged() {
       if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
-      settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll();
+      settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll(); settingsPaintVersions();
     } else if (id === "folders") {
       const editor = $("#settings-folder-editor [data-settings-form='settings-mount-save']")?.dataset.id;
       const countNote = $("#settings-count-note");
@@ -2573,6 +2675,9 @@ Object.assign(ACT, {
   "settings-cover-fill-run": () => settingsCoverFillRun(),
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
   "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
+  "settings-versions-check": () => settingsVersionsCheck(),
+  "settings-goto-about": () => settingsAnchorsJump("about"),
+  "settings-goto-packages": () => settingsAnchorsJump("packages"),
   "metadata-preview": () => settingsMetadataPreview(),
   "metadata-apply": () => settingsMetadataApply(),
   "text-repair-preview": () => settingsTextRepairPreview(),

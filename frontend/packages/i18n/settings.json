@@ -6933,6 +6933,470 @@
         "瀏覽器無法儲存隨意聽偏好，本次改動仍已生效；關閉頁面後可能恢復原設定。",
         "The browser could not save the radio preference. It still applies now, but may revert after closing this page."
       ]
+    },
+    {
+      "indent": "  ",
+      "key": "版本迭代体检",
+      "values": [
+        "版本迭代體檢",
+        "Version iteration check"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "汇总服务端、发布渠道、终端与安卓安装包的已知版本状态；这里只读本地记录，点「立即检查」才会查询发布源一次。",
+      "values": [
+        "彙總伺服器、發布管道、終端與安卓安裝包的已知版本狀態；這裡只讀本地記錄，點「立即檢查」才會查詢發布源一次。",
+        "Summarizes the known version state of the server, the release channel, terminals and the Android package. This card only reads local records; checking queries the release source once."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "解锁管理员后读取版本体检。",
+      "values": [
+        "解鎖管理員後讀取版本體檢。",
+        "Unlock administrator access to read the version check."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "正在读取版本状态…",
+      "values": [
+        "正在讀取版本狀態…",
+        "Reading version status…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "无法读取版本体检状态。",
+      "values": [
+        "無法讀取版本體檢狀態。",
+        "Cannot read the version check status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "服务端",
+      "values": [
+        "伺服器",
+        "Server"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "当前版本 {current}",
+      "values": [
+        "目前版本 {current}",
+        "Current version {current}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "正在升级服务端，请稍候。",
+      "values": [
+        "正在更新伺服器，請稍候。",
+        "The server is updating. Please wait."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "服务端正在重启以落地新版本。",
+      "values": [
+        "伺服器正在重新啟動以套用新版本。",
+        "The server is restarting to apply the new version."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "新版已就位，重启后生效。",
+      "values": [
+        "新版本已就位，重新啟動後生效。",
+        "The new version is staged and takes effect after a restart."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "上次升级未完成：{detail}",
+      "values": [
+        "上次更新未完成：{detail}",
+        "The last upgrade did not finish: {detail}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "上次升级未完成。",
+      "values": [
+        "上次更新未完成。",
+        "The last upgrade did not finish."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布源暂不可达，这里显示的是上次检查的结果。",
+      "values": [
+        "發布源暫無法連線，這裡顯示的是上次檢查的結果。",
+        "The release source is unreachable; this shows the result of the last check."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发现新版本 {latest}，请到「关于我们」执行升级。",
+      "values": [
+        "發現新版本 {latest}，請到「關於我們」執行更新。",
+        "A new version {latest} is available. Run the upgrade from About."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已是发布源已知的最新版本。",
+      "values": [
+        "已是發布源已知的最新版本。",
+        "Already the newest version known to the release source."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "尚未查询过发布源，可点下方「立即检查」。",
+      "values": [
+        "尚未查詢過發布源，可點下方「立即檢查」。",
+        "The release source has not been queried yet. Use Check now below."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "自动升级已开启",
+      "values": [
+        "自動更新已開啟",
+        "Automatic upgrades are on"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "前往「关于我们」",
+      "values": [
+        "前往「關於我們」",
+        "Go to About"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布渠道",
+      "values": [
+        "發布管道",
+        "Release channel"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已签名渠道文档",
+      "values": [
+        "已簽名管道文件",
+        "Signed channel document"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "GitHub 发布渠道",
+      "values": [
+        "GitHub 發布管道",
+        "GitHub release channel"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "渠道 {channel}",
+      "values": [
+        "管道 {channel}",
+        "Channel {channel}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "文档已通过内置公钥校验",
+      "values": [
+        "文件已通過內建公鑰驗證",
+        "The document verified against the built-in public key"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "当前使用上次校验通过的缓存文档",
+      "values": [
+        "目前使用上次驗證通過的快取文件",
+        "Using the last cached document that verified"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已回退到未签名的发布渠道",
+      "values": [
+        "已退回未簽名的發布管道",
+        "Fell back to the unsigned release channel"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "文档校验失败，自动升级已停用",
+      "values": [
+        "文件驗證失敗，自動更新已停用",
+        "Document verification failed; automatic upgrades are disabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "未启用签名校验",
+      "values": [
+        "未啟用簽名驗證",
+        "Signature verification is not enabled"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "最近一次读取失败：{error}",
+      "values": [
+        "最近一次讀取失敗：{error}",
+        "Last read failed: {error}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "终端收敛",
+      "values": [
+        "終端收斂",
+        "Terminal convergence"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "目标版本 {target}",
+      "values": [
+        "目標版本 {target}",
+        "Target version {target}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "尚无目标版本",
+      "values": [
+        "尚無目標版本",
+        "No target version yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "终端按渠道兼容矩阵跟随",
+      "values": [
+        "終端依管道相容矩陣跟隨",
+        "Terminals follow the channel compatibility matrix"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "终端跟随服务端版本",
+      "values": [
+        "終端跟隨伺服器版本",
+        "Terminals follow the server version"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已收敛",
+      "values": [
+        "已收斂",
+        "Converged"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "待升级",
+      "values": [
+        "待更新",
+        "Pending upgrade"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "升级中",
+      "values": [
+        "更新中",
+        "Upgrading"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "等待空闲",
+      "values": [
+        "等待閒置",
+        "Waiting for idle"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "待用户确认",
+      "values": [
+        "待使用者確認",
+        "Awaiting user confirmation"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已暂停",
+      "values": [
+        "已暫停",
+        "Suspended"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "离线",
+      "values": [
+        "離線",
+        "Offline"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "不支持",
+      "values": [
+        "不支援",
+        "Unsupported"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "等待空闲的终端正在播放，空闲后会自动续跑升级。",
+      "values": [
+        "等待閒置的終端正在播放，閒置後會自動接續更新。",
+        "Terminals waiting for idle are playing; their upgrades resume once idle."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "有终端升级失败被暂停，可在「组件与软件包」重试。",
+      "values": [
+        "有終端更新失敗被暫停，可在「元件與軟體套件」重試。",
+        "Some terminals are suspended after failed upgrades. Retry them in Components & packages."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "前往「组件与软件包」",
+      "values": [
+        "前往「元件與軟體套件」",
+        "Go to Components & packages"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "安卓终端",
+      "values": [
+        "安卓終端",
+        "Android terminals"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "下载库已发布 {version}",
+      "values": [
+        "下載庫已發布 {version}",
+        "Download library publishes {version}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "本机下载库尚未发布安卓安装包",
+      "values": [
+        "本機下載庫尚未發布安卓安裝包",
+        "The local download library has no Android package published yet"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "渠道已发布 {version}，尚未复制到本机下载库",
+      "values": [
+        "管道已發布 {version}，尚未複製到本機下載庫",
+        "The channel publishes {version}; it has not been copied to the local download library"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "{n} 台安卓终端正等待用户在设备上确认升级。",
+      "values": [
+        "{n} 臺安卓終端正等待使用者在裝置上確認更新。",
+        "{n} Android terminals are waiting for the user to confirm the upgrade on the device."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布源检查",
+      "values": [
+        "發布源檢查",
+        "Release source check"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "检查会查询发布源一次并刷新卡内状态；执行升级仍需到「关于我们」确认。",
+      "values": [
+        "檢查會查詢發布源一次並重新整理卡內狀態；執行更新仍需到「關於我們」確認。",
+        "Checking queries the release source once and refreshes this card; the upgrade itself is still confirmed in About."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "立即检查",
+      "values": [
+        "立即檢查",
+        "Check now"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "正在检查…",
+      "values": [
+        "正在檢查…",
+        "Checking…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布源暂时不可达，请稍后重试。",
+      "values": [
+        "發布源暫時無法連線，請稍後重試。",
+        "The release source is temporarily unreachable. Try again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "版本检查未能完成，请查看服务端状态。",
+      "values": [
+        "版本檢查未能完成，請檢視伺服器狀態。",
+        "The version check did not finish. Check the server status."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发现新版本 {latest}。",
+      "values": [
+        "發現新版本 {latest}。",
+        "New version {latest} found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "服务端已是最新版本。",
+      "values": [
+        "伺服器已是最新版本。",
+        "The server is up to date."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "版本检查失败，请刷新状态核实。",
+      "values": [
+        "版本檢查失敗，請重新整理狀態核實。",
+        "The version check failed. Refresh the status to verify."
+      ]
     }
   ],
   "trailingComma": true
