@@ -1614,7 +1614,11 @@ function paintRadioPanel(deviceKey, enabled) {
   // 停顿有三种（候选见底、读取失败、队列装满），只有见底是"放宽范围"解得了的，服务端把种类带回
   // 来说话，界面才好在正确那一种上指路。已在整库档时无从再宽，不劝。
   const widen = on && sess.stall === "pool" && current !== "library";
+  // A 档见底才落到 B 档，服务端把这一位带回来。这一面已经走过听众点下的那个流派，界面得自己
+  // 说出来：悄悄放宽等于让面板选的流派和"為什麼排這首"再度对不上，正是 F.8.2 请出去的那种事。
+  const widened = on && !!sess.hints;
   menu.innerHTML = `<div class="pop-head">${on ? appH("radioReadout", { served: Number(sess.served) || 0, tail: Number(radio.tail) || 0 }) : appH("radioPanelOffTip")}</div>` +
+    (widened ? `<div class="pop-head ply-radio-stall">${appH("radioHintsTip")}</div>` : "") +
     (on ? `<div class="pop-head ply-radio-group">${appH("radioWhyCurrent")}</div><div class="pop-head ply-radio-why">${esc(why)}</div>` : "") +
     `<div class="pop-head ply-radio-group">${appH("radioScopeTitle")}</div>${widen ? `<div class="pop-head ply-radio-stall">${appH("radioStalledNarrowTip")}</div>` : ""}${scopeItems}<div class="pop-head ply-radio-group">${appH("radioNoveltyTitle")}</div>${noveltyItems}`;
 }
@@ -1656,7 +1660,10 @@ async function radioRetune(deviceKey, patch) {
 const RADIO_REASON_KEYS = {
   genre: "radioWhyGenre", genre2: "radioWhyGenre2", unheard: "radioWhyUnheard", artist: "radioWhyArtist",
   loved: "radioWhyLoved", fav: "radioWhyFav", away: "radioWhyAway", pace: "radioWhyPace",
-  cooling: "radioWhyCooling", loose: "radioWhyLoose"
+  cooling: "radioWhyCooling", loose: "radioWhyLoose",
+  // 派生标签的两条出处：说的是这首歌左右的行标着什么，不是它自己标着什么，所以词条里不许出现
+  // 流派名（§14.5 B 档硬约束），用户能核的是同藝人、同一张碟或同一个文件夹。
+  hint_artist: "radioWhyHintArtist", hint_near: "radioWhyHintNear"
 };
 function radioReasonText(reason) {
   if (!reason) return "";

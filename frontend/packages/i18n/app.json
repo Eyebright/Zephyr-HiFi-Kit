@@ -13546,6 +13546,39 @@
     },
     {
       "indent": "  ",
+      "key": "radioWhyHintArtist",
+      "quoted": true,
+      "values": [
+        "同艺人旁证",
+        "同藝人旁證",
+        "Same artist's other tags"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyHintNear",
+      "quoted": true,
+      "values": [
+        "同碟旁证",
+        "同碟旁證",
+        "Same disc's other tags"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioHintsTip",
+      "quoted": true,
+      "values": [
+        "已超出这个流派的标注范围：同艺人和同碟的相邻曲目也补了进来",
+        "已超出這個流派的標註範圍：同藝人和同碟的相鄰曲目也補了進來",
+        "Past what this genre tags: neighbouring records from the same artist or disc were added too."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
       "key": "radioPanelTitle",
       "quoted": true,
       "values": [

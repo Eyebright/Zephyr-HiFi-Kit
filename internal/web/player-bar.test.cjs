@@ -4799,6 +4799,27 @@ test("电台行带一枚归因徽标，理由全称不靠 hover 才拿得到", a
   assert.ok(!rows[1].includes("q-reason"), "没有理由的行一个字节都不多");
 });
 
+// §14.5 B 档：旁证只许报出处、不许报流派，而且这一面走过流派范围要界面自己说出来。
+test("旁证理由报出处不报流派，放宽那一面在面板里留一句", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a", artist: "藝人", reason: "hint_artist|genre" }, { track_id: "song-b", reason: "hint_near" }],
+    position: 0,
+    radio: { active: true, session: { served: 2, hints: true, scope: { genre: "Jazz" }, anchor: { genres: "Jazz" } } }
+  };
+  await h.tick();
+  const rows = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.ok(rows[0].includes(h.run("appT('radioWhyHintArtist')")), "同藝人旁证有自己的说法");
+  assert.ok(rows[1].includes(h.run("appT('radioWhyHintNear')")), "同碟旁证有自己的说法");
+  assert.ok(!rows[1].includes(h.run("appT('radioWhyGenre')")), "只有旁证的行不蹭流派说法");
+  const menu = h.el("ply-radio-cfg-menu").innerHTML;
+  assert.ok(menu.includes(h.run("appT('radioHintsTip')")), "会话标了 hints 就得上屏一句已超出流派范围");
+  h.queues[key].radio.session.hints = false;
+  await h.tick();
+  assert.ok(!h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioHintsTip')")), "A 档没放宽就不凭空提示");
+});
+
 test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起上屏", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
