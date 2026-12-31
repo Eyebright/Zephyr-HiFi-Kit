@@ -82,6 +82,15 @@ const (
 	radioRotateHold = 30 * time.Minute
 )
 
+// Why a fill stopped. The console can only offer one remedy — widening the selection back to
+// the whole library — and that is only true for a used-up pool: a failed read and a queue at
+// its capacity both keep the listener exactly where they are.
+const (
+	radioStallPool  = "pool"
+	radioStallRead  = "read"
+	radioStallQueue = "queue"
+)
+
 // radioPoolMax mirrors the library's read cap as a seam, so a test can exhaust a slice
 // without a 1,200-row corpus. Production reads the library's own number.
 var radioPoolMax = library.RadioPoolMax
@@ -129,6 +138,9 @@ type RadioSession struct {
 	// older than the visible tail is worthless.
 	Reasons   []radioReason `json:"reasons,omitempty"`
 	LastErr   string        `json:"last_error,omitempty"`
+	// Stall names which kind of stop LastErr is, so the console can offer the one remedy that
+	// fits. Empty means the last fill succeeded.
+	Stall     string `json:"stall,omitempty"`
 	LastTopUp int64         `json:"last_top_up,omitempty"`
 	// RotatedAt is when the seed was last re-rolled because the slice it cut had too little
 	// left to serve. Zero means the session is still on the face it started with.
@@ -489,7 +501,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 	row, err := s.loadQueue(target.DeviceKey)
 	s.qmu.Unlock()
 	if err != nil {
-		s.markRadioErr(target.DeviceKey, err)
+		s.markRadioErr(target.DeviceKey, radioStallRead, err)
 		return
 	}
 	tail := len(row.IDs) - row.Position - 1
@@ -502,7 +514,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 	}
 	cands, err := s.lib.RadioCandidates(sess.Seed, scope, radioPoolMax)
 	if err != nil {
-		s.markRadioErr(target.DeviceKey, err)
+		s.markRadioErr(target.DeviceKey, radioStallRead, err)
 		return
 	}
 	now := time.Now().Unix()
@@ -514,13 +526,13 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 		}
 	}
 	if len(scored) == 0 {
-		s.markRadioErr(target.DeviceKey, errors.New("候选池已空"))
+		s.markRadioErr(target.DeviceKey, radioStallPool, errors.New("候选池已空"))
 		return
 	}
 	need := max(1, radioBatch-max(tail, 0))
 	picked := radioSample(scored, need, radioArtistCap(need, sess.Frac), sess, radioFloat64)
 	if len(picked) == 0 {
-		s.markRadioErr(target.DeviceKey, errors.New("没有可选曲目"))
+		s.markRadioErr(target.DeviceKey, radioStallPool, errors.New("没有可选曲目"))
 		return
 	}
 	ids := make([]string, 0, len(picked))
@@ -528,7 +540,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 		ids = append(ids, p.ID)
 	}
 	if _, _, err := s.enqueueManyDevice(ctx, target, ids, false, allowStart); err != nil {
-		s.markRadioErr(target.DeviceKey, err)
+		s.markRadioErr(target.DeviceKey, radioStallQueue, err)
 		return
 	}
 	// Advisory: a failed marker costs at most one repeated pick much later, since the
@@ -556,6 +568,7 @@ func (s *Server) commitRadioPicks(deviceKey string, sess *RadioSession, picked [
 	sess.LastTopUp = now
 	sess.UpdatedAt = now
 	sess.LastErr = ""
+	sess.Stall = ""
 	// A context-free radio adopts the first entry it served as its anchor, so the next
 	// batch leans on something coherent instead of an unbounded genre cloud.
 	if reseed && sess.AnchorID == "" && sess.Anchor.Artist == "" {
@@ -567,11 +580,12 @@ func (s *Server) commitRadioPicks(deviceKey string, sess *RadioSession, picked [
 	}
 }
 
-func (s *Server) markRadioErr(deviceKey string, err error) {
+func (s *Server) markRadioErr(deviceKey, kind string, err error) {
 	s.radio.mu.Lock()
 	defer s.radio.mu.Unlock()
 	if sess := s.radio.sessions[deviceKey]; sess != nil {
 		sess.LastErr = err.Error()
+		sess.Stall = kind
 		sess.UpdatedAt = time.Now().Unix()
 	}
 }

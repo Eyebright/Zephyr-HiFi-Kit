@@ -146,6 +146,67 @@ func TestRadioTopUpServesFromTheNewFace(t *testing.T) {
 	}
 }
 
+// A narrowed pool running dry is the listener's own filter used up, and widening is the only
+// remedy the console can offer. A failed read or a queue at its capacity are different stops
+// where that advice would be wrong, so the stop has to say which one it is.
+func TestRadioStallNamesAPoolTheListenerCanWiden(t *testing.T) {
+	old := radioPoolMax
+	radioPoolMax = 12
+	t.Cleanup(func() { radioPoolMax = old })
+
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-stall-kind", true)
+	radioSeedRows(t, h.st, 40) // ten rows per artist across four artists
+	sess, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{Artist: "Aurora"}, 5)
+	if err != nil {
+		t.Fatalf("radio start: %v", err)
+	}
+	target, err := h.srv.resolveTarget(nodeID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := h.lib.RadioCandidates(sess.Seed, library.RadioScope{Artist: "Aurora"}, radioPoolMax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(face) >= radioPoolMax {
+		t.Fatalf("artist scope read %d rows, want a pool under the cap so rotation stays out of it", len(face))
+	}
+	queued := make([]string, 0, len(face))
+	for _, c := range face {
+		queued = append(queued, c.ID)
+	}
+	if err := h.srv.SetQueue(nodeID, queued, len(face)-1); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.radioTopUp(context.Background(), target, false)
+
+	stalled := h.srv.RadioSnapshot(target.DeviceKey)
+	if stalled.LastErr == "" {
+		t.Fatal("an exhausted narrowed pool must report a stop")
+	}
+	if stalled.Stall != radioStallPool {
+		t.Fatalf("stall = %q, want %q: the console only widens the scope for a used-up pool", stalled.Stall, radioStallPool)
+	}
+
+	// Widening back to the library is the remedy the kind promises, so it must actually work,
+	// and a successful fill has to clear the stop it followed.
+	if _, err := h.srv.RadioSetPrefs(context.Background(), nodeID, "", RadioScope{}, 5); err != nil {
+		t.Fatalf("retune: %v", err)
+	}
+	widened := h.srv.RadioSnapshot(target.DeviceKey)
+	if widened.LastErr != "" || widened.Stall != "" {
+		t.Fatalf("after widening the scope the session still reports %q / %q", widened.LastErr, widened.Stall)
+	}
+	q, err := h.srv.Queue(nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Tracks) <= len(face) {
+		t.Fatalf("queue holds %d rows, want the narrowed %d plus entries from the wider pool", len(q.Tracks), len(face))
+	}
+}
+
 // radioSeedRows puts n playable rows across four artists on one mounted source.
 func radioSeedRows(t *testing.T, st *store.Store, n int) {
 	t.Helper()
