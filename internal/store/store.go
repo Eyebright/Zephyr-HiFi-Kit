@@ -1134,6 +1134,27 @@ CREATE TABLE IF NOT EXISTS track_genre_hint (
   PRIMARY KEY (track_id, genre)
 );
 
+-- Campaign labels (企划): what a row's own folder path says about the release — 试音碟 /
+-- 现场演出 / 发烧录音 / 纯器乐 / 发烧重制 — from the explicit dictionary in
+-- library.campaignRules (P2 charter §14.5-1). Rebuilt in the same pass as track_keys. The column
+-- holds the dictionary key ("live", "audiophile"), never display copy, so rewording the console
+-- cannot invalidate a derived row.
+--
+-- This is a second axis, not a genre: the words describe how a disc was made or what a series
+-- was for, and they are checked by opening the folder, so they never enter tracks.genre,
+-- genre_logical_json, track_genre_hint or the browse genre facet. Radio may credit a shared
+-- campaign and the console may say 同企划; a filterable genre list may not.
+--
+-- Unlike a hint, a campaign marks tagged rows too — the axes are orthogonal — and there is no
+-- weight column, because the claim comes from this row's path rather than from neighbours.
+CREATE TABLE IF NOT EXISTS track_campaign (
+  track_id   TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  campaign   TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  derived_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, campaign)
+);
+
 -- Unfiltered library counters for the home page, written by the same rebuild
 -- pass as track_keys so a scan commit updates both together.
 CREATE TABLE IF NOT EXISTS library_stats (

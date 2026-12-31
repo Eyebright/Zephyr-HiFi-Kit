@@ -245,6 +245,9 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 	if err := s.writeGenreHints(ctx, tx, tracks, marks); err != nil {
 		return err
 	}
+	if err := s.writeCampaigns(ctx, tx, tracks); err != nil {
+		return err
+	}
 	now := time.Now().Unix()
 	for _, kv := range []struct {
 		key   string
