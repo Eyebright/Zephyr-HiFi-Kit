@@ -1634,15 +1634,17 @@ async function radioRetuneActive(pref) {
     const q = S.nodeQueue[deviceKey] || {};
     const prev = q.radio && q.radio.session;
     if (!prev || PB.radioBusy) continue;
-    const device = availablePlaybackDevice(deviceKey);
-    if (!device) continue;
+    // 会话挂在服务端，node_id 就写在会话里。设备清单暂时认不出这台（终端休眠、清单还没
+    // 刷完）时也要重调——否则偏好存进了浏览器，这一路却悄悄按旧轴一直跑到下次开启。
+    const node = prev.node_id || (availablePlaybackDevice(deviceKey) || {}).node_id;
+    if (!node) continue;
     PB.radioBusy = deviceKey;
     // 新曲倾向是原样回显的量，可以乐观落位；范围服务端解析成了哪一轴本地无从得知，不动它。
     q.radio.session = { ...prev, novelty: pref.novelty };
     paintTransit(deviceKey);
     touched++;
     try {
-      const r = await api("POST", `/nodes/${enc(device.node_id)}/radio/settings`, { device_key: deviceKey, narrow: pref.scope, novelty: pref.novelty });
+      const r = await api("POST", `/nodes/${enc(node)}/radio/settings`, { device_key: deviceKey, narrow: pref.scope, novelty: pref.novelty });
       if (r && r.radio) q.radio.session = r.radio;
     } catch (e) {
       toast(e.message, "err");

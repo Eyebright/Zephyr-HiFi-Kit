@@ -4936,6 +4936,27 @@ test("开启随意听把本机存的轴与新曲倾向一起下发", async t => 
   assert.ok(!("genre" in call.body) && !("artist" in call.body), "客户端不猜取值，只交轴名");
 });
 
+test("设备不在清单上时照会话自带的节点重调，不把新偏好悄悄留给下一次开启", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const a = deviceKey("a");
+  const q = { tracks: [{ track_id: "song-a" }], position: 0,
+    radio: { active: true, session: { served: 2, novelty: 5, scope: {}, node_id: "b",
+      anchor: { album: "专辑", genres: "Electronic", source_id: "srv-a" } } } };
+  h.queues[a] = q;
+  // 终端休眠、或设备清单还没刷完：这台在 PB.devices 上认不出来，可会话仍在服务端跑着。
+  h.run(`(function () {
+    S.nodeQueue[${JSON.stringify(a)}] = ${JSON.stringify(q)};
+    PB.devices = [];
+  })()`);
+  h.calls.length = 0;
+  const touched = await h.run("radioRetuneActive({ scope: 'album', novelty: 5 })");
+  assert.equal(touched, 1, "认不出设备也要重调——会话挂在服务端，node_id 就写在会话里");
+  const call = h.calls.find(c => c.route.endsWith("/radio/settings"));
+  assert.equal(call.route.split("?")[0], "/nodes/b/radio/settings", "走会话自带的那个节点，不是清单里凑来的");
+  assert.deepEqual(call.body, { device_key: a, narrow: "album", novelty: 5 }, "照旧只交轴名与档位");
+  assert.deepEqual(h.json(`S.nodeQueue[${JSON.stringify(a)}].radio.session.scope`), { source_id: "", artist: "", album: "专辑", genre: "" }, "服务端答的是哪一档就摆哪一档");
+});
+
 test("改偏好当场重调每台在听的设备，服务端退到哪一档界面就显示哪一档", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const a = deviceKey("a"), b = deviceKey("b");

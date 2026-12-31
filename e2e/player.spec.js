@@ -1333,7 +1333,9 @@ test('随意听的两档偏好从设置卡片往返：存本机、开台就带�
   await page.locator('#settings-block-profile .settings-radio-card').locator('#radio-novelty-dial').selectOption('10');
   expect((await retuned).postDataJSON(), '只动旋钮也把轴名带回，否则服务端读成没收窄')
     .toEqual({ device_key: key, narrow: 'genre', novelty: 10 });
-  expect(st.radio.novelty, '会话被就地改了而不是重开').toBe(10);
+  // waitForRequest 在请求发出那一刻就返回，假端还没落笔——等它写进会话再读。
+  await expect.poll(() => st.radio.novelty, { timeout: 15_000,
+    message: '会话被就地改了而不是重开' }).toBe(10);
   expect(st.radio.served, '重调不清已排计数').toBe(served);
   await expect(page.locator('#settings-block-profile .settings-radio-card [data-xp-radio-feedback]'), '重调了几台要说得出').toContainText(
     await page.evaluate(() => settingsT('随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。')));
