@@ -132,10 +132,11 @@ type radioReason struct {
 // reads the derived columns, so retagging a library cannot move an established radio
 // sideways.
 type radioAnchor struct {
-	Artist string `json:"artist,omitempty"`
-	Album  string `json:"album,omitempty"`
-	Genres string `json:"genres,omitempty"`
-	DurMS  int    `json:"dur_ms,omitempty"`
+	SourceID string `json:"source_id,omitempty"`
+	Artist   string `json:"artist,omitempty"`
+	Album    string `json:"album,omitempty"`
+	Genres   string `json:"genres,omitempty"`
+	DurMS    int    `json:"dur_ms,omitempty"`
 }
 
 func (a radioAnchor) genreSet() map[string]bool {
@@ -259,10 +260,11 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 			return nil, QueueState{}, err
 		}
 		sess.Anchor = radioAnchor{
-			Artist: radioFirstNonEmpty(t.AlbumGroupArtist, t.AlbumArtist, t.Artist),
-			Album:  t.Album,
-			Genres: t.Genre,
-			DurMS:  t.DurationMS,
+			SourceID: t.SourceID,
+			Artist:   radioFirstNonEmpty(t.AlbumGroupArtist, t.AlbumArtist, t.Artist),
+			Album:    t.Album,
+			Genres:   t.Genre,
+			DurMS:    t.DurationMS,
 		}
 	}
 	s.radio.mu.Lock()
@@ -503,7 +505,7 @@ func (s *Server) commitRadioPicks(deviceKey string, sess *RadioSession, picked [
 	// batch leans on something coherent instead of an unbounded genre cloud.
 	if reseed && sess.AnchorID == "" && sess.Anchor.Artist == "" {
 		sess.AnchorID = picked[0].ID
-		sess.Anchor = radioAnchor{Artist: picked[0].Artist, Album: picked[0].Album, Genres: picked[0].Genres, DurMS: picked[0].DurationMS}
+		sess.Anchor = radioAnchor{SourceID: picked[0].SourceID, Artist: picked[0].Artist, Album: picked[0].Album, Genres: picked[0].Genres, DurMS: picked[0].DurationMS}
 	}
 	if err := s.radio.persist(s); err != nil {
 		slog.Warn("radio state persist failed", "err", err)
@@ -525,6 +527,7 @@ type radioPick struct {
 	Artist     string
 	Album      string
 	Genres     string
+	SourceID   string
 	DurationMS int
 	Weight     float64
 	Fresh      bool
@@ -554,7 +557,7 @@ func radioScoreAll(cands []library.RadioCandidate, sess *RadioSession, queued []
 			why = radioAddToken(why, radioTokenCooling)
 		}
 		out = append(out, radioPick{
-			ID: c.ID, Artist: c.Artist, Album: c.Album, Genres: c.Genre, DurationMS: c.DurationMS,
+			ID: c.ID, Artist: c.Artist, Album: c.Album, Genres: c.Genre, SourceID: c.SourceID, DurationMS: c.DurationMS,
 			Weight: weight, Fresh: fresh, Score: score, Reason: why,
 		})
 	}

@@ -29,10 +29,13 @@ const (
 
 // RadioCandidate is one candidate row with only the fields the scorer reads.
 type RadioCandidate struct {
-	ID         string `json:"id"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
-	Genre      string `json:"genre"`
+	ID     string `json:"id"`
+	Artist string `json:"artist"`
+	Album  string `json:"album"`
+	Genre  string `json:"genre"`
+	// SourceID is carried so the console can offer "only this music source" even when the
+	// session adopted a candidate as its seed rather than being handed a track to start from.
+	SourceID   string `json:"source_id"`
 	DurationMS int    `json:"duration_ms"`
 	PlayCount  int    `json:"play_count"`
 	Favorited  bool   `json:"favorited"`
@@ -78,7 +81,7 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 	sb.WriteString(`SELECT t.id,` + albumArtistSQL + `,t.album,t.genre,t.duration_ms,t.play_count,t.added_at,
 		CASE WHEN EXISTS (SELECT 1 FROM favorites f WHERE f.kind='track' AND f.track_id=t.id) THEN 1 ELSE 0 END,
 		COALESCE(p.last_at,0),COALESCE(p.cnt_recent,0),COALESCE(p.cnt_window,0),COALESCE(p.measured,0),
-		COALESCE(t.last_radio_pick_at,0)
+		COALESCE(t.last_radio_pick_at,0),t.source_id
 	FROM tracks t
 	LEFT JOIN (
 		SELECT track_id,MAX(started_at) AS last_at,
@@ -120,7 +123,7 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 		var c RadioCandidate
 		var fav, dur int
 		if err := rows.Scan(&c.ID, &c.Artist, &c.Album, &c.Genre, &dur, &c.PlayCount, &c.AddedAt,
-			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked); err != nil {
+			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked, &c.SourceID); err != nil {
 			return nil, err
 		}
 		c.DurationMS, c.Favorited = dur, fav == 1

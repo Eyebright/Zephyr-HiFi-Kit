@@ -508,3 +508,46 @@ func TestRadioSettingsRetuneInPlace(t *testing.T) {
 		t.Fatalf("a refused retune still touched the queue view: %d %s", s, b)
 	}
 }
+
+// TestRadioAdoptedAnchorCarriesSource pins the seed the console narrows from: a radio
+// started without a named track adopts the first entry it served, and that anchor has to
+// carry its source too — otherwise "only this music source" is offerable for a listener-chosen
+// seed but silently missing for a seed the radio picked itself.
+func TestRadioAdoptedAnchorCarriesSource(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-anchor")
+	seedRadioLibrary(t, dir, 12)
+	if s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("start: %d %s", s, b)
+	}
+	s, b := doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil)
+	if s != http.StatusOK {
+		t.Fatalf("queue: %d %s", s, b)
+	}
+	var view struct {
+		Radio *struct {
+			Active  bool `json:"active"`
+			Session *struct {
+				AnchorID string `json:"anchor_id"`
+				Anchor   struct {
+					SourceID string `json:"source_id"`
+					Artist   string `json:"artist"`
+					Genres   string `json:"genres"`
+				} `json:"anchor"`
+			} `json:"session"`
+		} `json:"radio"`
+	}
+	if err := json.Unmarshal(b, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Radio == nil || view.Radio.Session == nil {
+		t.Fatalf("no session on the queue view: %s", b)
+	}
+	sess := view.Radio.Session
+	if sess.AnchorID == "" || sess.Anchor.Artist == "" {
+		t.Fatalf("the radio never adopted a seed: %+v", sess)
+	}
+	if sess.Anchor.SourceID != "rsrc" {
+		t.Fatalf("the adopted anchor lost its source: %+v", sess.Anchor)
+	}
+}
