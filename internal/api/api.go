@@ -487,6 +487,7 @@ func (a *API) routes() {
 	// ordinary entries, so terminals, handoff and the four modes mean what they did.
 	a.playScope("POST /api/v1/nodes/{id}/radio/start", a.startRadio)
 	a.playScope("GET /api/v1/nodes/{id}/radio/status", a.radioStatus)
+	a.playScope("POST /api/v1/nodes/{id}/radio/settings", a.setRadioPrefs)
 	a.playScope("POST /api/v1/nodes/{id}/radio/stop", a.stopRadio)
 	a.playScope("POST /api/v1/nodes/{id}/queue/remove", a.removeQueueItem)
 	a.playScope("POST /api/v1/nodes/{id}/queue/move", a.moveQueueItem)

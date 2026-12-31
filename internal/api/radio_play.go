@@ -49,6 +49,33 @@ func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"radio": sess, "queue": a.radioQueueView(q)})
 }
 
+// setRadioPrefs retunes the running session's narrowing and novelty dial without dropping
+// it, so the entries already served keep their disclosure. It answers with the session
+// alone; the console picks the updated state up from the queue poll it is already running.
+func (a *API) setRadioPrefs(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
+		return
+	}
+	var body radioStartBody
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
+		return
+	}
+	novelty := 5
+	if body.Novelty != nil {
+		novelty = *body.Novelty
+	}
+	sess, err := a.zat.RadioSetPrefs(r.Context(), r.PathValue("id"), body.DeviceKey, zatserver.RadioScope{
+		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre,
+	}, novelty)
+	if err != nil {
+		radioFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"radio": sess})
+}
+
 // radioStatus is a poll target, so it stays read-only and cheap: one queue row and a
 // copy of the session, no library read.
 func (a *API) radioStatus(w http.ResponseWriter, r *http.Request) {

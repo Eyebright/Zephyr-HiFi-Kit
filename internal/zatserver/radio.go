@@ -330,6 +330,42 @@ func (s *Server) RadioReasons(deviceKey string) map[string]string {
 	return out
 }
 
+// RadioSetPrefs retunes a live session in place. Narrowing the pool or pushing the
+// novelty dial must not restart the radio: a fresh session drops the served counter and
+// the reason table, so the entries already sitting in the queue would lose their "why
+// this track" without the tracks themselves moving. The anti-cluster carry stays too —
+// the artist spacing describes what the listener just heard, not which filter produced it.
+func (s *Server) RadioSetPrefs(ctx context.Context, nodeID, deviceKey string, scope RadioScope, novelty int) (*RadioSession, error) {
+	target, err := s.resolveTarget(nodeID, deviceKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.radioRetune(target.DeviceKey, scope, novelty); err != nil {
+		return nil, err
+	}
+	// Same fill rule as at start, but never auto-playing: retuning an idle device is still
+	// just queue maintenance. A pool the new scope emptied surfaces here as a stall.
+	s.radioTopUp(ctx, target, false)
+	return s.RadioSnapshot(target.DeviceKey), nil
+}
+
+func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty int) error {
+	s.radio.mu.Lock()
+	defer s.radio.mu.Unlock()
+	s.radio.load(s)
+	sess, ok := s.radio.sessions[deviceKey]
+	if !ok {
+		return ErrNoSession
+	}
+	sess.Scope = scope
+	sess.Novelty = min(max(novelty, 0), 10)
+	sess.UpdatedAt = time.Now().Unix()
+	if err := s.radio.persist(s); err != nil {
+		slog.Warn("radio state persist failed", "err", err)
+	}
+	return nil
+}
+
 // RadioStatus reports the live session and how much queue is left behind it.
 func (s *Server) RadioStatus(nodeID, deviceKey string) (RadioStatus, error) {
 	target, err := s.resolveTarget(nodeID, deviceKey)

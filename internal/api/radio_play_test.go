@@ -315,6 +315,7 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 	for _, call := range []struct{ method, path string }{
 		{"POST", "/nodes/" + nodeID + "/radio/start"},
 		{"GET", "/nodes/" + nodeID + "/radio/status"},
+		{"POST", "/nodes/" + nodeID + "/radio/settings"},
 		{"POST", "/nodes/" + nodeID + "/radio/stop"},
 	} {
 		if code := remoteGateCall(t, a, call.method, call.path, `{}`); code != http.StatusUnauthorized && code != http.StatusForbidden {
@@ -329,6 +330,7 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 	}{
 		{"start", noZat.startRadio},
 		{"status", noZat.radioStatus},
+		{"settings", noZat.setRadioPrefs},
 		{"stop", noZat.stopRadio},
 	} {
 		r := httptest.NewRequest("POST", "http://localhost/api/v1/nodes/n1/radio/"+h.name, strings.NewReader(`{}`))
@@ -415,5 +417,94 @@ func TestRadioQueueViewCarriesReasons(t *testing.T) {
 		if tr.Reason != "" {
 			t.Fatalf("the service queue carries a reason for %s", tr.TrackID)
 		}
+	}
+}
+
+// TestRadioSettingsRetuneInPlace pins the retune contract: narrowing the pool or moving the
+// novelty dial edits the live session instead of replacing it, so the served count and every
+// row's disclosure survive, and a device with no armed radio is refused rather than quietly
+// handed a session it never asked for.
+func TestRadioSettingsRetuneInPlace(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-retune")
+	seedRadioLibrary(t, dir, 20)
+	type session struct {
+		Served  int    `json:"served"`
+		Novelty int    `json:"novelty"`
+		Scope   struct {
+			Artist string `json:"artist"`
+			Genre  string `json:"genre"`
+		} `json:"scope"`
+	}
+	read := func() (session, []string, int) {
+		t.Helper()
+		s, b := doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil)
+		if s != http.StatusOK {
+			t.Fatalf("queue: %d %s", s, b)
+		}
+		var view struct {
+			Tracks []struct {
+				TrackID string `json:"track_id"`
+				Reason  string `json:"reason"`
+			} `json:"tracks"`
+			Radio *struct {
+				Session session `json:"session"`
+			} `json:"radio"`
+		}
+		if err := json.Unmarshal(b, &view); err != nil {
+			t.Fatal(err)
+		}
+		if view.Radio == nil {
+			t.Fatalf("no radio block on the queue view: %s", b)
+		}
+		ids := []string{}
+		labelled := 0
+		for _, tr := range view.Tracks {
+			ids = append(ids, tr.TrackID)
+			if tr.Reason != "" {
+				labelled++
+			}
+		}
+		return view.Radio.Session, ids, labelled
+	}
+	if s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{"novelty": 2}); s != http.StatusOK {
+		t.Fatalf("start: %d %s", s, b)
+	}
+	before, idsBefore, labelledBefore := read()
+	if before.Served < 1 || labelledBefore != len(idsBefore) {
+		t.Fatalf("start served %d rows but only %d carry a disclosure", before.Served, labelledBefore)
+	}
+	if before.Novelty != 2 {
+		t.Fatalf("start novelty: %d", before.Novelty)
+	}
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/settings", map[string]any{"novelty": 9, "artist": "Aurora"})
+	if s != http.StatusOK {
+		t.Fatalf("settings: %d %s", s, b)
+	}
+	if strings.Contains(string(b), `"reasons"`) {
+		t.Fatalf("the settings answer leaked the reason table: %s", b)
+	}
+	after, idsAfter, labelledAfter := read()
+	if after.Novelty != 9 || after.Scope.Artist != "Aurora" {
+		t.Fatalf("the retune did not stick: %+v", after)
+	}
+	if after.Served != before.Served {
+		t.Fatalf("the retune reset the served count: %d -> %d", before.Served, after.Served)
+	}
+	// A long runway means the retune is metadata only: no row appended, no row reordered.
+	if strings.Join(idsBefore, ",") != strings.Join(idsAfter, ",") {
+		t.Fatalf("the retune rewrote the queue: %v -> %v", idsBefore, idsAfter)
+	}
+	if labelledAfter != labelledBefore {
+		t.Fatalf("the retune dropped disclosures: %d -> %d", labelledBefore, labelledAfter)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", nil); s != http.StatusOK {
+		t.Fatalf("stop: %d %s", s, b)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/settings", map[string]any{"novelty": 4}); s != http.StatusConflict {
+		t.Fatalf("retune with no session armed: %d %s", s, b)
+	}
+	if s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); s != http.StatusOK || strings.Contains(string(b), `"radio"`) {
+		t.Fatalf("a refused retune still touched the queue view: %d %s", s, b)
 	}
 }
