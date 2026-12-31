@@ -861,10 +861,13 @@ test('dock 换终端时同步控制台的命令目标，清空全局目标会关
   await expect(page.locator('#ply-body')).toBeVisible();
   // dock 上的选择同步到控制台：播放命令与轮询都改绑到新目标，控制台不留在旧终端上。
   await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, other)).toBe(2);
+  // 标题先跟着新终端的第一行走，证明控制台不再念旧终端那一帧。
+  await expect(page.locator('#ply-title')).toHaveText('Borealis');
   await page.locator('#ply-next').click();
   await expect.poll(() => otherState.writes.filter(w => w.action === 'queue/next').length).toBe(1);
   expect(st.writes.filter(w => w.action === 'queue/next').length).toBe(0);
-  await expect(page.locator('#ply-title')).toHaveText('Borealis');
+  // 「下一首」落在新终端第 2 行上，所以标题要收敛到那台终端的当前行，不是停在上一首。
+  await expect(page.locator('#ply-title')).toHaveText(otherState.title);
   expect(st.title).not.toBe('');
   void seed;
 });
