@@ -20,7 +20,7 @@
 //     playerBarConnected/playbackNodeID/playbackDeviceKey/playbackDeviceLabel/
 //     availablePlaybackDevice/requirePlaybackDevice/invalidateDeviceInventory 等播放条
 //     符号，devicePopoverHtml/volumePopoverHtml/pbModeShell/paintModePopover/
-//     plyRadioShell/paintRadioBtn/radioToggle/plyRadioPanelShell/paintRadioPanel（队列操作条
+//     plyRadioShell/paintRadioBtn/radioToggle/plyRadioNoteShell/paintRadioNote（队列操作条
 //     的随意听开关簇）、
 //     paintDeviceMenu（播放条与控制台共用的 dock 浮层），poll/stopPoll 与 PLY_FX_POLL_MS
 //     （主干的通用轮询调度器与频谱别名，阶段 D2c 子轮二起被 plyFxPollStart 使用），
@@ -136,9 +136,9 @@ function playerShell() {
       <button class="btn xs ghost" id="ply-handoff-toggle" data-act="ply-handoff-toggle" aria-controls="ply-handoff" aria-expanded="false">${icon("send", 12)} ${appH("plyHandoff")}</button>
       <button class="btn xs ghost" id="ply-save" data-act="ply-save">${icon("layers", 12)} ${appH("m871")}</button>
       ${plyRadioShell(deviceKey)}
-      ${plyRadioPanelShell()}
       <button class="btn xs ghost${clearAll ? " danger" : ""}" id="ply-clear" data-act="ply-clear" data-id="${esc(deviceKey)}" title="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}" aria-label="${appH(clearAll ? "plyClearAllTitle" : "plyClearTitle")}">${icon("trash", 12)} ${appH(clearAll ? "plyClearAll" : "m872")}</button>
     </div>
+    ${plyRadioNoteShell()}
     <div id="ply-handoff" class="ply-handoff hidden"></div>
     <div id="ply-add" class="ply-add ${PLY.addOpen ? "" : "hidden"}">
       <div class="ply-add-tabs" role="tablist">
@@ -378,7 +378,7 @@ function paintPlayerLive() {
   for (const b of [prev, next, stop, pp]) if (b) b.classList.toggle("busy", b.id === busyId);
   paintModePopover("ply", mode, connected);
   paintRadioBtn(deviceKey, connected);
-  paintRadioPanel(deviceKey, connected);
+  paintRadioNote(deviceKey);
   paintDeviceMenu("ply", deviceKey, !PB.loaded || PB.devicesError || !PB.devices.length);
   for (const selector of ["#ply-add-toggle", "#ply-save"]) { const el = $(selector); if (el) el.disabled = !connected; }
   paintPlayerAddToggle();

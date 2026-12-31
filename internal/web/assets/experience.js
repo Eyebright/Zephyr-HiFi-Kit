@@ -9,7 +9,8 @@ const XP = {
   languageSeq: 0, languageEditSeq: 0, languageBusy: false, languageLoading: false,
   languageLoaded: false, languageDraft: null, languageDirty: false, languageNotice: "", languageNoticeKind: "info",
   preferenceNotice: "", preferenceNoticeKind: "info",
-  backdropStyle: "", backdropNotice: "", backdropNoticeKind: "info"
+  backdropStyle: "", backdropNotice: "", backdropNoticeKind: "info",
+  radioBusy: false, radioNotice: "", radioNoticeKind: "info"
 };
 const EXPERIENCE_STEPS = ["管理员与安全", "添加音乐源", "连接播放终端"];
 // Preserve the exported array interface while resolving labels at render time.
@@ -235,7 +236,7 @@ function experienceButton(action, label, options = {}) {
 }
 function experienceProfileShell() { return settingsHTML`<div id="settings-profile-content">${experienceProfileContent()}</div>`; }
 function experienceProfileContent() {
-  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}${experienceBackdropCard()}`;
+  return settingsHTML`<section class="card"><h3>${icon("user", 17)} 怎么称呼你？</h3>${!XP.profile ? settingsNote("正在读取管理员资料…") : settingsHTML`<form data-experience-form="xp-profile-save"><label class="field" for="settings-display-name"><span>管理员姓名 / 称呼（必填）</span><input class="inp" id="settings-display-name" name="display_name" autocomplete="name" maxlength="80" required value="${esc(XP.profile.display_name)}" data-xp-admin data-xp-lock${!settingsAdmin() || XP.busy ? " disabled" : ""}></label>${experienceButton("xp-profile-save", "保存称呼", { primary: true, admin: true })}</form>`}<div id="settings-profile-error" role="status" aria-live="polite"></div>${XP.profile && !XP.profile.onboarding_complete ? experienceButton("xp-resume", "继续使用引导") : ""}${typeof settingsSessionFooter === "function" ? settingsSessionFooter() : ""}</section>${experienceLanguageCard()}${experienceBackdropCard()}${experienceRadioCard()}`;
 }
 function experienceLanguageOptions(value, preference = false) {
   const options = preference ? [["server", settingsT("服务端默认")], ["browser", settingsT("跟随浏览器")]] : [];
@@ -287,6 +288,53 @@ function experienceBackdropPicker() {
 function experienceBackdropCard() {
   return settingsHTML`<section class="card settings-backdrop-card"><h3>${icon("wave", 17)} 播放控制台背景</h3><p>选择播放控制台的背景效果，只影响当前浏览器，切换后立即生效。</p>${experienceBackdropPicker()}<div data-xp-backdrop-feedback role="status" aria-live="polite">${XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : ""}</div></section>`;
 }
+// 随意听的两档设定。队列操作条只留开关与一句实况，档位本身是偏好，跟背景板同侧存本机；
+// 存的是"按哪一轴选曲"，取值由服务端对着种子曲读，客户端不代替它决定收窄到什么。
+function experienceRadioOptions(pairs, current) {
+  return pairs.map(([value, label]) => `<option value="${esc(String(value))}"${current === value ? " selected" : ""}>${esc(appT(label))}</option>`).join("");
+}
+function experienceRadioCard() {
+  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5 };
+  const scopes = experienceRadioOptions(typeof RADIO_SCOPES === "object" ? RADIO_SCOPES.map(([axis, , label]) => [axis, label]) : [], pref.scope);
+  const dial = experienceRadioOptions(typeof RADIO_NOVELTY === "object" ? RADIO_NOVELTY : [], pref.novelty);
+  const blocked = XP.radioBusy ? " disabled" : "";
+  return settingsHTML`<section class="card settings-radio-card"><h3>${icon("radio", 17)} 随意听偏好</h3><p>决定开启随意听时按哪一轴选曲、排进多少没听过的曲目，只影响此浏览器发起的播放。</p><label class="field" for="radio-narrow-axis"><span>${esc(appT("radioScopeTitle"))}</span><select class="inp" id="radio-narrow-axis" data-change="xp-radio-scope"${blocked}>${scopes}</select></label><label class="field" for="radio-novelty-dial"><span>${esc(appT("radioNoveltyTitle"))}</span><select class="inp" id="radio-novelty-dial" data-change="xp-radio-novelty"${blocked}>${dial}</select></label><div data-xp-radio-feedback role="status" aria-live="polite">${XP.radioNotice ? settingsNote(XP.radioNotice, XP.radioNoticeKind) : ""}</div></section>`;
+}
+// 存偏好与重调激活会话是同一件事：关掉再开会把已排曲目的归因清零，而"改个偏好"不该付出这个代价。
+// 三句回执都是定句——设置页拿中文原句当词条键，插了数字的原句查不到翻译。
+async function experienceRadioChanged(patch) {
+  if (XP.radioBusy || typeof radioPrefSet !== "function") return false;
+  XP.radioBusy = true;
+  experienceRadioFeedback();
+  const out = radioPrefSet(patch);
+  let touched = 0;
+  try {
+    touched = typeof radioRetuneActive === "function" ? await radioRetuneActive(out.pref) : 0;
+  } finally {
+    XP.radioBusy = false;
+  }
+  XP.radioNotice = !out.saved
+    ? "浏览器无法保存随意听偏好，本次改动仍已生效；关闭页面后可能恢复原设置。"
+    : touched ? "随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。" : "随意听偏好已保存到此浏览器。";
+  XP.radioNoticeKind = out.saved ? "info" : "warn";
+  experienceRadioFeedback();
+  settingsToast(XP.radioNotice, XP.radioNoticeKind === "info" ? "ok" : "warn");
+  return true;
+}
+function experienceRadioFeedback() {
+  const axis = $("#radio-narrow-axis");
+  const dial = $("#radio-novelty-dial");
+  const notes = $$("[data-xp-radio-feedback]");
+  // 换语言的整页重绘会顺路叫到这里：这张卡没在页上时不该去翻本机的偏好串。
+  if (!axis && !dial && !notes.length) return;
+  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5 };
+  for (const [el, value] of [[axis, pref.scope], [dial, String(pref.novelty)]]) {
+    if (!el) continue;
+    el.value = value;
+    el.disabled = XP.radioBusy;
+  }
+  for (const el of notes) el.innerHTML = XP.radioNotice ? settingsNote(XP.radioNotice, XP.radioNoticeKind) : "";
+}
 // One entry point for both controls. An unknown style is refused rather than stored, and
 // a storage failure still applies the effect: the notice says which of the two happened.
 function experienceBackdropChanged(value) {
@@ -331,6 +379,7 @@ function experienceLanguageFeedback() {
   const status = $("#settings-language-status");
   if (status) status.innerHTML = XP.languageLoading ? settingsNote("正在读取默认语言…") : XP.languageNotice ? settingsNote(XP.languageNotice, XP.languageNoticeKind) : "";
   experienceBackdropFeedback();
+  experienceRadioFeedback();
   const select = $("#server-default-language");
   if (select && XP.languageDraft) select.value = XP.languageDraft;
   const save = $("[data-act='xp-language-save']");
@@ -657,6 +706,8 @@ function experienceLanguageChanged() {
 Object.assign(CHG, {
   "xp-language-preference": el => experiencePreferenceChanged(el),
   "xp-backdrop-style": el => experienceBackdropChanged(el.value),
+  "xp-radio-scope": el => experienceRadioChanged({ scope: el.value }),
+  "xp-radio-novelty": el => experienceRadioChanged({ novelty: Number(el.value) }),
   "xp-default-language": el => {
     if (!settingsAdmin() || XP.languageBusy || !["zh-CN", "zh-TW", "en"].includes(el.value)) return;
     XP.languageDraft = el.value; XP.languageDirty = true; XP.languageEditSeq++; XP.languageNotice = ""; experienceLanguageFeedback();

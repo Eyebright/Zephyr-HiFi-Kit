@@ -730,7 +730,8 @@ test("skip at welcome, every step and completion is local only, survives refresh
     assert.equal(restored.run("settingsAdmin()"), authenticated);
     assert.equal(storage.has(dismissedKey), false);
     assert.equal(storage.get("unrelated-preference"), "preserve");
-    assert.deepEqual(restored.storageCalls.at(-1), { method: "removeItem", key: dismissedKey });
+    // 同页另有只读偏好的卡片，这条要盯的是"续做把忽略标记清掉了"，按写序数不看读。
+    assert.deepEqual(restored.storageCalls.filter(c => c.method !== "getItem").at(-1), { method: "removeItem", key: dismissedKey });
     assert.equal(writes(restored).length, 0);
   });
 });
@@ -1339,6 +1340,145 @@ test("the console backdrop card speaks all three locales and comes back from sto
     assert.deepEqual(backdropChoices(reloaded).map(c => c.on), [false, false, true]);
     assert.equal(reloaded.run("plyFxStyle()"), "curve");
     assert.equal(writes(reloaded).length, 0);
+  });
+});
+
+const radioKey = "zephyr-radio-pref";
+// 电台的两档设定与背景板同侧：卡片按独立标记挂出去，偏好、在途态与重调都能脱离整套设置壳来验。
+async function radioHarness({ authenticated = true, ...options } = {}) {
+  const h = harness(undefined, options);
+  h.session.configured = true;
+  if (authenticated) h.admin();
+  await h.run("settingsRefreshSession()");
+  await h.run("experienceRefreshLanguage()");
+  h.elements.get("#view").innerHTML = h.run("experienceRadioCard()");
+  h.run("experienceRadioFeedback()");
+  return h;
+}
+function radioSelects(h) {
+  return ["radio-narrow-axis", "radio-novelty-dial"].map(id => {
+    const el = h.elements.get("#" + id);
+    return { id, value: el.value, disabled: el.disabled, change: el.dataset.change };
+  });
+}
+function radioOptions(h, id) {
+  // 假 DOM 只铺一层子节点，<option> 读不到 children，按整张卡的标记原文取。
+  const seg = (h.run("experienceRadioCard()").split('<select class="inp" id="' + id)[1] || "").split("</select>")[0];
+  return [...seg.matchAll(/<option value="([^"]*)"( selected)?>/g)].map(m => [m[1], !!m[2]]);
+}
+
+test("随意听偏好卡在设置页里给出闭集档位，打开它不写任何东西", async () => {
+  const h = await radioHarness();
+  const html = h.elements.get("#view").innerHTML;
+  assert.match(html, /class="card settings-radio-card"/);
+  assert.match(html, /<select class="inp" id="radio-narrow-axis" data-change="xp-radio-scope">/);
+  assert.match(html, /<select class="inp" id="radio-novelty-dial" data-change="xp-radio-novelty">/);
+  assert.match(html, /data-xp-radio-feedback role="status" aria-live="polite"/);
+  assert.doesNotMatch(html, /\sstyle="/, "卡片不带内联样式");
+  assert.deepEqual(radioOptions(h, "radio-narrow-axis"), JSON.parse(h.run("JSON.stringify(RADIO_SCOPES.map(function (s) { return [s[0], s[0] === 'library']; }))")), "五档轴名与开关用的那份同源");
+  assert.deepEqual(radioOptions(h, "radio-novelty-dial"), [["0", false], ["5", true], ["10", false]], "新曲倾向三档，默认落在均衡");
+  assert.deepEqual(radioSelects(h).map(s => [s.value, s.disabled]), [["library", false], ["5", false]], "两个控件开局就对上了本机存的值");
+  assert.equal(h.run("XP.radioNotice"), "", "刚打开的卡片没话要说");
+  assert.equal(h.storage.get(radioKey), undefined, "打开设置不写偏好");
+  assert.equal(writes(h).length, 0, "偏好是浏览器侧的东西，服务端不挨问");
+  const shell = h.run("shellSettings()");
+  assert.ok(shell.includes("settings-radio-card"), "偏好设置页里挂着这张卡");
+  assert.ok(h.run("experienceProfileContent()").includes("settings-radio-card"), "它跟背景板同在一块，不是导出的孤张");
+});
+
+test("改随意听偏好存到本机，并当场重调每台在随意听的设备", async () => {
+  const h = await radioHarness();
+  h.run(`(function () {
+    PB.devices = [{ node_id: "a", device_key: "a::hw:1", enabled: true, present: true, online: true },
+      { node_id: "b", device_key: "b::hw:1", enabled: true, present: true, online: true }];
+    S.nodeQueue["a::hw:1"] = { tracks: [], position: 0, radio: { active: true, session: { served: 5, novelty: 5, scope: {}, anchor: { genres: "Jazz" } } } };
+    S.nodeQueue["b::hw:1"] = { tracks: [], position: 0, radio: { active: true, session: { served: 2, novelty: 5, scope: {}, anchor: { artist: "藝人" } } } };
+    S.nodeQueue["c::hw:1"] = { tracks: [], position: 0 };
+  })()`);
+  const bodies = [];
+  h.override = (method, route, body) => {
+    if (!/^\/nodes\/[ab]\/radio\/settings$/.test(route)) return undefined;
+    bodies.push({ route, body });
+    return { radio: { served: route.includes("/a/") ? 5 : 2, novelty: body.novelty, scope: { genre: "Jazz" } } };
+  };
+  h.input("radio-novelty-dial", "10");
+  await h.run("CHG['xp-radio-novelty']($('#radio-novelty-dial'))");
+  assert.equal(h.storage.get(radioKey), "library|10", "存成一条 axis|novelty");
+  assert.deepEqual(JSON.parse(JSON.stringify(bodies.map(b => b.body))), [
+    { device_key: "a::hw:1", narrow: "library", novelty: 10 },
+    { device_key: "b::hw:1", narrow: "library", novelty: 10 }
+  ], "每台在听的都重调，没电台的那台不挨写");
+  assert.deepEqual(bodies.map(b => b.route), ["/nodes/a/radio/settings", "/nodes/b/radio/settings"], "一台一条写，按队列顺序排队");
+  assert.equal(h.run("XP.radioNotice"), "随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。");
+  assert.equal(h.run("XP.radioNoticeKind"), "info");
+  assert.match(h.document.querySelector("#view [data-xp-radio-feedback]").innerHTML, /已一并重调/, "回执写进卡片，不靠 toast 一闪而过");
+  h.input("radio-narrow-axis", "genre");
+  await h.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
+  assert.equal(h.storage.get(radioKey), "genre|10", "换轴只改那一段");
+  assert.deepEqual(JSON.parse(JSON.stringify(bodies.at(-1).body)), { device_key: "b::hw:1", narrow: "genre", novelty: 10 }, "轴名跟着下去，取值仍由服务端读");
+  assert.equal(h.calls.filter(c => /radio\/(start|stop)$/.test(c.route)).length, 0, "重调不是关掉再开：已排计数与理由都得留住");
+  assert.equal(radioSelects(h).map(s => s.value).join("|"), "genre|10", "两个控件都留在新档位上");
+});
+
+test("重调在途不让人连点，存不下的偏好照旧生效并说清缘由", async () => {
+  const h = await radioHarness();
+  h.run(`(function () {
+    PB.devices = [{ node_id: "a", device_key: "a::hw:1", enabled: true, present: true, online: true }];
+    S.nodeQueue["a::hw:1"] = { tracks: [], position: 0, radio: { active: true, session: { served: 3, novelty: 5, scope: {} } } };
+  })()`);
+  const held = deferred();
+  const seen = [];
+  h.override = (method, route, body) => {
+    if (route !== "/nodes/a/radio/settings") return undefined;
+    seen.push(body);
+    return held.promise;
+  };
+  h.input("radio-narrow-axis", "artist");
+  const first = h.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.run("XP.radioBusy"), true, "在途期间这张卡锁着");
+  assert.deepEqual(radioSelects(h).map(s => s.disabled), [true, true], "两个控件都置灰，免得排出一串写");
+  h.input("radio-novelty-dial", "10");
+  const again = await h.run("CHG['xp-radio-novelty']($('#radio-novelty-dial'))");
+  assert.equal(again, false, "连点第二下直接被拒，不排队");
+  assert.equal(seen.length, 1, "只发了一条写");
+  held.resolve({ radio: { served: 3, novelty: 5, scope: { artist: "藝人" } } });
+  await first;
+  assert.equal(h.run("XP.radioBusy"), false, "回执落位就解锁");
+  assert.deepEqual(radioSelects(h).map(s => s.disabled), [false, false]);
+  assert.deepEqual(JSON.parse(h.run("JSON.stringify(S.nodeQueue['a::hw:1'].radio.session)")), { served: 3, novelty: 5, scope: { artist: "藝人" } }, "服务端退到哪一档界面就摆哪一档");
+  const broken = await radioHarness({ storage: new Map([[radioKey, "album|0"]]), storageFailures: { setItem: true } });
+  assert.deepEqual(radioOptions(broken, "radio-narrow-axis").filter(o => o[1]), [["album", true]], "读得到就照实显示本机存的档位");
+  broken.input("radio-narrow-axis", "source");
+  await broken.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
+  assert.equal(broken.run("XP.radioNotice"), "浏览器无法保存随意听偏好，本次改动仍已生效；关闭页面后可能恢复原设置。");
+  assert.equal(broken.run("XP.radioNoticeKind"), "warn", "存不下是警告，不是成功");
+  assert.deepEqual(JSON.parse(broken.run("JSON.stringify(radioPref())")), { scope: "source", novelty: 0 }, "这一页往后开的电台仍按刚选的轴走");
+  assert.equal(broken.storage.get(radioKey), "album|0", "写失败不动已存的那条");
+  const reload = await radioHarness({ storage: new Map([[radioKey, "album|0"]]) });
+  assert.deepEqual(radioOptions(reload, "radio-narrow-axis").filter(o => o[1]), [["album", true]], "重开页面回到本机存的档位");
+  assert.equal(radioSelects(reload).map(s => s.value).join("|"), "album|0");
+});
+
+test("随意听偏好卡三语都齐，中文原句漏词条就当场看得出来", async t => {
+  const copy = {
+    "zh-CN": ["随意听偏好", "只影响此浏览器发起的播放", "整个曲库", "只放这个流派", "偏熟", "随意听偏好已保存到此浏览器。"],
+    "zh-TW": ["隨意聽偏好", "僅影響此瀏覽器發起的播放", "整個曲庫", "只放這個流派", "偏熟", "隨意聽偏好已儲存到此瀏覽器。"],
+    en: ["Radio preferences", "Applies only to playback started from this browser", "Whole library", "Only this genre", "Familiar", "Radio preference saved in this browser."]
+  };
+  for (const locale of ["zh-CN", "zh-TW", "en"]) await t.test(locale, async () => {
+    const h = await radioHarness();
+    h.input("ui-language-preference", locale);
+    h.run("CHG['xp-language-preference']($('#ui-language-preference'))");
+    h.input("radio-novelty-dial", "0");
+    await h.run("CHG['xp-radio-novelty']($('#radio-novelty-dial'))");
+    const html = h.run("experienceRadioCard()");
+    for (const phrase of copy[locale]) assert.ok(html.includes(phrase), locale + " 应出现 " + phrase);
+    for (const other of Object.keys(copy).filter(l => l !== locale)) {
+      assert.ok(!html.includes(copy[other][5]), locale + " 不串进 " + other + " 的回执");
+    }
+    assert.equal(writes(h).length, 0, "没有会话时改偏好一条服务端写都不发");
+    assert.equal(h.storage.get(radioKey), "library|0");
   });
 });
 

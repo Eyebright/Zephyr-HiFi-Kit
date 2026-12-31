@@ -20,6 +20,28 @@ const deviceKey = id => id + "::hw:1";
 const deviceQuery = key => "?device_key=" + encodeURIComponent(key);
 const deviceRoute = (id, action, key = deviceKey(id)) => `/nodes/${encodeURIComponent(id)}/${action}${deviceQuery(key)}`;
 
+// 收窄阶梯抄服务端那份：internal/zatserver/radio.go 的 radioNarrowRungs。界面只发轴名，
+// 所以假端点也得按同一阶梯退档，否则用例验的是自己编的答话。
+const RADIO_NARROW_RUNGS = {
+  genre: ["genre", "artist", "source"], album: ["album", "artist", "source"],
+  artist: ["artist", "source"], source: ["source"]
+};
+const RADIO_NARROW_FIELDS = { genre: "genres", album: "album", artist: "artist", source: "source_id" };
+function radioNarrowScope(axis, anchor) {
+  const blank = { source_id: "", artist: "", album: "", genre: "" };
+  const a = anchor || {};
+  for (const rung of RADIO_NARROW_RUNGS[axis] || []) {
+    const value = String(a[RADIO_NARROW_FIELDS[rung]] || "").trim();
+    if (rung === "genre") {
+      const genre = value.split(";").map(s => s.trim()).find(Boolean);
+      if (genre) return { ...blank, genre };
+    } else if (value) {
+      return { ...blank, [RADIO_NARROW_FIELDS[rung]]: value };
+    }
+  }
+  return blank;
+}
+
 // Preserve DOM identity to catch stale writes to detached controls.
 function makeDOM() {
   let document;
@@ -224,10 +246,11 @@ function harness(t) {
           return { radio: h.queues[key].radio.session, queue: h.queues[key] };
         }
         if (action === "radio/settings") {
-          // 与会端同口径：就地编辑会话，收窄字段整表覆盖，已排计数与队列行一概不动。
+          // 与会端同口径：客户端只交轴名，取值由服务端对着锚点当场读，退到哪一档也是它说了算；
+          // 已排计数与队列行一概不动。
           const q = h.queues[key] || {};
           const sess = ((q.radio || {}).session) || {};
-          sess.scope = { source_id: body.source_id || "", artist: body.artist || "", album: body.album || "", genre: body.genre || "" };
+          sess.scope = radioNarrowScope(body.narrow, sess.anchor);
           sess.novelty = body.novelty;
           return { radio: sess };
         }
@@ -4694,7 +4717,7 @@ test("pressing the radio switch anchors the session on the playing track", async
   await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   const call = h.calls.find(c => c.route === "/nodes/a/radio/start");
   assert.ok(call, "the write goes to the radio start verb");
-  assert.deepEqual(call.body, { device_key: key, track_id: "song-a" }, "the playing track seeds the anchor");
+  assert.deepEqual(call.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5 }, "在播那首当种子，偏好跟着一起下去，第一批就按存的轴选");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.active"), true, "the response queue view owns the lit state");
   assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedToast', { count: 4 })"), "ok"], "跑道只剩一首，回执按补入的条数说");
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "radio-1", "radio-2", "radio-3", "radio-4"], "电台曲目接在未播尾部之后");
@@ -4719,7 +4742,7 @@ test("the radio starts unanchored while the bar is idle", async t => {
   await h.tick();
   h.calls.length = 0;
   await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
-  assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "" }, "no anchor means the pool picks its own opener");
+  assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "", narrow: "library", novelty: 5 }, "no anchor means the pool picks its own opener");
 });
 
 test("a second press stops the filler and leaves the queued rows alone", async t => {
@@ -4800,7 +4823,7 @@ test("电台行带一枚归因徽标，理由全称不靠 hover 才拿得到", a
 });
 
 // §14.5 B 档：旁证只许报出处、不许报流派，而且这一面走过流派范围要界面自己说出来。
-test("旁证理由报出处不报流派，放宽那一面在面板里留一句", async t => {
+test("旁证理由报出处不报流派，放宽那一面在队列里留一句", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
   h.queues[key] = {
@@ -4813,40 +4836,21 @@ test("旁证理由报出处不报流派，放宽那一面在面板里留一句",
   assert.ok(rows[0].includes(h.run("appT('radioWhyHintArtist')")), "同藝人旁证有自己的说法");
   assert.ok(rows[1].includes(h.run("appT('radioWhyHintNear')")), "同碟旁证有自己的说法");
   assert.ok(!rows[1].includes(h.run("appT('radioWhyGenre')")), "只有旁证的行不蹭流派说法");
-  const menu = h.el("ply-radio-cfg-menu").innerHTML;
-  assert.ok(menu.includes(h.run("appT('radioHintsTip')")), "会话标了 hints 就得上屏一句已超出流派范围");
+  assert.equal(h.el("ply-radio-note").textContent, h.run("appT('radioHintsTip')"), "会话标了 hints 就把这句排在队列上方，不靠 hover");
   h.queues[key].radio.session.hints = false;
   await h.tick();
-  assert.ok(!h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioHintsTip')")), "A 档没放宽就不凭空提示");
+  assert.equal(h.el("ply-radio-note").textContent, "", "A 档没放宽就不凭空提示");
+  assert.equal(h.el("ply-radio-note").dataset.shown, "0", "没话说时这一行根本不占位");
 });
 
-test("企划理由直接报企划名，字典外的键整段丢掉", async t => {
-  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  h.queues[deviceKey("a")] = {
-    tracks: [
-      { track_id: "song-a", reason: "plan_audiophile|artist" },
-      { track_id: "song-b", reason: "plan_remaster" },
-      { track_id: "song-c", reason: "plan_jazz_cafe" }
-    ],
-    position: 0,
-    radio: { active: true, session: { served: 3, scope: {}, anchor: { campaigns: ["audiophile"] } } }
-  };
-  await h.tick();
-  const rows = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
-  assert.ok(rows[0].includes(h.run("appT('radioWhyPlanAudio')")), "词在文件夹里，用户开得到，就直接报名字");
-  assert.ok(rows[0].includes(h.run("appT('radioWhyArtist')")), "企划不挤掉同藝人那条");
-  assert.ok(rows[1].includes(h.run("appT('radioWhyPlanRemaster')")), "五条企划各有词条");
-  assert.ok(!rows[2].includes("jazz_cafe"), "字典外的键不许原样上屏");
-  assert.ok(!rows[2].includes("q-reason"), "只剩未知键时这一行干脆不带理由");
-});
-
-test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起上屏", async t => {
+test("电台面板从队列操作条退了，实况只留一句", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  assert.ok(h.el("ply-radio-cfg"), "队列头在开关旁边挂着这颗面板键");
-  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "1", "电台没开时面板不可点：范围本就从种子曲推导");
-  assert.ok(h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioPanelOffTip')")), "关闭态只说一句能做什么");
-  assert.ok(!h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioWhyCurrent')")), "没有会话就不编一份读数");
+  assert.equal(h.el("ply-radio-cfg"), null, "队列头不再有那颗偏好面板键，两档设定搬到设置里");
+  assert.ok(!h.el("ply-body").innerHTML.includes("data-scope"), "档位键形整批从播放页消失，不留半套");
+  assert.ok(h.el("ply-radio-note"), "改挂的是队列上方一句实况");
+  assert.equal(h.el("ply-radio-note").dataset.shown, "0", "电台没开时这一行不出场");
+  assert.equal(h.el("ply-radio-note").textContent, "", "没有会话就不编一句话");
   h.queues[key] = {
     tracks: [{ track_id: "song-a", reason: "genre|unheard" }, { track_id: "song-b" }],
     position: 0,
@@ -4856,22 +4860,14 @@ test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起�
     }
   };
   await h.tick();
-  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "0", "电台点亮后面板可用");
-  const menu = h.el("ply-radio-cfg-menu").innerHTML;
-  assert.ok(menu.includes(h.run("appT('radioReadout', { served: 7, tail: 1 })")), "已排几首与队列还剩几首落在面板头部");
-  assert.ok(menu.includes(h.run("appT('radioWhyGenre')") + "·" + h.run("appT('radioWhyUnheard')")), "当前曲的理由以全称上屏，触屏不必 hover");
-  const items = [...h.el("ply-radio-cfg-menu").querySelectorAll("[data-scope]")];
-  assert.equal(items.length, 5, "五档范围都在面板里");
-  assert.equal(items.filter(el => el.classList.contains("active")).length, 1, "当前那一档打勾");
-  assert.equal(items.find(el => el.dataset.scope === "artist").classList.contains("active"), true, "勾的是会话正在用的那档");
-  assert.equal([...h.el("ply-radio-cfg-menu").querySelectorAll("[data-n]")].find(el => el.dataset.n === "5").classList.contains("active"), true, "新曲倾向同样只亮一档");
+  assert.equal(h.el("ply-radio-note").dataset.shown, "0", "电台开着也没什么可播的：读数与当前曲理由不再上屏");
+  assert.equal(h.el("ply-radio-note").classList.contains("ply-radio-stall"), false, "没见底就不上警示色");
 });
 
-test("停顿只在候选见底那种情形指路回整个曲库，另两种不劝", async t => {
+test("停顿只在候选见底那种情形指路去设置，另两种不劝", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
-  const tip = () => h.run("appT('radioStalledNarrowTip')");
-  const menu = () => h.el("ply-radio-cfg-menu");
+  const note = () => h.el("ply-radio-note");
   const stalled = (scope, stall) => ({
     tracks: [{ track_id: "song-a" }], position: 0,
     radio: {
@@ -4883,93 +4879,123 @@ test("停顿只在候选见底那种情形指路回整个曲库，另两种不�
     }
   });
   h.queues[key] = stalled({ artist: "歌手" }, "pool"); await h.tick();
-  assert.ok(menu().innerHTML.includes(tip()), "见底且收窄着：这句话落在范围那一节里");
-  assert.equal([...menu().querySelectorAll("[data-scope]")].find(el => el.dataset.scope === "library").disabled, false, "退路那颗键当场可点，不必另造一颗");
+  assert.equal(note().textContent, h.run("appT('radioStalledNarrowTip')"), "见底且收窄着：这句指路的话落在队列里");
+  assert.equal(note().dataset.shown, "1");
+  assert.equal(note().classList.contains("ply-radio-stall"), true, "见底那句是警示色，不是灰字");
   h.queues[key] = stalled({ artist: "歌手" }, "queue"); await h.tick();
-  assert.ok(!menu().innerHTML.includes(tip()), "队列装满时劝人放宽范围是错的");
+  assert.equal(note().textContent, "", "队列装满时劝人放宽范围是错的");
   h.queues[key] = stalled({ artist: "歌手" }, "read"); await h.tick();
-  assert.ok(!menu().innerHTML.includes(tip()), "读取失败也不是范围的问题");
+  assert.equal(note().textContent, "", "读取失败也不是范围的问题");
   h.queues[key] = stalled({}, "pool"); await h.tick();
-  assert.ok(!menu().innerHTML.includes(tip()), "已经在整个曲库上，无处可宽就不指路");
+  assert.equal(note().textContent, "", "已经在整个曲库上，无处可宽就不指路");
+  assert.equal(note().classList.contains("ply-radio-stall"), false, "不指路时警示色也一并撤掉");
 });
 
-test("范围档位按种子曲的字段给，缺字段就禁用也不写服务端", async t => {
-  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+test("随意听偏好存本机一条轴名与档位，认不得的值当没设过", async t => {
+  const h = harness(t); await h.live();
+  const key = h.run("RADIO_PREF_KEY");
+  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5 }, "没设过就是整个曲库加中档新曲倾向");
+  installFxStorage(h, { [key]: "album|10" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 10 }, "存着的两档原样读回");
+  installFxStorage(h, { [key]: "mood|7" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5 }, "轴名与档位都是闭集，认不得的值不算设过");
+  installFxStorage(h, { [key]: "album|" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 5 }, "半截的值只丢那一档，不牵连另一档");
+  const written = h.json(`(function () {
+    var first = radioPrefSet({ scope: 'genre', novelty: 10 });
+    var junk = radioPrefSet({ scope: 'mood', novelty: 3 });
+    return { first: first, junk: junk, stored: localStorage.getItem(RADIO_PREF_KEY) };
+  })()`);
+  assert.deepEqual(written.first, { pref: { scope: "genre", novelty: 10 }, saved: true });
+  assert.equal(written.stored, "genre|10", "写成一条 axis|novelty");
+  assert.deepEqual(written.junk, { pref: { scope: "genre", novelty: 10 }, saved: true }, "认不得的补丁不覆盖已存的那档");
+});
+
+test("存不下的偏好留在页内备份，本页再开电台仍按新轴", async t => {
+  const h = harness(t); await h.live();
+  installFxStorage(h, {}, { set: true });
+  assert.deepEqual(h.json("radioPrefSet({ scope: 'artist' })"), { pref: { scope: "artist", novelty: 5 }, saved: false }, "写失败要说实话：没存下");
+  assert.deepEqual(h.json("radioPref()"), { scope: "artist", novelty: 5 }, "但页内留了备份，这一趟照样算数");
   const key = deviceKey("a");
-  h.queues[key] = {
-    tracks: [{ track_id: "song-a" }], position: 0,
-    radio: { active: true, session: { served: 1, novelty: 5, anchor: { artist: "歌手" } } }
-  };
+  h.calls.length = 0;
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
+  assert.equal(h.calls.find(c => c.route === "/nodes/a/radio/start").body.narrow, "artist", "开启用的是页内那份值，不是退回默认档");
+  const g = harness(t); await g.live();
+  assert.deepEqual(g.json("radioPref()"), { scope: "library", novelty: 5 }, "另开一页读不到就是没设过，不拿别人的值糊上去");
+});
+
+test("开启随意听把本机存的轴与新曲倾向一起下发", async t => {
+  const h = harness(t); await h.live();
+  installFxStorage(h, { [h.run("RADIO_PREF_KEY")]: "genre|0" });
+  const key = deviceKey("a");
+  h.calls.length = 0;
+  await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
+  const call = h.calls.find(c => c.route === "/nodes/a/radio/start");
+  assert.equal(call.body.narrow, "genre", "第一批就按存的轴选，不是先宽着排几首再改口");
+  assert.equal(call.body.novelty, 0, "新曲倾向同批下去");
+  assert.ok(!("genre" in call.body) && !("artist" in call.body), "客户端不猜取值，只交轴名");
+});
+
+test("改偏好当场重调每台在听的设备，服务端退到哪一档界面就显示哪一档", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const a = deviceKey("a"), b = deviceKey("b");
+  const seed = (served, anchor) => ({ tracks: [{ track_id: "song-a" }], position: 0, radio: { active: true, session: { served, novelty: 5, scope: {}, anchor } } });
+  const qa = seed(6, { album: "专辑", genres: "Electronic;Ambient", source_id: "srv-a" });
+  const qb = seed(3, { album: "专辑", source_id: "srv-b" });
+  h.queues[a] = qa; h.queues[b] = qb;
+  h.run(`(function () {
+    // 轮询只回填焦点那台；另一台的电台态按实况推送的形状直接入表。
+    S.nodeQueue[${JSON.stringify(b)}] = ${JSON.stringify(qb)};
+    S.nodeQueue["c::hw:1"] = { tracks: [{ track_id: "song-c" }], position: 0 };
+  })()`);
   await h.tick();
-  const menu = h.el("ply-radio-cfg-menu");
-  const item = scope => [...menu.querySelectorAll("[data-scope]")].find(el => el.dataset.scope === scope);
-  assert.equal(item("library").disabled, false, "整个曲库永远可退");
-  assert.equal(item("artist").disabled, false, "种子曲有艺人名，这一档就开");
-  for (const scope of ["source", "album", "genre"]) {
-    assert.equal(item(scope).disabled, true, `${scope} 档缺字段即禁用`);
-    assert.ok(item(scope).getAttribute("title").includes(h.run("appT('radioScopeNeedAnchor')")), "禁用理由写在这颗键上");
-  }
   h.calls.length = 0; h.actions.length = 0;
-  await h.run(`ACT['radio-scope']({ id: '${key}', scope: 'genre' }, null)`);
-  assert.equal(h.calls.filter(c => c.route.endsWith("/radio/settings")).length, 0, "禁用的档位即便被程序按下也不发写");
-  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioScopeNeedAnchor')"), "err"], "当场说清楚为什么没改");
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.served"), 1, "会话字段一动不动");
+  const touched = await h.run("radioRetuneActive({ scope: 'genre', novelty: 10 })");
+  assert.equal(touched, 2, "只有真在跑的会话要重调，没电台的那台不挨写");
+  const writes = h.calls.filter(c => c.route.endsWith("/radio/settings"));
+  assert.deepEqual(writes.map(c => c.route.split("?")[0]), ["/nodes/a/radio/settings", "/nodes/b/radio/settings"], "一台一台排队改，不并发抢写");
+  assert.deepEqual(writes.map(c => c.body), [
+    { device_key: a, narrow: "genre", novelty: 10 },
+    { device_key: b, narrow: "genre", novelty: 10 }
+  ], "只交轴名与档位，取值由服务端对着各台自己的种子曲读");
+  assert.deepEqual(h.json(`S.nodeQueue[${JSON.stringify(a)}].radio.session.scope`), { source_id: "", artist: "", album: "", genre: "Electronic" }, "有流派就落在流派上");
+  assert.deepEqual(h.json(`S.nodeQueue[${JSON.stringify(b)}].radio.session.scope`), { source_id: "srv-b", artist: "", album: "", genre: "" }, "种子曲没流派就退到音乐源，界面照实显示服务端退的那档");
+  assert.equal(h.calls.filter(c => c.route.endsWith("/radio/stop")).length, 0, "重调不关会话，已排计数与理由都得留着");
+  assert.equal(h.count("/nodes/a/radio/start"), 0, "也不是关掉再开一遍");
+  assert.deepEqual(h.json(`[S.nodeQueue[${JSON.stringify(a)}].radio.session.served, S.nodeQueue[${JSON.stringify(b)}].radio.session.served]`), [6, 3], "已排计数不因改偏好清零");
+  assert.equal(h.run("PB.radioBusy"), null, "改完了把键放回可点");
 });
 
-test("电台面板在途写只压可点性不收合，连改两档不必重开", async t => {
+test("重调在途只压这一台，失败当场滚回并把服务端原话说清", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  const key = deviceKey("a");
-  h.queues[key] = {
-    tracks: [{ track_id: "song-a" }], position: 0,
-    radio: { active: true, session: { served: 6, novelty: 5, scope: {}, anchor: { artist: "歌手", album: "专辑", genres: "Electronic", source_id: "srv" } } }
-  };
+  const a = deviceKey("a"), b = deviceKey("b");
+  const qa = { tracks: [{ track_id: "song-a" }], position: 0, radio: { active: true, session: { served: 4, novelty: 5, scope: {}, anchor: { album: "专辑", genres: "Electronic", source_id: "srv-a" } } } };
+  const qb = JSON.parse(JSON.stringify(qa));
+  qb.radio.session.anchor.source_id = "srv-b";
+  h.queues[a] = qa;
+  h.run(`S.nodeQueue[${JSON.stringify(b)}] = ${JSON.stringify(qb)}`);
   await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
   const pending = deferred();
   h.override = (method, route) => route === "/nodes/a/radio/settings" ? pending.promise : undefined;
-  h.el("ply-radio-cfg").open = true;
-  const first = h.run(`ACT['radio-scope']({ id: '${key}', scope: 'album' }, null)`);
+  const run = h.run("radioRetuneActive({ scope: 'album', novelty: 0 })");
   await flush();
-  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "1", "写途中这颗键不可再点");
-  assert.equal(h.el("ply-radio-cfg").open, true, "但面板不当场合上：改完一档还要接着改第二档");
-  pending.resolve({ radio: { served: 6, novelty: 5, scope: { album: "专辑" }, anchor: h.queues[key].radio.session.anchor } });
-  await first;
-  h.override = null;
-  await h.tick();
-  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "0", "回执落位后重新可点");
-  await h.run(`ACT['radio-novelty']({ id: '${key}', n: 0 }, null)`);
-  assert.deepEqual(h.calls.filter(c => c.route === "/nodes/a/radio/settings").at(-1).body,
-    { device_key: key, novelty: 0, source_id: "", artist: "", album: "专辑", genre: "" }, "第二档带着第一档的结果整表送出");
-});
-
-test("改电台设定就地写 radio/settings，整表带回且失败滚回", async t => {
-  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
-  const key = deviceKey("a");
-  h.queues[key] = {
-    tracks: [{ track_id: "song-a", reason: "loose" }], position: 0,
-    radio: {
-      active: true, tail: 0,
-      session: { served: 9, novelty: 5, scope: { genre: "Electronic" }, anchor: { artist: "歌手", album: "专辑", genres: "Electronic;Ambient", source_id: "srv" } }
-    }
-  };
-  await h.tick();
-  h.calls.length = 0; h.actions.length = 0;
-  await h.run(`ACT['radio-scope']({ id: '${key}', scope: 'artist' }, null)`);
-  const call = h.calls.find(c => c.route === "/nodes/a/radio/settings");
-  assert.ok(call, "改范围走的是就地编辑，不是关掉再开");
-  assert.deepEqual(call.body, { device_key: key, novelty: 5, source_id: "", artist: "歌手", album: "", genre: "" }, "收窄字段整套带回，新曲倾向原样不动");
-  assert.equal(h.calls.filter(c => c.route.endsWith("/radio/stop")).length, 0, "retune 不关电台");
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.served"), 9, "已排计数不因改设定而清零");
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.scope.genre"), "", "整表覆盖后旧范围不残留");
-  assert.equal(h.actions.at(-1)[1], "ok");
+  assert.equal(h.count("/nodes/b/radio/settings"), 0, "第一台没回话前不动第二台");
+  assert.equal(h.run("PB.radioBusy"), a, "在途那台把键压住，免得连点排出一串写");
+  assert.deepEqual(h.json(`S.nodeQueue[${JSON.stringify(a)}].radio.session.scope`), {}, "范围服务端还没答，界面不猜");
+  assert.equal(h.json(`S.nodeQueue[${JSON.stringify(a)}].radio.session.novelty`), 0, "新曲倾向是回显量，乐观落位");
+  assert.equal(h.json(`S.nodeQueue[${JSON.stringify(b)}].radio.session.novelty`), 5, "另一台还排着队，此刻一动不动");
+  pending.resolve({ radio: { served: 4, novelty: 0, scope: { source_id: "", artist: "", album: "专辑", genre: "" }, anchor: qa.radio.session.anchor } });
   h.override = (method, route) => {
-    if (route !== "/nodes/a/radio/settings") return undefined;
+    if (route !== "/nodes/b/radio/settings") return undefined;
     throw new Error("没有正在运行的电台会话");
   };
-  await h.run(`ACT['radio-novelty']({ id: '${key}', n: 10 }, null)`);
+  const touched = await run;
   h.override = null;
-  assert.deepEqual(h.calls.filter(c => c.route === "/nodes/a/radio/settings").at(-1).body,
-    { device_key: key, novelty: 10, source_id: "", artist: "歌手", album: "", genre: "" }, "只动旋钮也把当前范围带回，否则服务端读成没收窄");
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.novelty"), 5, "写失败把旋钮滚回原位");
-  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.scope.artist"), "歌手", "已生效的范围不受牵连");
+  assert.equal(touched, 2, "两台都试过了");
+  assert.equal(h.json(`S.nodeQueue[${JSON.stringify(a)}].radio.session.scope.album`), "专辑", "改成的那台不受牵连");
+  assert.equal(h.json(`S.nodeQueue[${JSON.stringify(b)}].radio.session.novelty`), 5, "被拒的那台把旋钮滚回原位");
+  assert.deepEqual(h.json(`S.nodeQueue[${JSON.stringify(b)}].radio.session.scope`), {}, "滚回是不猜：范围回到服务端上一次答的那份");
   assert.deepEqual(h.actions.at(-1), ["没有正在运行的电台会话", "err"], "服务端那句中文原文就是提示");
+  assert.equal(h.count("/nodes/b/radio/settings"), 1, "失败也不重试刷屏");
 });

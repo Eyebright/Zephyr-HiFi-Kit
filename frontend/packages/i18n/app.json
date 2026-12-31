@@ -13373,9 +13373,9 @@
       "key": "radioStalledNarrowTip",
       "quoted": true,
       "values": [
-        "这一档的曲目排完了，选「整个曲库」继续",
-        "這一檔的曲目排完了，選「整個曲庫」繼續",
-        "This tier has nothing left. Pick Whole library to continue."
+        "这一档的曲目排完了，到设置 → 管理员与偏好放宽选曲范围",
+        "這一檔的曲目排完了，到設定 → 管理員與偏好放寬選曲範圍",
+        "This tier has nothing left — widen the pool under Settings → Administrator & preferences."
       ],
       "sep": ", "
     },
@@ -13634,61 +13634,6 @@
     },
     {
       "indent": "  ",
-      "key": "radioPanelTitle",
-      "quoted": true,
-      "values": [
-        "电台设定",
-        "電臺設定",
-        "Radio settings"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "radioPanelOffTip",
-      "quoted": true,
-      "values": [
-        "开启随意听后可调选曲范围与新曲倾向",
-        "開啟隨意聽後可調選曲範圍與新曲傾向",
-        "Turn radio on to set the pool and the new-track dial."
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "radioReadout",
-      "quoted": true,
-      "values": [
-        "电台已排 {served} 首，队列还剩 {tail} 首",
-        "電臺已排 {served} 首，佇列還剩 {tail} 首",
-        "Radio queued {served} tracks. {tail} left in the queue."
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "radioWhyCurrent",
-      "quoted": true,
-      "values": [
-        "这一首的选曲理由",
-        "這一首的選曲理由",
-        "Why this track"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "radioWhyManual",
-      "quoted": true,
-      "values": [
-        "这一首是你自己排的",
-        "這一首是你自己排的",
-        "You queued this one yourself."
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
       "key": "radioScopeTitle",
       "quoted": true,
       "values": [
@@ -13750,17 +13695,6 @@
         "只放这个流派",
         "只放這個流派",
         "Only this genre"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "radioScopeNeedAnchor",
-      "quoted": true,
-      "values": [
-        "当前曲目缺少这项信息",
-        "當前曲目缺少這項資訊",
-        "The current track has no value for this."
       ],
       "sep": ", "
     },
