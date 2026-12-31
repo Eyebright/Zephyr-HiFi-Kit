@@ -3110,6 +3110,51 @@
         "終端尚未回報 IP 位址。",
         "The endpoint has not reported an IP address yet."
       ]
+    },
+    {
+      "indent": "  ",
+      "key": "scrub_confirmation_required",
+      "values": [
+        "需要 SCRUB 确认、有效预览和至少一个清理项",
+        "需要 SCRUB 確認、有效預覽和至少一個清理項目",
+        "A SCRUB confirmation, a valid preview and at least one item are required."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scrub_item_invalid",
+      "values": [
+        "清理项不在允许范围内",
+        "清理項目不在允許範圍內",
+        "The cleanup item is outside the allowed set."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scrub_upgrade_active",
+      "values": [
+        "服务端自升级正在进行中，请稍后重新预览",
+        "伺服器自我升級進行中，請稍後重新預覽",
+        "A server self-upgrade is in progress; preview again later."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scrub_preview_mismatch",
+      "values": [
+        "清理前目录内容有变，未删除任何文件；请重新预览",
+        "清理前目錄內容有變，未刪除任何檔案；請重新預覽",
+        "The directories changed after the preview; nothing was deleted. Run the preview again."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "scrub_failed",
+      "values": [
+        "暂存清理失败，请刷新状态核实",
+        "暫存清理失敗，請重新整理狀態核實",
+        "The staged cleanup failed; refresh the status to verify."
+      ]
     }
   ]
 }

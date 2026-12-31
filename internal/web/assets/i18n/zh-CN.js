@@ -2296,5 +2296,10 @@ I18n.registerLocale("zh-CN", "errors", {
     dlna_device_not_playable: "该设备未同时提供播放与音量控制服务，无法作为播放终端。",
     queue_mode_invalid: "队列播放模式无效：{mode}",
     discovery_probe_invalid: "node_id 与 nonce 不能为空。",
-    node_address_unavailable: "终端尚未上报 IP 地址。"
+    node_address_unavailable: "终端尚未上报 IP 地址。",
+    scrub_confirmation_required: "需要 SCRUB 确认、有效预览和至少一个清理项",
+    scrub_item_invalid: "清理项不在允许范围内",
+    scrub_upgrade_active: "服务端自升级正在进行中，请稍后重新预览",
+    scrub_preview_mismatch: "清理前目录内容有变，未删除任何文件；请重新预览",
+    scrub_failed: "暂存清理失败，请刷新状态核实"
 });

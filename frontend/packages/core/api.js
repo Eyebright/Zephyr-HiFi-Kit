@@ -74,6 +74,8 @@
   var ADMIN_ENDPOINTS = (
     "GET /settings/maintenance\n" +
     "GET /settings/maintenance/versions\n" +
+    "GET /settings/maintenance/scrub-preview\n" +
+    "POST /settings/maintenance/scrub\n" +
     "GET /settings/maintenance/text-preview\n" +
     "POST /settings/maintenance/text-repair\n" +
     "GET /settings/maintenance/orphan-covers-preview\n" +

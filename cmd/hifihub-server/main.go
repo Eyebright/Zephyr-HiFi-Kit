@@ -242,6 +242,7 @@ func main() {
 	}
 	legacy := update.NewFeed(feedURL)
 	var feed update.Feed = legacy
+	feedCacheDir := filepath.Join(cfg.DataDir, "update-feed")
 	if manifestURL == "" && feedURL == "" && trust != nil && !trust.Empty() {
 		// Nothing configured: the official signed channel.
 		manifestURL = update.DefaultManifestURL(cfg.UpdateChannel)
@@ -250,7 +251,7 @@ func main() {
 		feed = update.NewManifestFeed(update.ManifestConfig{
 			URL:      manifestURL,
 			Channel:  cfg.UpdateChannel,
-			CacheDir: filepath.Join(cfg.DataDir, "update-feed"),
+			CacheDir: feedCacheDir,
 			Trust:    trust,
 			Fallback: legacy,
 			GOOS:     runtime.GOOS,
@@ -273,6 +274,7 @@ func main() {
 		RingPercent:  cfg.UpdateRingPercent,
 		DistDir:      cfg.DistDir,
 		StageDir:     cfg.UpdateStageDir,
+		FeedCacheDir: feedCacheDir,
 		GOOS:         runtime.GOOS,
 		GOARCH:       runtime.GOARCH,
 		Restart:      restart,

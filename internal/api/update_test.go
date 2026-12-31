@@ -342,3 +342,96 @@ func TestSettingsMaintenanceVersionsRoute(t *testing.T) {
 		t.Fatalf("missing sections: %s", b)
 	}
 }
+
+// The scrub pair: preview is a plain read, execution demands the SCRUB word plus
+// a live token, and the deletion really lands on the staged residue.
+func TestSettingsScrubRoute(t *testing.T) {
+	a := adminTestAPI(t)
+	cookie := adminTestSetup(t, a)
+	r := adminTestRequest("GET", "")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	a.settingsScrubPreview(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "update_unavailable") {
+		t.Fatalf("nil-service preview: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	a.settingsScrub(w, adminTestRequest("POST", "{}"))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil-service scrub: %d", w.Code)
+	}
+
+	stage := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stage, "extracted-0.1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := setupUpdate(t, offlineFeed{}, update.Options{Current: "0.4.0", StageDir: stage, FeedCacheDir: t.TempDir()})
+
+	s, b := doJSON(t, "GET", base+"/settings/maintenance/scrub-preview", nil)
+	if s != http.StatusOK {
+		t.Fatalf("preview: %d %s", s, b)
+	}
+	var pv struct {
+		Items []struct {
+			ID        string `json:"id"`
+			Count     int    `json:"count"`
+			Deletable bool   `json:"deletable"`
+		} `json:"items"`
+		Token string `json:"preview_token"`
+	}
+	if err := json.Unmarshal(b, &pv); err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Items) != 3 || pv.Token == "" {
+		t.Fatalf("preview shape = %s", b)
+	}
+	var stageCount int
+	for _, it := range pv.Items {
+		if it.ID == "stage" {
+			stageCount = it.Count
+		}
+	}
+	if stageCount != 1 {
+		t.Fatalf("stage count = %s", b)
+	}
+
+	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{"items": []string{"stage"}})
+	if s != http.StatusBadRequest || !strings.Contains(string(b), "scrub_confirmation_required") {
+		t.Fatalf("missing confirm: %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{
+		"confirm": "SCRUB", "preview_token": pv.Token, "items": []string{"secrets"},
+	})
+	if s != http.StatusBadRequest || !strings.Contains(string(b), "scrub_item_invalid") {
+		t.Fatalf("unknown item: %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{
+		"confirm": "SCRUB", "preview_token": "deadbeef", "items": []string{"stage"},
+	})
+	if s != http.StatusConflict || !strings.Contains(string(b), "scrub_preview_mismatch") {
+		t.Fatalf("stale token: %d %s", s, b)
+	}
+
+	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{
+		"confirm": "SCRUB", "preview_token": pv.Token, "items": []string{"stage"},
+	})
+	if s != http.StatusOK {
+		t.Fatalf("scrub: %d %s", s, b)
+	}
+	var rep struct {
+		FreedBytes int64 `json:"freed_bytes"`
+		Items      []struct {
+			ID      string `json:"id"`
+			Deleted int    `json:"deleted"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Items) != 1 || rep.Items[0].ID != "stage" || rep.Items[0].Deleted != 1 {
+		t.Fatalf("report = %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "extracted-0.1.0")); !os.IsNotExist(err) {
+		t.Fatal("staged residue survived the scrub")
+	}
+}

@@ -2296,5 +2296,10 @@ I18n.registerLocale("en", "errors", {
     dlna_device_not_playable: "This device does not provide both playback and volume control services, so it cannot be used as a playback endpoint.",
     queue_mode_invalid: "Invalid queue playback mode: {mode}",
     discovery_probe_invalid: "node_id and nonce are required.",
-    node_address_unavailable: "The endpoint has not reported an IP address yet."
+    node_address_unavailable: "The endpoint has not reported an IP address yet.",
+    scrub_confirmation_required: "A SCRUB confirmation, a valid preview and at least one item are required.",
+    scrub_item_invalid: "The cleanup item is outside the allowed set.",
+    scrub_upgrade_active: "A server self-upgrade is in progress; preview again later.",
+    scrub_preview_mismatch: "The directories changed after the preview; nothing was deleted. Run the preview again.",
+    scrub_failed: "The staged cleanup failed; refresh the status to verify."
 });

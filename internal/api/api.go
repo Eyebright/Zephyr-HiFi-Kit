@@ -185,6 +185,12 @@ func (a *API) routes() {
 	// endpoints, so an instance with the update service disabled gets one honest
 	// 503 on the card rather than four half-rendered panels.
 	a.adminScope("GET /api/v1/settings/maintenance/versions", a.settingsMaintenanceVersions)
+	// The staged-cleanup pair: a preview that only walks the update pipeline's own
+	// directories, and a write bound to that preview by token plus SCRUB. Deleting
+	// a /dl/ package mid-playback is harmless for audio, but the pass shares the
+	// confirmation contract of the other maintenance writes for uniformity.
+	a.adminScope("GET /api/v1/settings/maintenance/scrub-preview", a.settingsScrubPreview)
+	a.adminScope("POST /api/v1/settings/maintenance/scrub", a.settingsScrub)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
 	// The tag repair rewrites rows and rebuilds the artist/track keys, so it is wrapped and
 	// confirmed like every other maintenance write. A console cached before 0.97 posts without a

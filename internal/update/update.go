@@ -48,6 +48,9 @@ type Options struct {
 	RingPercent  int
 	DistDir      string
 	StageDir     string
+	// FeedCacheDir is where the signed channel keeps its cached document; the
+	// maintenance scrub needs it to offer the cache's residue for cleanup.
+	FeedCacheDir string
 	GOARCH       string
 	GOOS         string
 	Executable   string

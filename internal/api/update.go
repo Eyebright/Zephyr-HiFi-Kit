@@ -99,6 +99,56 @@ func (a *API) settingsMaintenanceVersions(w http.ResponseWriter, _ *http.Request
 	writeJSON(w, http.StatusOK, a.upd.VersionCheck())
 }
 
+// settingsScrubPreview answers the staged-cleanup card: per-item counts and bytes
+// plus the token that binds the deletion to what the operator was shown. It only
+// walks the three whitelisted directories, so it is safe to poll like any other
+// maintenance preview.
+func (a *API) settingsScrubPreview(w http.ResponseWriter, _ *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.upd.ScrubPreview())
+}
+
+// settingsScrub executes the checked items. The playback gate keeps the pass away
+// from a server mid-stream, the SCRUB word and the preview token together form
+// the confirmation contract, and a tree that moved since the preview is rejected
+// outright rather than deleting under a stale report.
+func (a *API) settingsScrub(w http.ResponseWriter, r *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	var req struct {
+		Confirm      string   `json:"confirm"`
+		PreviewToken string   `json:"preview_token"`
+		Items        []string `json:"items"`
+	}
+	if err := decodeSettingsJSON(http.MaxBytesReader(w, r.Body, 4096), &req); err != nil || req.Confirm != "SCRUB" || req.PreviewToken == "" || len(req.Items) == 0 {
+		writeErrorCode(w, http.StatusBadRequest, "scrub_confirmation_required", "需要 SCRUB 确认、有效预览和至少一个清理项")
+		return
+	}
+	if !a.settingsLibraryIdle(w) {
+		return
+	}
+	report, err := a.upd.Scrub(req.Items, req.PreviewToken)
+	if err != nil {
+		switch {
+		case errors.Is(err, update.ErrScrubItems):
+			writeErrorCode(w, http.StatusBadRequest, "scrub_item_invalid", "清理项不在允许范围内")
+		case errors.Is(err, update.ErrScrubActive):
+			writeErrorCode(w, http.StatusConflict, "scrub_upgrade_active", "服务端自升级正在进行中，请稍后重新预览")
+		case errors.Is(err, update.ErrScrubPreviewMismatch):
+			writeErrorCode(w, http.StatusConflict, "scrub_preview_mismatch", "清理前目录内容有变，未删除任何文件；请重新预览")
+		default:
+			writeErrorCode(w, http.StatusInternalServerError, "scrub_failed", "暂存清理失败，请刷新状态核实")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 // updateFleetPolicy validates and persists the convergence policy.
 func (a *API) updateFleetPolicy(w http.ResponseWriter, r *http.Request) {
 	if a.upd == nil {

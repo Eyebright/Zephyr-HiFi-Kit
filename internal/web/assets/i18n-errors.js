@@ -347,5 +347,10 @@ I18n.register("errors", {
   dlna_device_not_playable: ["该设备未同时提供播放与音量控制服务，无法作为播放终端。", "該裝置未同時提供播放與音量控制服務，無法作為播放終端。", "This device does not provide both playback and volume control services, so it cannot be used as a playback endpoint."],
   queue_mode_invalid: ["队列播放模式无效：{mode}", "佇列播放模式無效：{mode}", "Invalid queue playback mode: {mode}"],
   discovery_probe_invalid: ["node_id 与 nonce 不能为空。", "node_id 與 nonce 不可為空。", "node_id and nonce are required."],
-  node_address_unavailable: ["终端尚未上报 IP 地址。", "終端尚未回報 IP 位址。", "The endpoint has not reported an IP address yet."]
+  node_address_unavailable: ["终端尚未上报 IP 地址。", "終端尚未回報 IP 位址。", "The endpoint has not reported an IP address yet."],
+  scrub_confirmation_required: ["需要 SCRUB 确认、有效预览和至少一个清理项", "需要 SCRUB 確認、有效預覽和至少一個清理項目", "A SCRUB confirmation, a valid preview and at least one item are required."],
+  scrub_item_invalid: ["清理项不在允许范围内", "清理項目不在允許範圍內", "The cleanup item is outside the allowed set."],
+  scrub_upgrade_active: ["服务端自升级正在进行中，请稍后重新预览", "伺服器自我升級進行中，請稍後重新預覽", "A server self-upgrade is in progress; preview again later."],
+  scrub_preview_mismatch: ["清理前目录内容有变，未删除任何文件；请重新预览", "清理前目錄內容有變，未刪除任何檔案；請重新預覽", "The directories changed after the preview; nothing was deleted. Run the preview again."],
+  scrub_failed: ["暂存清理失败，请刷新状态核实", "暫存清理失敗，請重新整理狀態核實", "The staged cleanup failed; refresh the status to verify."]
 });

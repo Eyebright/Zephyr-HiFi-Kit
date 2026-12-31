@@ -2296,5 +2296,10 @@ I18n.registerLocale("zh-TW", "errors", {
     dlna_device_not_playable: "該裝置未同時提供播放與音量控制服務，無法作為播放終端。",
     queue_mode_invalid: "佇列播放模式無效：{mode}",
     discovery_probe_invalid: "node_id 與 nonce 不可為空。",
-    node_address_unavailable: "終端尚未回報 IP 位址。"
+    node_address_unavailable: "終端尚未回報 IP 位址。",
+    scrub_confirmation_required: "需要 SCRUB 確認、有效預覽和至少一個清理項目",
+    scrub_item_invalid: "清理項目不在允許範圍內",
+    scrub_upgrade_active: "伺服器自我升級進行中，請稍後重新預覽",
+    scrub_preview_mismatch: "清理前目錄內容有變，未刪除任何檔案；請重新預覽",
+    scrub_failed: "暫存清理失敗，請重新整理狀態核實"
 });
