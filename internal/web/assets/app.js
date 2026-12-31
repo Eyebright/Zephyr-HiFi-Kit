@@ -1663,7 +1663,12 @@ const RADIO_REASON_KEYS = {
   cooling: "radioWhyCooling", loose: "radioWhyLoose",
   // 派生标签的两条出处：说的是这首歌左右的行标着什么，不是它自己标着什么，所以词条里不许出现
   // 流派名（§14.5 B 档硬约束），用户能核的是同藝人、同一张碟或同一个文件夹。
-  hint_artist: "radioWhyHintArtist", hint_near: "radioWhyHintNear"
+  hint_artist: "radioWhyHintArtist", hint_near: "radioWhyHintNear",
+  // 企划轴（§14.5-1）：词就在文件夹名里，用户打开文件夹就能核对，所以词条直接报企划名。这五条
+  // 是闭合集，服务端字典里没写进来的键会整段丢掉，不会生出一句没人翻译过的话。
+  plan_test_pressing: "radioWhyPlanTest", plan_live: "radioWhyPlanLive",
+  plan_audiophile: "radioWhyPlanAudio", plan_instrumental: "radioWhyPlanInstr",
+  plan_remaster: "radioWhyPlanRemaster"
 };
 function radioReasonText(reason) {
   if (!reason) return "";

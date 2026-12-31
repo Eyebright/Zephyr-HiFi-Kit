@@ -4820,6 +4820,26 @@ test("旁证理由报出处不报流派，放宽那一面在面板里留一句",
   assert.ok(!h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioHintsTip')")), "A 档没放宽就不凭空提示");
 });
 
+test("企划理由直接报企划名，字典外的键整段丢掉", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  h.queues[deviceKey("a")] = {
+    tracks: [
+      { track_id: "song-a", reason: "plan_audiophile|artist" },
+      { track_id: "song-b", reason: "plan_remaster" },
+      { track_id: "song-c", reason: "plan_jazz_cafe" }
+    ],
+    position: 0,
+    radio: { active: true, session: { served: 3, scope: {}, anchor: { campaigns: ["audiophile"] } } }
+  };
+  await h.tick();
+  const rows = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.ok(rows[0].includes(h.run("appT('radioWhyPlanAudio')")), "词在文件夹里，用户开得到，就直接报名字");
+  assert.ok(rows[0].includes(h.run("appT('radioWhyArtist')")), "企划不挤掉同藝人那条");
+  assert.ok(rows[1].includes(h.run("appT('radioWhyPlanRemaster')")), "五条企划各有词条");
+  assert.ok(!rows[2].includes("jazz_cafe"), "字典外的键不许原样上屏");
+  assert.ok(!rows[2].includes("q-reason"), "只剩未知键时这一行干脆不带理由");
+});
+
 test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起上屏", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");
