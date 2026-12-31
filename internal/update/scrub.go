@@ -42,12 +42,22 @@ const (
 	ScrubItemUpdateNodes = "update-nodes"
 	ScrubItemDiscoveries = "volume-discoveries"
 	ScrubItemBrowseCache = "browse-cache"
+	// command-history and task-history are the two tables nothing else ever reclaims:
+	// finished agent commands (with their log payloads) and terminal-state jobs only
+	// leave the database when a node is deleted. They scrub on a deliberately longer
+	// window than the row items — the command log is often the only evidence of what
+	// the server did to a terminal, and an investigation may start months late.
+	ScrubItemCommands = "command-history"
+	ScrubItemJobs     = "task-history"
 )
 
 // scrubRowStaleDays is the shared staleness window for the database rows, aligned
 // with the feed cache's 30 days. Predicates floor it to local midnight so the
 // preview token stays reproducible within one day instead of racing the clock.
 const scrubRowStaleDays = 30
+
+// scrubHistoryStaleDays is the window for the two history tables; see the ids note.
+const scrubHistoryStaleDays = 90
 
 // Staleness windows. 30d for the channel cache mirrors the reasoning behind the
 // database-side retention: anything the poller refreshed recently is an asset, not
@@ -391,12 +401,16 @@ func (s *Service) scrubCands(now time.Time, busy bool) map[string][]scrubCandida
 // lines, and only the file half is walked for deletion — row items delete by SQL.
 var (
 	scrubFileIDs = []string{ScrubItemStage, ScrubItemFeed, ScrubItemDist}
-	scrubRowIDs  = []string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemBrowseCache}
+	scrubRowIDs  = []string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemBrowseCache, ScrubItemCommands, ScrubItemJobs}
 	scrubAllIDs  = append(append([]string{}, scrubFileIDs...), scrubRowIDs...)
 )
 
 func isScrubRowItem(id string) bool {
-	return id == ScrubItemUpdateNodes || id == ScrubItemDiscoveries || id == ScrubItemBrowseCache
+	switch id {
+	case ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemBrowseCache, ScrubItemCommands, ScrubItemJobs:
+		return true
+	}
+	return false
 }
 
 // scrubToken binds the preview: sorted "id/name/size" lines over every file
@@ -431,7 +445,7 @@ func (s *Service) ScrubPreview() ScrubPreview {
 	now := time.Now()
 	busy := s.stageBusy()
 	byID := s.scrubCands(now, busy)
-	rows := s.scrubRows(scrubStaleDayFloor(now))
+	rows := s.scrubRows(now)
 	roots := map[string]string{ScrubItemStage: s.opt.StageDir, ScrubItemFeed: s.opt.FeedCacheDir, ScrubItemDist: s.opt.DistDir}
 	offline := s.ServerStatus().State == "offline"
 	var items []ScrubItem
@@ -484,24 +498,31 @@ type scrubRowCount struct {
 	ok    bool
 }
 
-// scrubStaleDayFloor is the shared cutoff for the row predicates: midnight of the
-// day scrubRowStaleDays ago. Flooring to a day boundary keeps the preview token
-// valid across a whole day instead of letting the clock drift it apart.
-func scrubStaleDayFloor(now time.Time) int64 {
+// scrubDayFloor is the shared cutoff shape for the row predicates: midnight of the
+// day `days` ago. Flooring to a day boundary keeps the preview token valid across a
+// whole day instead of letting the clock drift it apart.
+func scrubDayFloor(now time.Time, days int) int64 {
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	return day.AddDate(0, 0, -scrubRowStaleDays).Unix()
+	return day.AddDate(0, 0, -days).Unix()
 }
 
 const (
 	scrubUpdateNodesWhere = `v.node_id IS NULL OR (v.status = 'offline' AND v.last_seen < ?)`
 	scrubDiscoveryWhere   = `state = 'pending' AND last_seen < ?`
+	// Terminal on both sides: a pending command or a running job is somebody's live
+	// work, and the finished_at guard keeps rows the writers never stamped from
+	// leaving on a date-shape technicality.
+	scrubCommandWhere = `status = 'done' AND finished_at > 0 AND finished_at < ?`
+	scrubJobWhere     = `state IN ('done','failed_rolledback','failed_unrecovered') AND finished_at > 0 AND finished_at < ?`
 )
 
-func (s *Service) scrubRows(cutoff int64) map[string]scrubRowCount {
+func (s *Service) scrubRows(now time.Time) map[string]scrubRowCount {
 	out := map[string]scrubRowCount{}
 	if s.db == nil {
 		return out
 	}
+	cutoff := scrubDayFloor(now, scrubRowStaleDays)
+	history := scrubDayFloor(now, scrubHistoryStaleDays)
 	var n int
 	// Convergence bookkeeping for terminals the registry no longer holds, plus
 	// still-listed terminals offline past the window: either way nothing will
@@ -515,6 +536,14 @@ func (s *Service) scrubRows(cutoff int64) map[string]scrubRowCount {
 	var bytes int64
 	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(body)), 0) FROM browse_cache`).Scan(&n, &bytes); err == nil {
 		out[ScrubItemBrowseCache] = scrubRowCount{count: n, bytes: bytes, ok: true}
+	}
+	// The history tables' bytes ride along for the report line: command rows carry
+	// agent logs and job rows carry phase JSON, so a row count alone hides bloat.
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(log)+LENGTH(data)), 0) FROM commands WHERE `+scrubCommandWhere, history).Scan(&n, &bytes); err == nil {
+		out[ScrubItemCommands] = scrubRowCount{count: n, bytes: bytes, ok: true}
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(COALESCE(phases,''))+COALESCE(LENGTH(reason),0)), 0) FROM jobs WHERE `+scrubJobWhere, history).Scan(&n, &bytes); err == nil {
+		out[ScrubItemJobs] = scrubRowCount{count: n, bytes: bytes, ok: true}
 	}
 	return out
 }
@@ -539,7 +568,7 @@ func (s *Service) Scrub(ids []string, token string) (ScrubReport, error) {
 	now := time.Now()
 	busy := s.stageBusy()
 	byID := s.scrubCands(now, busy)
-	rows := s.scrubRows(scrubStaleDayFloor(now))
+	rows := s.scrubRows(now)
 	if busy && containsID(ids, ScrubItemStage) {
 		return ScrubReport{}, ErrScrubActive
 	}
@@ -550,7 +579,7 @@ func (s *Service) Scrub(ids []string, token string) (ScrubReport, error) {
 	for _, id := range ids {
 		out := ScrubOutcome{ID: id}
 		if isScrubRowItem(id) {
-			out.Deleted = s.scrubDeleteRows(id, scrubStaleDayFloor(now))
+			out.Deleted = s.scrubDeleteRows(id, now)
 			report.Items = append(report.Items, out)
 			continue
 		}
@@ -580,18 +609,27 @@ func (s *Service) Scrub(ids []string, token string) (ScrubReport, error) {
 // failed statement reports zero rather than a half-truth; the token match already
 // proved the tables were readable, so a failure here means the rows moved under us.
 // SQLite has no multi-table DELETE, hence the id-list subquery for the join case.
-func (s *Service) scrubDeleteRows(id string, cutoff int64) int {
+func (s *Service) scrubDeleteRows(id string, now time.Time) int {
 	if s.db == nil {
 		return 0
 	}
 	var query string
+	var cutoff int64
 	switch id {
 	case ScrubItemUpdateNodes:
+		cutoff = scrubDayFloor(now, scrubRowStaleDays)
 		query = `DELETE FROM update_nodes WHERE node_id IN (
 			SELECT u.node_id FROM update_nodes u LEFT JOIN nodes v ON v.node_id = u.node_id
 			WHERE ` + scrubUpdateNodesWhere + `)`
 	case ScrubItemDiscoveries:
+		cutoff = scrubDayFloor(now, scrubRowStaleDays)
 		query = `DELETE FROM volume_discoveries WHERE ` + scrubDiscoveryWhere
+	case ScrubItemCommands:
+		cutoff = scrubDayFloor(now, scrubHistoryStaleDays)
+		query = `DELETE FROM commands WHERE ` + scrubCommandWhere
+	case ScrubItemJobs:
+		cutoff = scrubDayFloor(now, scrubHistoryStaleDays)
+		query = `DELETE FROM jobs WHERE ` + scrubJobWhere
 	default:
 		return 0
 	}

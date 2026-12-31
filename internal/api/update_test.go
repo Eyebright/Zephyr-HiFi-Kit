@@ -383,7 +383,7 @@ func TestSettingsScrubRoute(t *testing.T) {
 	if err := json.Unmarshal(b, &pv); err != nil {
 		t.Fatal(err)
 	}
-	if len(pv.Items) != 6 || pv.Token == "" {
+	if len(pv.Items) != 8 || pv.Token == "" {
 		t.Fatalf("preview shape = %s", b)
 	}
 	var stageCount int
@@ -397,7 +397,7 @@ func TestSettingsScrubRoute(t *testing.T) {
 			t.Fatalf("browse-cache row = %+v", it)
 		}
 	}
-	for _, id := range []string{"stage", "feed-cache", "dist-packages", "update-nodes", "volume-discoveries", "browse-cache"} {
+	for _, id := range []string{"stage", "feed-cache", "dist-packages", "update-nodes", "volume-discoveries", "browse-cache", "command-history", "task-history"} {
 		if !seen[id] {
 			t.Fatalf("preview missing %s: %s", id, b)
 		}

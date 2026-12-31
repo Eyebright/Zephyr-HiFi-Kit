@@ -236,6 +236,7 @@ func TestScrubRowItems(t *testing.T) {
 	})
 	db := h.st.DB
 	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	ancient := time.Now().Add(-100 * 24 * time.Hour).Unix()
 	fresh := time.Now().Unix()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
@@ -261,6 +262,19 @@ func TestScrubRowItems(t *testing.T) {
 			VALUES('d3','/mnt/d3','IGNORED','vfat',1, 'ignored',?,?)`, old, old)
 	mustExec(`INSERT INTO browse_cache (key,gen,body,created_at) VALUES('k1',1,'payload-one',?)`, fresh)
 	mustExec(`INSERT INTO browse_cache (key,gen,body,created_at) VALUES('k2',1,'payload-two',?)`, fresh)
+	// History tables: only terminal rows past the 90-day floor are candidates.
+	mustExec(`INSERT INTO commands (id,node_id,type,params,status,created_at,finished_at,result_status,log,data)
+		VALUES('c1','n-on','diag','{}','done',?,?, 'ok','a-long-agent-log','{}')`, ancient, ancient)
+	mustExec(`INSERT INTO commands (id,node_id,type,params,status,created_at,finished_at,result_status,log,data)
+		VALUES('c2','n-on','diag','{}','done',?,?, 'ok','fresh done','{}')`, fresh, fresh)
+	mustExec(`INSERT INTO commands (id,node_id,type,params,status,created_at,finished_at)
+		VALUES('c3','n-on','diag','{}','pending',?,0)`, ancient)
+	mustExec(`INSERT INTO jobs (id,node_id,bom_id,kind,state,phases,reason,created_at,started_at,finished_at)
+		VALUES('j1','n-on','b1','apply','done','[]','',?,?,?)`, ancient, ancient, ancient)
+	mustExec(`INSERT INTO jobs (id,node_id,bom_id,kind,state,phases,reason,created_at,started_at,finished_at)
+		VALUES('j2','n-on','b1','apply','failed_unrecovered','[]','boom',?,?,?)`, ancient, ancient, ancient)
+	mustExec(`INSERT INTO jobs (id,node_id,bom_id,kind,state,phases,reason,created_at,started_at,finished_at)
+		VALUES('j3','n-on','b1','apply','waiting_idle','[]','',?,?,0)`, ancient, ancient)
 
 	p := h.sv.ScrubPreview()
 	if got := scrubItem(t, p, ScrubItemUpdateNodes); got.Count != 2 || !got.Deletable || got.Reason != "" {
@@ -273,6 +287,12 @@ func TestScrubRowItems(t *testing.T) {
 	if bc.Count != 2 || bc.Bytes <= 0 || bc.Deletable || bc.Reason != "auto_prune" {
 		t.Fatalf("browse-cache item = %+v", bc)
 	}
+	if got := scrubItem(t, p, ScrubItemCommands); got.Count != 1 || !got.Deletable || got.Bytes <= 0 {
+		t.Fatalf("command-history item = %+v", got)
+	}
+	if got := scrubItem(t, p, ScrubItemJobs); got.Count != 2 || !got.Deletable {
+		t.Fatalf("task-history item = %+v", got)
+	}
 
 	// A row arriving after the preview invalidates the token for every item, files
 	// included: the digest the operator was shown covered the row counts too.
@@ -284,7 +304,7 @@ func TestScrubRowItems(t *testing.T) {
 	mustExec(`DELETE FROM update_nodes WHERE node_id = 'n-late'`)
 
 	p = h.sv.ScrubPreview()
-	rep, err := h.sv.Scrub([]string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemStage}, p.PreviewToken)
+	rep, err := h.sv.Scrub([]string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemCommands, ScrubItemJobs, ScrubItemStage}, p.PreviewToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +312,7 @@ func TestScrubRowItems(t *testing.T) {
 	for _, o := range rep.Items {
 		byID[o.ID] = o
 	}
-	if byID[ScrubItemUpdateNodes].Deleted != 2 || byID[ScrubItemDiscoveries].Deleted != 1 || byID[ScrubItemStage].Deleted != 1 {
+	if byID[ScrubItemUpdateNodes].Deleted != 2 || byID[ScrubItemDiscoveries].Deleted != 1 || byID[ScrubItemCommands].Deleted != 1 || byID[ScrubItemJobs].Deleted != 2 || byID[ScrubItemStage].Deleted != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
 	// Survivors: rows for live/recent nodes, the fresh and ignored candidates, the cache.
@@ -305,6 +325,9 @@ func TestScrubRowItems(t *testing.T) {
 		{`SELECT COUNT(*) FROM volume_discoveries`, 2},
 		{`SELECT COUNT(*) FROM volume_discoveries WHERE uuid IN ('d2','d3')`, 2},
 		{`SELECT COUNT(*) FROM browse_cache`, 2},
+		{`SELECT COUNT(*) FROM commands`, 2},
+		{`SELECT COUNT(*) FROM commands WHERE id IN ('c2','c3')`, 2},
+		{`SELECT COUNT(*) FROM jobs`, 1},
 	} {
 		var n int
 		if err := db.QueryRow(q.query).Scan(&n); err != nil || n != q.want {
