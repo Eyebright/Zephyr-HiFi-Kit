@@ -1147,6 +1147,27 @@
     try { document.execCommand("copy"); done(); } catch (e) { toast(T("Copy failed, please select the command manually", "复制失败，请手动选择命令", "複製失敗，請手動選擇命令"), "err"); }
     ta.remove();
   }
+  /* ─────────── checksum copy + demo deep link ─────────── */
+  $$(".dl-sha").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var txt = btn.getAttribute("data-sha");
+      var done = function () { toast(T("SHA256 copied to clipboard", "SHA256 已复制到剪贴板", "SHA256 已複製到剪貼板"), "ok"); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          var wrote = navigator.clipboard.writeText(txt);
+          if (wrote && typeof wrote.then === "function") wrote.then(done, function () { fallback(txt, done); });
+          else fallback(txt, done);
+        } catch (e) { fallback(txt, done); }
+      } else fallback(txt, done);
+    });
+  });
+  var demoFold = document.getElementById("demo-play");
+  if (demoFold) {
+    if (location.hash === "#demo-play") demoFold.open = true;
+    $$('a[href="#demo-play"]').forEach(function (a) {
+      a.addEventListener("click", function () { demoFold.open = true; });
+    });
+  }
   /* ─────────── image fallback ─────────── */
   function imgPlaceholder(img) {
     if (img.dataset.fb) return;

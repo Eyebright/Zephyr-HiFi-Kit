@@ -309,3 +309,74 @@ test("site canvas and hue picker are theme-aware", () => {
   assert.ok(js.includes("removeProperty"), "reset must clear the -user properties");
   assert.ok(js.includes('localStorage.getItem(THEME_KEY)') || js.includes("themePref"), "theme preference must persist via zephyr-theme");
 });
+
+// v1.24 landing rebuild: hero positioning, an independent download center with the real
+// release byte sizes and SHA256SUMS values, plus scenario and comparison sections.
+const V124_ASSETS = {
+  "Zephyr-HiFi-Kit-server-1.24.tar.gz": [80617814, "d4c7e06d90a55f39ddd331b8b87004ed34c630b908890c05967e14e33568de7f"],
+  "Zephyr-HiFi-Kit-server-1.24-audio-amd64.tar.gz": [58592322, "b591c501fc3e1e48ba68d936de1df6e9c37cd703782c6b04dbea3d438a985815"],
+  "Zephyr-HiFi-Kit-server-1.24-audio-arm64.tar.gz": [53761219, "bcbea53885f90ca09b9dd8636f79fa8bec5e5760a7aff201a385fa8f4c85de00"],
+  "Zephyr-HiFi-Kit-server-1.24-windows-amd64-setup.exe": [39262295, "508a6c871155ea235aed72561685b53468744454a6b88b89447da3b98abe43d9"],
+  "Zephyr-HiFi-Kit-server-1.24-windows-amd64.zip": [44258238, "5c6ff7c2f71874d3a7afff5d3d860b0b222f3035e5cc4393914a924250fe6db5"],
+  "Zephyr-HiFi-Kit-terminal-1.24-linux-amd64.deb": [4971098, "c72733b2efab4e8743e77dcd4dfe60aea40ff1230fc43be252468a19c71dd8ed"],
+  "Zephyr-HiFi-Kit-terminal-1.24-linux-arm64.deb": [4496552, "09a23e4566380ce1ac7475972548ae3505355f6eb28941fc029d85492513d5d8"],
+  "Zephyr-HiFi-Kit-terminal-1.24-linux-armhf.deb": [4729852, "d70c18e4abd54a242b3c34444b5c90d4525b57184fc275faa5beb2747b6d02ee"],
+  "Zephyr-HiFi-Kit-terminal-1.24-audio-amd64.tar.gz": [18210511, "5e725bf0db7bc89eba9f7683925b41091decb8da027d69c75e23d7d9dc520798"],
+  "Zephyr-HiFi-Kit-terminal-1.24-audio-arm64.tar.gz": [16510180, "19a6fac1ec66e55ee78ca360a135a8cd4dd0cdc5d7deb29dc2e9a73c7c73f612"],
+  "Zephyr-HiFi-Kit-terminal-1.24-audio-armhf.tar.gz": [9488820, "e4bc606ba8e50198ee83ea819d5fc07bcb219d8f7da2b3f6ca38b9b88766f262"],
+  "Zephyr-HiFi-Kit-server-1.24-docker-amd64.tar.gz": [225107443, "f89a2c197d4fd033c7f2e18344ff8f8c53079b96ab7dcb5e09bb5da02a53f148"],
+  "Zephyr-HiFi-Kit-server-1.24-docker-arm64.tar.gz": [204319656, "4f0b483d204a5a5eb44a76a3e9e7a8d4dbc4d68f880c09d739f85ee34271242d"]
+};
+
+test("download center lists real v1.24 asset sizes and copyable checksums", () => {
+  for (const file of Object.keys(PAGES)) {
+    const html = read(file);
+    assert.ok(html.includes('id="download"'), file + " has a download center section");
+    assert.equal((html.match(/data-sha="/g) || []).length, 13, file + " lists thirteen checksummed assets");
+    assert.equal((html.match(/class="dl-size"/g) || []).length, 13, file + " shows a size for every checksummed asset");
+    assert.ok(html.includes("ghcr.io/eyebright/zephyr-hifi-kit-server:1.24"), file + " keeps the NAS pull command");
+    assert.equal((html.match(/data-copy-text/g) || []).length, 3, file + " checksum buttons must not inflate the share toast count");
+    for (const [name, [bytes, sha]] of Object.entries(V124_ASSETS)) {
+      const at = html.indexOf("<b>" + name + "</b>");
+      assert.ok(at > 0, file + " is missing asset " + name);
+      const row = html.slice(at, at + 700);
+      assert.ok(row.includes('data-sha="' + sha + '"'), file + ": " + name + " checksum must match SHA256SUMS");
+      assert.ok(row.includes((bytes / 1048576).toFixed(1) + " MB"), file + ": " + name + " size must match the release bytes");
+    }
+  }
+});
+
+test("scenarios and comparison stay factual and non-disparaging", () => {
+  const DISCLAIM = { "index.html": "不构成优劣评判", "zh-Hant.html": "不構成優劣評判", "en.html": "not a ranking" };
+  for (const file of Object.keys(PAGES)) {
+    const html = read(file);
+    const plans = (html.split('id="plans"')[1] || "").split("</section>")[0];
+    const cmp = (html.split('id="compare"')[1] || "").split("</section>")[0];
+    assert.ok(plans.includes("plan-grid") && cmp.includes("cmp-t"), file + " carries both new sections");
+    assert.equal((plans.match(/class="plan-card/g) || []).length, 4, file + " carries four scenario plans");
+    assert.ok(cmp.includes(DISCLAIM[file]), file + " comparison disclaims ranking");
+    for (const rival of ["moOde", "Volumio", "Roon", "Jellyfin"]) assert.ok(cmp.includes(rival), file + " names " + rival);
+    for (const chunk of [plans, cmp]) {
+      assert.equal(/秒杀|秒殺|碾压|碾壓|吊打|更好|far better|crush/i.test(chunk), false,
+        file + " new sections must stay non-disparaging");
+    }
+  }
+});
+
+test("hero leads with the live demo and a quick-install path", () => {
+  const HERO_LINE = { "index.html": "一个曲库，", "zh-Hant.html": "一個曲庫，", "en.html": "One library." };
+  for (const file of Object.keys(PAGES)) {
+    const html = read(file);
+    assert.ok(html.includes(HERO_LINE[file]), file + " keeps the original hero slogan in the H1");
+    assert.equal(html.includes("h1-brand"), false, file + " has no H1 brand prefix");
+    const cta = (html.split('class="hero-cta')[1] || "").split("</div>")[0];
+    assert.ok(cta.includes('href="#demo-play"'), file + " primary CTA opens the demo fold");
+    assert.ok(cta.includes('href="#download"'), file + " secondary CTA leads to the download center");
+    assert.ok(html.includes('<details class="fold rv" id="demo-play">'), file + " demo fold is addressable");
+    assert.ok(html.includes('data-spy="download"'), file + " nav spies the download center");
+    assert.equal(html.includes('data-spy="install"'), false, file + " stale install spy is gone");
+  }
+  const js = read("app.js");
+  assert.ok(js.includes('getElementById("demo-play")'), "app.js auto-opens the demo fold");
+  assert.ok(js.includes('$$(".dl-sha")'), "app.js binds the checksum copy buttons");
+});
