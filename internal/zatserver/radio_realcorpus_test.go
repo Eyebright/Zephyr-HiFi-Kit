@@ -69,7 +69,7 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 	t.Logf("换一个 seed 的切片只重叠 %d/%d 行：会话换种子等于换一片曲库", shared, len(other))
 
 	radioFloat64 = rand.New(rand.NewSource(20261231)).Float64
-	report := radioRunBatches(t, st, lib, cands, auditBatches, radioReasonKeep, 5)
+	report := radioRunBatches(t, st, lib, cands, auditBatches, radioReasonKeep, 5, true)
 	t.Logf("长跑 %d 批（%d 首，覆盖播放 %.1f 小时）：不足整批 %d 批，候选见底于第 %d 批",
 		report.batches, report.served, report.hours, report.shortBatches, report.emptyBatch)
 	t.Logf("去重：服务过 %d 个不同曲目，第 %d 首出现首次重复，重复共 %d 首（%.1f%%）",
@@ -80,6 +80,7 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 	t.Logf("新曲配额：目标 %d%%，按首数实际 unheard %.1f%%；冷却标记 %d 首（%.1f%%）",
 		radioFreshShare, pct(report.fresh, report.served), report.cooled, pct(report.cooled, report.served))
 	t.Logf("理由 token：%s", report.tokenLine())
+	t.Logf("每次补队真读一次候选（池 %d 行）：%s", profile.pool, report.latency())
 
 	// The slice is fixed for the session's life, so what matters long-run is how many of
 	// its rows a listener actually reaches before the sampler starts recycling. window is
@@ -92,7 +93,7 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 			if window == 0 {
 				kind = "队列不裁"
 			}
-			r := radioRunBatches(t, st, lib, cands, auditBatches, window, novelty)
+			r := radioRunBatches(t, st, lib, cands, auditBatches, window, novelty, false)
 			t.Logf("novelty=%d %-10s：不同曲目 %d/%d（%.1f%%），重复 %d 首（%.1f%%），冷却标记 %.1f%%，见底于第 %d 批",
 				novelty, kind, r.distinct, len(cands), pct(r.distinct, len(cands)), r.repeats, pct(r.repeats, r.served),
 				pct(r.cooled, r.served), r.emptyBatch)
@@ -156,6 +157,28 @@ type radioRunReport struct {
 	fresh                                      int
 	hours                                      float64
 	tokens                                     map[string]int
+	readMS, chainMS                            []int64
+}
+
+// radioLatency summarizes the cost of one top-up the way the console pays it: the
+// candidate read, then scoring and sampling on top of it. Only a real library answers
+// whether ORDER BY library_shuffle over tens of thousands of rows is cheap enough to run
+// on every fill.
+func (r radioRunReport) latency() string {
+	format := func(list []int64) string {
+		if len(list) == 0 {
+			return "无取样"
+		}
+		copied := append([]int64(nil), list...)
+		sort.Slice(copied, func(i, j int) bool { return copied[i] < copied[j] })
+		var sum int64
+		for _, v := range copied {
+			sum += v
+		}
+		return fmt.Sprintf("中位 %dms、p95 %dms、最大 %dms、均值 %dms", copied[len(copied)/2],
+			copied[(len(copied)-1)*95/100], copied[len(copied)-1], sum/int64(len(copied)))
+	}
+	return fmt.Sprintf("候选读取 %s；打分与抽样 %s", format(r.readMS), format(r.chainMS))
 }
 
 func (r radioRunReport) tokenLine() string {
@@ -183,7 +206,7 @@ func (r radioRunReport) tokenLine() string {
 // radioRunBatches replays radioTopUp's chain batch after batch over a sliding queue
 // window, the way a terminal that trims played rows does. The clock advances by the
 // served rows' real durations, so the cooldown curve sees the time a listener would spend.
-func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice []library.RadioCandidate, batches, window, novelty int) radioRunReport {
+func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice []library.RadioCandidate, batches, window, novelty int, refetch bool) radioRunReport {
 	t.Helper()
 	// A production snapshot has never served radio, and a rerun must not inherit the
 	// previous pass's cooldown marks — otherwise the next config measures the last one.
@@ -194,7 +217,7 @@ func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice 
 		SourceID: slice[0].SourceID, Artist: slice[0].Artist, Album: slice[0].Album,
 		Genres: slice[0].Genre, DurMS: slice[0].DurationMS,
 	})
-	sess.AnchorID, sess.Novelty = slice[0].ID, novelty
+	sess.AnchorID, sess.Novelty, sess.Seed = slice[0].ID, novelty, "audit-seed"
 	now := time.Now().Unix()
 	var played int64
 	queued := []string{slice[0].ID}
@@ -204,13 +227,27 @@ func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice 
 	seen := map[string]bool{}
 	var artists []string
 	for b := 0; b < batches; b++ {
-		scored := radioScoreAll(slice, sess, queued, now)
+		pool := slice
+		if refetch {
+			started := time.Now()
+			got, err := lib.RadioCandidates(sess.Seed, library.RadioScope{}, library.RadioPoolMax)
+			if err != nil {
+				t.Fatalf("refetch: %v", err)
+			}
+			out.readMS = append(out.readMS, time.Since(started).Milliseconds())
+			pool = got
+		}
+		chain := time.Now()
+		scored := radioScoreAll(pool, sess, queued, now)
 		if len(scored) == 0 {
 			out.emptyBatch = b + 1
 			out.batches = b
 			break
 		}
 		picked := radioSample(scored, radioBatch, radioArtistCap(radioBatch, sess.Frac), sess, radioFloat64)
+		if refetch {
+			out.chainMS = append(out.chainMS, time.Since(chain).Milliseconds())
+		}
 		if len(picked) == 0 {
 			out.emptyBatch = b + 1
 			out.batches = b
