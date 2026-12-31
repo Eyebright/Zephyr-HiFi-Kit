@@ -86,3 +86,6 @@ frontend/node_modules/
 !/README.zh-Hant.md
 !/THIRD_PARTY_NOTICES.md
 !/airplay-cli-README.md
+
+# non-markdown working notes at the repository root (e.g. the Baidu ignore_dirs appendix)
+/*.txt
