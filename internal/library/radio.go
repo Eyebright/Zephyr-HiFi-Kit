@@ -106,11 +106,11 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 		args = append(args, scope.Album)
 	}
 	if scope.Genre != "" {
-		// Membership in the split genre values, which is what the browse genre filter does
-		// too (same materialized column, same UDF fallback). A substring match reads "Rock"
-		// inside "Progressive Rock" as the same genre, so the tier served rows the library
-		// files under a different one and the panel's reason disagreed with the pool.
-		sb.WriteString(` AND EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_json,library_values(t.genre))) WHERE LOWER(value)=?)`)
+		// Membership in the normalized genre values, which is what the browse genre filter
+		// does too (same materialized column, same UDF fallback). A substring match reads
+		// "Rock" inside "Progressive Rock" as the same genre, so the tier served rows the
+		// library files under a different one and the panel's reason disagreed with the pool.
+		sb.WriteString(` AND EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_logical_json,library_genre_values(t.genre))) WHERE LOWER(value)=?)`)
 		args = append(args, strings.ToLower(strings.TrimSpace(scope.Genre)))
 	}
 	// SQLite's LOWER only folds ASCII, so a non-ASCII genre filter matches on the
@@ -155,6 +155,8 @@ func (s *Service) MarkRadioPicks(ids []string, at int64) error {
 	return err
 }
 
-// RadioGenres splits a multi-valued genre string with the same rules the browse
-// keys use, so the radio overlap score agrees with what the library shows.
-func RadioGenres(s string) []string { return splitLibraryValues(s) }
+// RadioGenres normalizes a multi-valued genre string with the same rules the browse
+// keys use, so the radio overlap score agrees with what the library shows: two rows
+// tagged "POP" and "Pop" share a genre credit, and a row tagged with a QQ group
+// number shares none.
+func RadioGenres(s string) []string { return logicalGenres(s) }
