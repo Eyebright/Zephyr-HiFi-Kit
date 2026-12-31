@@ -7464,10 +7464,50 @@
     },
     {
       "indent": "  ",
+      "key": "终端收敛残留记录",
+      "values": [
+        "終端收斂殘留記錄",
+        "Terminal convergence leftovers"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "超期未确认的 U 盘候选",
+      "values": [
+        "超期未確認的 U 盤候選",
+        "Overdue unconfirmed USB candidates"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "浏览缓存（仅报告）",
+      "values": [
+        "瀏覽快取（僅報告）",
+        "Browse cache (report only)"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "{count} 项 · {size}",
       "values": [
         "{count} 項 · {size}",
         "{count} items · {size}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "{count} 行",
+      "values": [
+        "{count} 列",
+        "{count} rows"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "{count} 行 · {size}",
+      "values": [
+        "{count} 列 · {size}",
+        "{count} rows · {size}"
       ]
     },
     {
@@ -7512,6 +7552,14 @@
     },
     {
       "indent": "  ",
+      "key": "随曲库代际自动收敛，只作报告，无需手动清理。",
+      "values": [
+        "隨曲庫代際自動收斂，僅作報告，無需手動清理。",
+        "Pruned automatically with library generations; shown for information only, no manual cleanup needed."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "本项当前不可用。",
       "values": [
         "此項目前無法使用。",
@@ -7520,10 +7568,10 @@
     },
     {
       "indent": "  ",
-      "key": "只清点升级白名单目录；曲库、挂载、凭据与音频文件不在范围内。",
+      "key": "只清点升级白名单目录与升级冗余记录；曲库、已配置的挂载源、凭据与音频文件不在范围内。",
       "values": [
-        "僅清點升級白名單目錄；曲庫、掛載、憑證與音訊檔案不在範圍內。",
-        "Only the upgrade whitelist is counted; library, mounts, credentials and audio files are out of scope."
+        "僅清點升級白名單目錄與升級冗餘記錄；曲庫、已設定的掛載來源、憑證與音訊檔案不在範圍內。",
+        "Only the upgrade whitelist directories and redundant upgrade records are counted; the library, configured mount sources, credentials and audio files are out of scope."
       ]
     },
     {
@@ -7536,10 +7584,26 @@
     },
     {
       "indent": "  ",
-      "key": "删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。已选 {count} 项，约 {size}。",
+      "key": "删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。",
       "values": [
-        "刪除後無法復原；清單在預覽後有變化時，伺服器會拒絕依舊預覽執行。已選 {count} 項，約 {size}。",
-        "Deletion is irreversible; if the list changed since the preview, the server refuses to run against the stale one. Selected: {count} items, about {size}."
+        "刪除後無法復原；清單在預覽後有變化時，伺服器會拒絕依舊預覽執行。",
+        "Deletion is irreversible; if the list changed since the preview, the server refuses to run against the stale one."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已选 {count} 项，约 {size}。",
+      "values": [
+        "已選 {count} 項，約 {size}。",
+        "Selected: {count} items, about {size}."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已选 {count} 项。",
+      "values": [
+        "已選 {count} 項。",
+        "Selected: {count} items."
       ]
     },
     {
@@ -7584,10 +7648,18 @@
     },
     {
       "indent": "  ",
-      "key": "将删除：{names}（约 {size}）。只动升级白名单目录，曲库与原音频不受影响；删除后不可恢复。",
+      "key": "将删除：{names}（约 {size}）。只动升级白名单目录与冗余记录，曲库与原音频不受影响；删除后不可恢复。",
       "values": [
-        "將刪除：{names}（約 {size}）。僅更動升級白名單目錄，曲庫與原始音訊不受影響；刪除後無法復原。",
-        "Will delete: {names} (about {size}). Only the upgrade whitelist is touched; the library and original audio are unaffected, and deletion is irreversible."
+        "將刪除：{names}（約 {size}）。僅更動升級白名單目錄與冗餘記錄，曲庫與原始音訊不受影響；刪除後無法復原。",
+        "Will delete: {names} (about {size}). Only the upgrade whitelist directories and redundant records are touched; the library and original audio are unaffected, and deletion is irreversible."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "将删除：{names}。只动升级白名单目录与冗余记录，曲库与原音频不受影响；删除后不可恢复。",
+      "values": [
+        "將刪除：{names}。僅更動升級白名單目錄與冗餘記錄，曲庫與原始音訊不受影響；刪除後無法復原。",
+        "Will delete: {names}. Only the upgrade whitelist directories and redundant records are touched; the library and original audio are unaffected, and deletion is irreversible."
       ]
     },
     {
@@ -7596,6 +7668,14 @@
       "values": [
         "已清理 {count} 個殘留，釋放 {size}。",
         "Cleaned {count} residues, freeing {size}."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已清理 {count} 项冗余记录。",
+      "values": [
+        "已清理 {count} 項冗餘記錄。",
+        "Cleaned {count} redundant records."
       ]
     },
     {

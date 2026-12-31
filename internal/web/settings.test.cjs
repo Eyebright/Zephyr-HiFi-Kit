@@ -341,6 +341,50 @@ test("the scrub run posts SCRUB with the preview token and reloads afterwards", 
   assert.match(h.elements.get("#settings-scrub-error").innerHTML, /settings-note err/);
 });
 
+test("the scrub card reports database rows and keeps the browse cache read-only", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toasts=[];toast=m=>toasts.push(m);confirmDlg=async o=>{lastConfirm=o;return true}");
+  const preview = {
+    items: [
+      { id: "stage", count: 0, bytes: 0, deletable: true },
+      { id: "feed-cache", count: 0, bytes: 0, deletable: true },
+      { id: "dist-packages", count: 0, bytes: 0, deletable: true },
+      { id: "update-nodes", count: 12, bytes: 0, deletable: true },
+      { id: "volume-discoveries", count: 2, bytes: 0, deletable: true },
+      { id: "browse-cache", count: 40, bytes: 524288, deletable: false, reason: "auto_prune" }
+    ],
+    preview_token: "tok-rows"
+  };
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/settings/maintenance/scrub-preview") return response(preview);
+    assert.equal(route, "/api/v1/settings/maintenance/scrub");
+    const sent = JSON.parse(opts.body);
+    assert.equal(sent.confirm, "SCRUB");
+    assert.equal(sent.preview_token, "tok-rows");
+    assert.deepEqual(sent.items, ["update-nodes", "volume-discoveries"]);
+    return response({
+      items: [{ id: "update-nodes", deleted: 12, bytes: 0 }, { id: "volume-discoveries", deleted: 2, bytes: 0 }],
+      freed_bytes: 0
+    });
+  };
+  await h.run("settingsRefreshScrub(() => true)");
+  let body = h.elements.get("#settings-scrub-body").innerHTML;
+  assert.match(body, /终端收敛残留记录/);
+  assert.match(body, /12 行/);
+  assert.match(body, /浏览缓存（仅报告）/);
+  assert.match(body, /40 行 · /);
+  assert.match(body, /随曲库代际自动收敛/);
+  assert.match(body, /disabled[^>]*data-id="browse-cache"|data-id="browse-cache"[^>]*disabled/);
+
+  await h.run("CHG['settings-scrub-pick']({dataset:{id:'update-nodes'},checked:true})");
+  await h.run("CHG['settings-scrub-pick']({dataset:{id:'volume-discoveries'},checked:true})");
+  body = h.elements.get("#settings-scrub-body").innerHTML;
+  assert.match(body, /已选 2 项。/);
+  await h.run("ACT['settings-scrub-run']()");
+  assert.match(h.run("lastConfirm.message"), /将删除：终端收敛残留记录、超期未确认的 U 盘候选。/);
+  assert.match(h.run("toasts.join('|')"), /已清理 14 项冗余记录/);
+});
+
 test("late metadata preview cannot restore data after logout, session loss or view changes", async () => {
   for (const change of ["logout", "session", "view"]) {
     const h = harness(); h.open("maintenance");

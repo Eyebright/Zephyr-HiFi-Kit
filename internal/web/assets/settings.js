@@ -2220,12 +2220,16 @@ async function settingsVersionsCheck() {
 // 不可用的行带着机读原因降级展示，绝不因一项失败让整卡报错。
 const SETTINGS_SCRUB_PREVIEW_TASK = "settings-scrub-preview";
 const SETTINGS_SCRUB_TASK = "settings-scrub-run";
-const SCRUB_ITEM_LABELS = { stage: "升级暂存目录", "feed-cache": "发布渠道缓存", "dist-packages": "下载库安装包" };
+const SCRUB_ITEM_LABELS = { stage: "升级暂存目录", "feed-cache": "发布渠道缓存", "dist-packages": "下载库安装包", "update-nodes": "终端收敛残留记录", "volume-discoveries": "超期未确认的 U 盘候选", "browse-cache": "浏览缓存（仅报告）" };
+// The row items count database records, not files: the console says 行 and skips the
+// byte wording (their bytes are 0 or, for the browse cache, only informational).
+const SCRUB_ROW_ITEMS = { "update-nodes": true, "volume-discoveries": true, "browse-cache": true };
 const SCRUB_REASON_NOTES = {
   not_configured: "该目录尚未启用，无需清理。",
   unwritable: "目录当前不可写（可能归属 root 或其他服务），这里无法删除。",
   upgrade_in_progress: "服务端自升级正在进行中，暂存目录本轮跳过。",
-  feed_unreachable: "发布渠道暂不可达，为避免误删仍在分发的包，此项本轮停用。"
+  feed_unreachable: "发布渠道暂不可达，为避免误删仍在分发的包，此项本轮停用。",
+  auto_prune: "随曲库代际自动收敛，只作报告，无需手动清理。"
 };
 async function settingsRefreshScrub(current) {
   if (!settingsAdmin()) { SETTINGS.scrub = null; SETTINGS.scrubError = ""; SETTINGS.scrubPicked.clear(); settingsPaintScrub(); return; }
@@ -2252,14 +2256,21 @@ function settingsPaintScrub() {
   const items = p.items || [];
   const rows = items.map(it => {
     const label = settingsT(SCRUB_ITEM_LABELS[it.id] || it.id);
-    const meta = it.count ? settingsT("{count} 项 · {size}", { count: settingsNumber(it.count), size: settingsVolumeSize(it.bytes) }) : settingsT("没有发现可清理的残留。");
+    const meta = !it.count ? settingsT("没有发现可清理的残留。")
+      : SCRUB_ROW_ITEMS[it.id] ? (it.bytes > 0
+          ? settingsT("{count} 行 · {size}", { count: settingsNumber(it.count), size: settingsVolumeSize(it.bytes) })
+          : settingsT("{count} 行", { count: settingsNumber(it.count) }))
+      : settingsT("{count} 项 · {size}", { count: settingsNumber(it.count), size: settingsVolumeSize(it.bytes) });
     const note = it.deletable ? "" : settingsT(SCRUB_REASON_NOTES[it.reason] || "本项当前不可用。");
     return settingsHTML`<div class="settings-maintenance-row"><label class="settings-dup-pick"><input type="checkbox" data-id="${esc(it.id)}" data-change="settings-scrub-pick"${it.deletable ? "" : " disabled"}${SETTINGS.scrubPicked.has(it.id) ? " checked" : ""}><span></span></label><div><strong>${esc(label)}</strong><p>${esc(meta)}${note ? " " + esc(note) : ""}</p></div></div>`;
   }).join("");
   const picked = items.filter(it => SETTINGS.scrubPicked.has(it.id));
   const bytes = picked.reduce((sum, it) => sum + Number(it.bytes || 0), 0);
-  el.innerHTML = settingsHTML`${rows}${settingsNote("只清点升级白名单目录；曲库、挂载、凭据与音频文件不在范围内。")}
-    <div class="settings-maintenance-row"><div><strong>${esc(settingsT("执行清理"))}</strong><p>${esc(settingsT("删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。已选 {count} 项，约 {size}。", { count: settingsNumber(picked.length), size: settingsVolumeSize(bytes) }))}</p></div><span class="acts">${settingsButton("settings-scrub-preview", "重新预览", { admin: true, task: SETTINGS_SCRUB_PREVIEW_TASK, icon: "refresh", busyLabel: "正在清点…" })}${settingsButton("settings-scrub-run", "清理所选…", { admin: true, task: SETTINGS_SCRUB_TASK, className: "danger sm", busyLabel: "正在清理…" })}</span></div>`;
+  const pickedText = bytes > 0
+    ? settingsT("已选 {count} 项，约 {size}。", { count: settingsNumber(picked.length), size: settingsVolumeSize(bytes) })
+    : settingsT("已选 {count} 项。", { count: settingsNumber(picked.length) });
+  el.innerHTML = settingsHTML`${rows}${settingsNote("只清点升级白名单目录与升级冗余记录；曲库、已配置的挂载源、凭据与音频文件不在范围内。")}
+    <div class="settings-maintenance-row"><div><strong>${esc(settingsT("执行清理"))}</strong><p>${esc(settingsT("删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。"))}${esc(pickedText)}</p></div><span class="acts">${settingsButton("settings-scrub-preview", "重新预览", { admin: true, task: SETTINGS_SCRUB_PREVIEW_TASK, icon: "refresh", busyLabel: "正在清点…" })}${settingsButton("settings-scrub-run", "清理所选…", { admin: true, task: SETTINGS_SCRUB_TASK, className: "danger sm", busyLabel: "正在清理…" })}</span></div>`;
 }
 function settingsScrubToggle(el) {
   const id = el.dataset.id;
@@ -2277,7 +2288,9 @@ async function settingsScrubRun() {
   const bytes = items.reduce((sum, it) => sum + Number(it.bytes || 0), 0);
   const ok = await confirmDlg({
     title: settingsT("清理升级残留？"),
-    message: settingsT("将删除：{names}（约 {size}）。只动升级白名单目录，曲库与原音频不受影响；删除后不可恢复。", { names, size: settingsVolumeSize(bytes) }),
+    message: bytes > 0
+      ? settingsT("将删除：{names}（约 {size}）。只动升级白名单目录与冗余记录，曲库与原音频不受影响；删除后不可恢复。", { names, size: settingsVolumeSize(bytes) })
+      : settingsT("将删除：{names}。只动升级白名单目录与冗余记录，曲库与原音频不受影响；删除后不可恢复。", { names }),
     okText: settingsT("确认清理"),
     danger: true
   });
@@ -2289,8 +2302,12 @@ async function settingsScrubRun() {
       confirm: "SCRUB", preview_token: preview.preview_token, items: items.map(it => it.id)
     });
     const done = ((report && report.items) || []).filter(o => o.deleted > 0);
+    const total = done.reduce((n, o) => n + o.deleted, 0);
+    const freed = (report && report.freed_bytes) || 0;
     settingsToast(done.length
-      ? settingsT("已清理 {count} 个残留，释放 {size}。", { count: settingsNumber(done.reduce((n, o) => n + o.deleted, 0)), size: settingsVolumeSize((report && report.freed_bytes) || 0) })
+      ? (freed > 0
+          ? settingsT("已清理 {count} 个残留，释放 {size}。", { count: settingsNumber(total), size: settingsVolumeSize(freed) })
+          : settingsT("已清理 {count} 项冗余记录。", { count: settingsNumber(total) }))
       : settingsT("目录没有变化，可能刚被其他流程整理过。"), "ok");
     await settingsRefreshScrub(() => true);
   } catch (e) {
