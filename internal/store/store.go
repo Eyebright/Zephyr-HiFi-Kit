@@ -173,6 +173,14 @@ func (s *Store) additiveMigrate() error {
 		// aggregation), so browse no longer GROUP BYs the whole history table
 		// per request. migrateTrackPlayCounts backfills and keeps it in sync.
 		{"tracks", "play_count", "INTEGER NOT NULL DEFAULT 0"},
+		// tracks: last_radio_pick_at is when the radio picker put this row into a
+		// queue, which is a different moment from when it was played: play_history
+		// only records plays, so without this marker a batch of five queued picks
+		// is invisible to the next pick and the same track comes back twice. It is
+		// deliberately absent from the library backup DTO — the cooldown is a
+		// derived preference signal that play_history still carries after a
+		// restore, and the export is already at its size limit.
+		{"tracks", "last_radio_pick_at", "INTEGER NOT NULL DEFAULT 0"},
 		// tracks: dup_of marks a timestamped duplicate of another row — same source,
 		// same directory, same byte size, same title, and a file name that differs
 		// only by the `_YYYYMMDDHHMMSS` stamp a downloader appends on a collision.
@@ -300,6 +308,16 @@ func (s *Store) additiveMigrate() error {
 		// be trusted at all; a stats-only difference serves the page and triggers one
 		// background refresh, so a recorded play no longer retires the folder snapshot.
 		{"browse_cache", "stats_gen", "INTEGER NOT NULL DEFAULT 0"},
+		// track_keys: genre_logical_json holds the normalized genre entity list (see
+		// library.logicalGenres). It is deliberately nullable rather than
+		// NOT NULL DEFAULT '': browse reads it through
+		// COALESCE(k.genre_logical_json, library_genre_values(t.genre)), and a row that
+		// the upgrade rebuild has not reached yet must fall through to the UDF. A
+		// constant '' would be non-NULL, so every pre-rebuild row would hand json_each
+		// an empty string and the genre facet would come back blank until a full
+		// rebuild ran. genre_json keeps the raw split for the same reason in reverse:
+		// an older binary still reads it after a downgrade.
+		{"track_keys", "genre_logical_json", "TEXT"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -1094,7 +1112,47 @@ CREATE TABLE IF NOT EXISTS track_keys (
   initial_group TEXT,
   rel_dir       TEXT,
   genre_json    TEXT,
+  genre_logical_json TEXT,
   composer_json TEXT
+);
+
+-- Genre hints: labels a row never had, derived from what its artist / folder / album /
+-- cover neighbours are tagged (library.genreHints, P2 charter §14). Rebuilt in the same
+-- pass as track_keys because a hint describes a row's neighbours, not the row.
+--
+-- This table is the reason the radio can fill a face at all on a library where 45.7% of
+-- rows carry no usable genre, and it is kept out of tracks.genre and genre_logical_json on
+-- purpose: those hold what the tagger wrote, so a rescan can rewrite them without fighting a
+-- derivation. weight is neighbour dominance in hundredths; a reader may name the genre in a
+-- "why this track" line only at >=80, and must name the source instead below that.
+CREATE TABLE IF NOT EXISTS track_genre_hint (
+  track_id   TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  genre      TEXT NOT NULL,
+  weight     INTEGER NOT NULL,
+  source     TEXT NOT NULL,
+  derived_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, genre)
+);
+
+-- Campaign labels (企划): what a row's own folder path says about the release — 试音碟 /
+-- 现场演出 / 发烧录音 / 纯器乐 / 发烧重制 — from the explicit dictionary in
+-- library.campaignRules (P2 charter §14.5-1). Rebuilt in the same pass as track_keys. The column
+-- holds the dictionary key ("live", "audiophile"), never display copy, so rewording the console
+-- cannot invalidate a derived row.
+--
+-- This is a second axis, not a genre: the words describe how a disc was made or what a series
+-- was for, and they are checked by opening the folder, so they never enter tracks.genre,
+-- genre_logical_json, track_genre_hint or the browse genre facet. Radio may credit a shared
+-- campaign and the console may say 同企划; a filterable genre list may not.
+--
+-- Unlike a hint, a campaign marks tagged rows too — the axes are orthogonal — and there is no
+-- weight column, because the claim comes from this row's path rather than from neighbours.
+CREATE TABLE IF NOT EXISTS track_campaign (
+  track_id   TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  campaign   TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  derived_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, campaign)
 );
 
 -- Unfiltered library counters for the home page, written by the same rebuild

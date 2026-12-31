@@ -700,3 +700,42 @@ func TestSelectTracksLimitIsNotSilent(t *testing.T) {
 		t.Fatalf("exact limit: len=%d err=%v", len(ids), err)
 	}
 }
+
+// TestShufflePoolSpreadsSequentialIDs pins the ordering key's avalanche: a library whose
+// ids share a prefix must still be sampled across the whole collection. A key whose high
+// bits are written only by the early bytes sorts neighbours together, so the first slice
+// of it is one folder rather than a library.
+func TestShufflePoolSpreadsSequentialIDs(t *testing.T) {
+	s, _ := newService(t, &fakeRunner{}, t.TempDir())
+	m := insertMounted(t, s, t.TempDir())
+	artist := map[string]string{}
+	for i := 0; i < 1000; i++ {
+		id := fmt.Sprintf("trk%04d", i)
+		name := fmt.Sprintf("Artist %02d", i/25)
+		artist[id] = name
+		seedBrowseTrack(t, s, Track{
+			ID: id, SourceID: m.ID, RelPath: name + "/" + id + ".wav", Title: id,
+			Artist: name, AlbumArtist: name, Album: name + " Vol 1", DurationMS: 20000,
+			AddedAt: int64(i), Decodable: true,
+		})
+	}
+	for _, seed := range []string{"seed-a", "seed-b", "seed-c"} {
+		ids, err := s.SelectTracks(BrowseQuery{Category: "tracks", Sort: "random", Seed: seed, PageSize: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) != 1000 {
+			t.Fatalf("pool size %d", len(ids))
+		}
+		ids = ids[:200] // the same slice RadioCandidates reads: order by key, take the head
+		seen := map[string]bool{}
+		for _, id := range ids {
+			seen[artist[id]] = true
+		}
+		// Forty artists, a fifth of the library: a fair slice reaches nearly all of them,
+		// a prefix-clustered key reaches a couple.
+		if len(seen) < 25 {
+			t.Fatalf("seed %s sampled %d artists out of 40: the shuffle key clusters by id prefix", seed, len(seen))
+		}
+	}
+}

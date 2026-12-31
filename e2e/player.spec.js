@@ -26,7 +26,7 @@ function makeState(node, key) {
     rate: 44100, pts: 0, volume: 60, buffer_ms: 1200, buffer_known: true,
     source_rate: 44100, source_bits: 24, output_rate: 44100, output_fallback: '',
     underruns: 0, seeking: false, mqa: false, dop: false, converted: false, bit_perfect: true,
-    sleep_stop_at: 0, play_error: '',
+    sleep_stop_at: 0, play_error: '', radio: null,
     queue: { node_id: node.node_id, device_key: key, position: 0, mode: 'sequence', tracks: [] },
     writes: [],
   };
@@ -45,6 +45,45 @@ async function mockHardware(page, node) {
   ];
   const states = new Map(devices.slice(0, 2).map(d => [d.device_key, makeState(node, d.device_key)]));
   const rowOf = st => ({ ...st, queue: st.queue });
+  // 电台视图与真服务端同形：有会话时队列响应带 radio 块、被电台排入的行带 reason，
+  // 停掉之后两者一起消失（理由只活到会话结束，行留在队列里）。
+  const radioReasons = new Map([[TRACK_POOL[1].track_id, 'genre|fav'], [TRACK_POOL[2].track_id, 'loose|quantum']]);
+  // 收窄取值的读法与会端同口径（internal/zatserver/radio.go 的 radioNarrowRungs）：客户端只交
+  // 轴名，这一档在种子曲上读不出字段就往下退，退到底仍空就当没收窄（整个曲库）。
+  const NARROW_RUNGS = { genre: ['genre', 'artist', 'source'], album: ['album', 'artist', 'source'],
+    artist: ['artist', 'source'], source: ['source'] };
+  const NARROW_FIELDS = { genre: 'genre', artist: 'artist', album: 'album', source: 'source_id' };
+  const radioScope = (axis, anchor) => {
+    const blank = { source_id: '', artist: '', album: '', genre: '' };
+    for (const rung of NARROW_RUNGS[axis] || []) {
+      const value = rung === 'genre' ? String(anchor.genres || '').split(';')[0].trim() : anchor[NARROW_FIELDS[rung]];
+      if (value) return { ...blank, [NARROW_FIELDS[rung]]: value };
+    }
+    return blank;
+  };
+  // 补队列与服务端同口径（internal/zatserver/radio.go）：未播尾部还剩 radioLowWater=2 首以上时
+  // 一首不塞，之后每批补到 radioBatch=5 首。种子曲库只有三首，用尽后拿合成行占位，
+  // 好让「手头队列排空才续排」这一步在窄队列上也看得见。
+  const radioTopUp = st => {
+    if (!st.radio) return;
+    const rows = st.queue.tracks;
+    const tail = rows.length - st.queue.position - 1;
+    if (tail >= 2) return;
+    for (let need = Math.max(1, 5 - Math.max(tail, 0)); need > 0; need--) {
+      const fresh = TRACK_POOL.find(t => !rows.some(r => r.track_id === t.track_id));
+      rows.push(fresh ? { ...fresh }
+        : { track_id: `radio-${++st.radio.seq}`, title: `电台 ${st.radio.seq}`, artist: 'Vela Ensemble', duration_ms: 45000 });
+      st.radio.served += 1;
+    }
+  };
+  const queueView = st => {
+    const rows = st.queue.tracks.map(t => (st.radio && radioReasons.has(t.track_id)) ? { ...t, reason: radioReasons.get(t.track_id) } : t);
+    const view = { ...st.queue, tracks: rows };
+    if (!st.radio) return view;
+    // last_error 与真服务端同形：候选见底时会话带中文原句，前端只据此转停顿态、不把原句上屏。
+    // stall 是同形的另一半——见底、读错、队列装满是三种停顿，界面只在第一种上指路。
+    return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error, stall: st.radio.stall || 'pool' } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
+  };
   const install = (st, index) => {
     const track = st.queue.tracks[index];
     if (!track) return false;
@@ -81,7 +120,7 @@ async function mockHardware(page, node) {
     if (action === 'devices' && req.method() === 'GET') return route.fulfill({ json: { devices, local: false } });
     if (action === 'queue' && req.method() === 'GET') {
       const st = states.get(url.searchParams.get('device_key'));
-      return route.fulfill({ json: st ? st.queue : { tracks: [], position: 0 } });
+      return route.fulfill({ json: st ? queueView(st) : { tracks: [], position: 0 } });
     }
     const body = req.postData() ? req.postDataJSON() : {};
     const key = body.device_key || url.searchParams.get('device_key');
@@ -129,6 +168,7 @@ async function mockHardware(page, node) {
     }
     if (action === 'queue/jump') {
       if (!install(st, Number(body.index))) return route.fulfill({ status: 400, json: { error: 'row is gone' } });
+      radioTopUp(st);
       return route.fulfill({ json: { session_id: st.session_id, queue: st.queue } });
     }
     if (action === 'queue/clear') {
@@ -152,7 +192,7 @@ async function mockHardware(page, node) {
       Object.assign(st, { playing: false, state: 'idle', session_id: '', track_id: '', title: '' });
       return route.fulfill({ json: rowOf(st) });
     }
-    if (action === 'queue/next') { install(st, Math.min(st.queue.tracks.length - 1, st.queue.position + 1)); return route.fulfill({ json: rowOf(st) }); }
+    if (action === 'queue/next') { install(st, Math.min(st.queue.tracks.length - 1, st.queue.position + 1)); radioTopUp(st); return route.fulfill({ json: rowOf(st) }); }
     if (action === 'queue/prev') { install(st, Math.max(0, st.queue.position - 1)); return route.fulfill({ json: rowOf(st) }); }
     if (action === 'volume') { st.volume = Number(body.volume); return route.fulfill({ json: rowOf(st) }); }
     if (action === 'seek') { st.pts = (Number(body.position_ms) || 0) * (st.rate || 1) / 1000; return route.fulfill({ json: rowOf(st) }); }
@@ -162,6 +202,26 @@ async function mockHardware(page, node) {
       return route.fulfill({ json: { stop_at: st.sleep_stop_at } });
     }
     if (req.method() === 'POST' && action.endsWith('/clear')) return route.fulfill({ json: {} });
+    // 随意听：开 = 挂上会话并按跑道补队列，关 = 会话没了指纹但行留着。
+    if (action === 'radio/start') {
+      // 锚点与真服务端同形：会话记下种子曲的艺人/专辑/流派/源，收窄档位对着它现读。
+      const seedRow = TRACK_POOL.find(r => r.track_id === body.track_id) || TRACK_POOL[0];
+      const anchor = { artist: seedRow.artist || '', album: seedRow.album || '', genres: 'Classical;Ambient', source_id: 'local' };
+      st.radio = { served: 0, seq: 0, novelty: Number(body.novelty), scope: radioScope(body.narrow, anchor), anchor };
+      radioTopUp(st);
+      return route.fulfill({ json: { radio: st.radio, queue: queueView(st) } });
+    }
+    if (action === 'radio/settings') {
+      // 与会端同口径：只认轴名与新曲倾向，取值由这份假端对着会话里的种子曲现读，
+      // 就地编辑会话，已排计数与队列行一概不动。
+      st.radio.novelty = Number(body.novelty);
+      st.radio.scope = radioScope(body.narrow, st.radio.anchor);
+      return route.fulfill({ json: { radio: st.radio } });
+    }
+    if (action === 'radio/stop') {
+      st.radio = null;
+      return route.fulfill({ json: { stopped: true, queue: queueView(st) } });
+    }
     return route.fallback();
   });
   return {
@@ -814,10 +874,13 @@ test('dock 换终端时同步控制台的命令目标，清空全局目标会关
   await expect(page.locator('#ply-body')).toBeVisible();
   // dock 上的选择同步到控制台：播放命令与轮询都改绑到新目标，控制台不留在旧终端上。
   await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, other)).toBe(2);
+  // 标题先跟着新终端的第一行走，证明控制台不再念旧终端那一帧。
+  await expect(page.locator('#ply-title')).toHaveText('Borealis');
   await page.locator('#ply-next').click();
   await expect.poll(() => otherState.writes.filter(w => w.action === 'queue/next').length).toBe(1);
   expect(st.writes.filter(w => w.action === 'queue/next').length).toBe(0);
-  await expect(page.locator('#ply-title')).toHaveText('Borealis');
+  // 「下一首」落在新终端第 2 行上，所以标题要收敛到那台终端的当前行，不是停在上一首。
+  await expect(page.locator('#ply-title')).toHaveText(otherState.title);
   expect(st.title).not.toBe('');
   void seed;
 });
@@ -1100,4 +1163,227 @@ test('体验设置里的背景效果卡片照抄引擎自带的文案与图形�
   expect(options).toEqual(['waterfall', 'bars', 'curve']);
   expect(await card.locator('#player-backdrop-style').inputValue()).toBe('waterfall');
   expect(shown.map(item => item.pressed), '未设偏好时默认那张卡片是选中态').toEqual(['true', 'false', 'false']);
+});
+
+/* ---------------- 随意听（服务端补队列）的入口键与选曲理由 ---------------- */
+
+test('随意听开关落在队列操作条：开时带锚点、补入的行有理由，关时键灭而行留', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  const sw = page.locator('#ply-radio-toggle');
+  await expect(page.locator('#pb-radio-toggle'), '播放条不再有电台控件').toHaveCount(0);
+  await expect(sw).toBeVisible();
+  await expect(sw).toBeEnabled();
+  expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioOffTip')));
+  const started = page.waitForRequest(r => r.method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/start`);
+  await sw.click();
+  expect((await started).postDataJSON(), '锚点之外只交轴名与新曲倾向，取值归服务端读')
+    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5 });
+  await expect(sw).toHaveClass(/active/);
+  await expect(sw).toHaveAttribute('aria-pressed', 'true');
+  expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioOnTip')));
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, key)).toBe(6);
+
+  const subs = page.locator('#ply-qlist .q-row .q-sub');
+  const labels = await page.evaluate(() => ({
+    genre: appT('radioWhyGenre'), fav: appT('radioWhyFav'), loose: appT('radioWhyLoose'),
+  }));
+  await expect(subs.nth(0), '电台没排的行不带理由').not.toContainText(labels.genre);
+  await expect(subs.nth(1)).toContainText(labels.genre);
+  await expect(subs.nth(1)).toContainText(labels.fav);
+  await expect(subs.nth(2)).toContainText(labels.loose);
+  await expect(page.locator('#ply-qlist')).not.toContainText('quantum', '控制台认不出的 token 不上屏');
+  const marked = await page.locator('#ply-qlist .q-reason').count();
+  expect(marked, '一条理由一格').toBe(2);
+
+  const stopped = page.waitForRequest(r => r.method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/stop`);
+  await sw.click();
+  await stopped;
+  await expect(sw).not.toHaveClass(/active/);
+  await expect(page.locator('#ply-qlist .q-reason')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, key)).toBe(6);
+  expect(await page.evaluate(k => (S.nodeQueue[k] || {}).radio, key)).toBeUndefined();
+});
+
+test('候选见底补不上曲目时开关转停顿态，服务端的中文原句不进界面', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const st = hw.state(hw.primary());
+  const stalled = page.waitForRequest(r => r.method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/start`);
+  await page.locator('#ply-radio-toggle').click();
+  await stalled;
+  st.radio = { served: 9, error: '候选池已空' };
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).last_error, hw.primary()),
+    { timeout: 15_000 }).toBe('候选池已空');
+  const sw = page.locator('#ply-radio-toggle');
+  await expect(sw).toHaveClass(/stale/);
+  expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioStalledTip')));
+  await expect(page.locator('body')).not.toContainText('候选池', '服务端中文原句不进界面，只换本词条的提示');
+});
+
+// 设置页看完要回控制台：整页重载让轮询重新把状态读进界面，但不重挂硬件路由——
+// 早先那份 mock 状态才是这一趟在改的对象，重挂就多一份同键的状态抢响应。
+async function backToConsole(page, hw) {
+  await openConsole(page);
+  await expect.poll(() => page.evaluate(() => PB.loaded && PB.devices.map(d => d.device_key)),
+    { timeout: 15_000 }).toEqual([hw.devices[0].device_key, hw.devices[1].device_key]);
+  await page.locator('#player-bar').click({ position: { x: 8, y: 8 } });
+  await expect(page.locator('#ply-qlist')).toBeVisible();
+}
+const closePlayerConsole = async page => {
+  await page.locator('.modal [data-act="modal-close"]').click();
+  await expect(page.locator('#ply-body')).toHaveCount(0);
+};
+
+test('见底且收窄着时队列里只留一句指路去设置的话，退回整库之后这句话消失', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  const st = hw.state(key);
+  await page.locator('#ply-radio-toggle').click();
+  await expect.poll(() => page.evaluate(k => !!(((S.nodeQueue[k] || {}).radio || {}).session), key),
+    { timeout: 15_000 }).toBe(true);
+  expect(await page.locator('#ply-radio-cfg').count(), '队列头不再有那块档位面板').toBe(0);
+
+  await closePlayerConsole(page);
+  await openSettings(page, 'profile');
+  const card = page.locator('#settings-block-profile .settings-radio-card');
+  const narrowed = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await card.locator('#radio-narrow-axis').selectOption('artist');
+  expect((await narrowed).postDataJSON(), '只交轴名与新曲倾向，取值由服务端对着种子曲读')
+    .toEqual({ device_key: key, narrow: 'artist', novelty: 5 });
+  expect(st.radio.scope.artist, '艺人这一轴在服务端落到了种子曲的艺人名上').toBe('Vela Ensemble');
+
+  await backToConsole(page, hw);
+  st.radio.error = '候选池已空';
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).last_error, key),
+    { timeout: 15_000 }).toBe('候选池已空');
+  const tip = await page.evaluate(() => appT('radioStalledNarrowTip'));
+  const note = page.locator('#ply-radio-note');
+  await expect(note, '见底且收窄着，队列里就这一句指路的话').toContainText(tip);
+  expect(await note.getAttribute('data-shown'), '触屏没有 hover，这句话必须自己占一行').toBe('1');
+  await expect(note).toHaveClass(/ply-radio-stall/, '见底那句走警示色，跟旁证那句区分开');
+  expect(await page.locator('#ply-qlist [data-scope], #ply-radio-cfg').count(), '队列里再没有档位键可找').toBe(0);
+
+  await closePlayerConsole(page);
+  await openSettings(page, 'profile');
+  const widened = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await page.locator('#settings-block-profile .settings-radio-card').locator('#radio-narrow-axis').selectOption('library');
+  expect((await widened).postDataJSON(), '退回整库就是把轴名换成 library')
+    .toEqual({ device_key: key, narrow: 'library', novelty: 5 });
+  expect(st.radio.scope, '整库就是四份收窄字段全空').toEqual({ source_id: '', artist: '', album: '', genre: '' });
+  st.radio.error = '';
+  await backToConsole(page, hw);
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).last_error, key),
+    { timeout: 15_000 }).toBeUndefined();
+  await expect(note, '排上了就不再劝').not.toContainText(tip);
+  expect(await note.getAttribute('data-shown')).toBe('0');
+});
+
+test('随意听的两档偏好从设置卡片往返：存本机、开台就带上、正在听的当场重调', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  const st = hw.state(key);
+  const posts = [];
+  page.on('request', r => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.includes('/radio/')) posts.push(new URL(r.url()).pathname);
+  });
+  await closePlayerConsole(page);
+  await openSettings(page, 'profile');
+  const card = page.locator('#settings-block-profile .settings-radio-card');
+  expect(await page.evaluate(() => RADIO_PREF_KEY), '存储键由主干发布，卡片照它读写').toBe('zephyr-radio-pref');
+  expect(await page.evaluate(k => localStorage.getItem(k), 'zephyr-radio-pref'), '打开设置不该写偏好').toBeNull();
+  const options = await card.locator('#radio-narrow-axis option').evaluateAll(nodes => nodes.map(node => node.value));
+  expect(options, '五档轴名与开关用的那份同源').toEqual(['library', 'source', 'artist', 'album', 'genre']);
+  expect(await card.locator('#radio-novelty-dial option').evaluateAll(nodes => nodes.map(node => node.value)),
+    '新曲倾向三档').toEqual(['0', '5', '10']);
+  expect(await card.locator('#radio-narrow-axis').inputValue()).toBe('library');
+  expect(await card.locator('#radio-novelty-dial').inputValue()).toBe('5');
+
+  // 没有会话时改偏好只是本机的一次写，服务端一条都不挨问。
+  await card.locator('#radio-narrow-axis').selectOption('genre');
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), 'zephyr-radio-pref')).toBe('genre|5');
+  await expect(card.locator('[data-xp-radio-feedback]'), '没得重调就说存下了').toContainText(
+    await page.evaluate(() => settingsT('随意听偏好已保存到此浏览器。')));
+  expect(posts, '偏好本身不发服务端写').toEqual([]);
+
+  await backToConsole(page, hw);
+  const started = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/start'));
+  await page.locator('#ply-radio-toggle').click();
+  const body = (await started).postDataJSON();
+  expect(body.narrow, '第一批就按存的轴选，不是先宽着排几首再改口').toBe('genre');
+  expect(body.novelty, '新曲倾向同批下去').toBe(5);
+  expect(Object.keys(body).filter(f => ['source_id', 'artist', 'album', 'genre'].includes(f)),
+    '客户端只交轴名，不代替服务端决定收窄到什么').toEqual([]);
+  await expect.poll(() => page.evaluate(k => {
+    const sc = ((((S.nodeQueue[k] || {}).radio || {}).session || {}).scope) || {};
+    return Object.keys(sc).filter(f => sc[f]).join('|');
+  }, key), { timeout: 15_000 }).toBe('genre');
+
+  // 改偏好当场重调正在跑的这台，不是关掉再开：已排计数不清零。
+  const served = st.radio.served;
+  await closePlayerConsole(page);
+  await openSettings(page, 'profile');
+  const retuned = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await page.locator('#settings-block-profile .settings-radio-card').locator('#radio-novelty-dial').selectOption('10');
+  expect((await retuned).postDataJSON(), '只动旋钮也把轴名带回，否则服务端读成没收窄')
+    .toEqual({ device_key: key, narrow: 'genre', novelty: 10 });
+  // waitForRequest 在请求发出那一刻就返回，假端还没落笔——等它写进会话再读。
+  await expect.poll(() => st.radio.novelty, { timeout: 15_000,
+    message: '会话被就地改了而不是重开' }).toBe(10);
+  expect(st.radio.served, '重调不清已排计数').toBe(served);
+  await expect(page.locator('#settings-block-profile .settings-radio-card [data-xp-radio-feedback]'), '重调了几台要说得出').toContainText(
+    await page.evaluate(() => settingsT('随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。')));
+
+  // 重载：档位从盘里回来，两个控件都落在本机存的那份上。
+  await page.reload();
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'overview');
+  await openSettings(page, 'profile');
+  const again = page.locator('#settings-block-profile .settings-radio-card');
+  expect(await again.locator('#radio-narrow-axis').inputValue()).toBe('genre');
+  expect(await again.locator('#radio-novelty-dial').inputValue()).toBe('10');
+});
+
+test('窄屏队列操作条多一项随意听靠换行不靠出血，开关与同行操作同形也点得动', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  await playQueue(page, seed, 2);
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 740 });
+    const sw = page.locator('#ply-radio-toggle');
+    await expect(sw, `${width}px 下开关仍在队列操作条`).toBeVisible();
+    // 窄屏的队列头本来就在折叠线之下：先滚进视口，量的才是横向而不是纵向。
+    await sw.scrollIntoViewIfNeeded();
+    const box = await sw.boundingBox();
+    const clear = await page.locator('#ply-clear').boundingBox();
+    expect(box.x + box.width, `${width}px 下开关不越出视口`).toBeLessThanOrEqual(width + 1);
+    expect(Math.round(box.height), `${width}px 下开关与清空同形`).toBe(Math.round(clear.height));
+    const head = await page.locator('#ply-queue-col .sec-head').evaluate(el => [el.scrollWidth, el.clientWidth]);
+    expect(head[0], `.sec-head 在 ${width}px 该换行而非出血`).toBeLessThanOrEqual(head[1] + 1);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(over, `整页在 ${width}px 不该横向滚动`).toBeLessThanOrEqual(1);
+  }
+  await page.locator('#ply-radio-toggle').click();
+  await expect(page.locator('#ply-radio-toggle')).toHaveClass(/active/, '窄屏上这颗开关照样按得开');
+});
+
+test('跑道还长时开启一首不塞，手头队列切到最后一首才往队尾续排', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 3);
+  const st = hw.state(hw.primary());
+  await page.locator('#ply-radio-toggle').click();
+  await expect.poll(() => st.radio).not.toBeNull();
+  expect(st.queue.tracks.length, '未播的还剩两首，开启不该动队列').toBe(3);
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(3);
+  await expect(page.locator('#ply-radio-toggle')).toHaveClass(/active/);
+  await expect(page.locator('#toast-root')).toContainText(await page.evaluate(() => appT('radioStartedArmedToast')));
+  await page.locator('#ply-next').click();
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBeGreaterThan(3);
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, hw.primary()),
+    { timeout: 15_000 }).toBeGreaterThan(3);
+  expect(st.radio.served, '补入的条数记在会话上，回执要说得出排了几首').toBeGreaterThan(0);
 });

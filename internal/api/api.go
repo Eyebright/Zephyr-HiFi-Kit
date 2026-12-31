@@ -483,6 +483,12 @@ func (a *API) routes() {
 	a.public("POST /api/v1/nodes/{id}/queue/prev", a.queuePrev)
 	a.public("POST /api/v1/nodes/{id}/queue/jump", a.queueJump)
 	a.playScope("POST /api/v1/nodes/{id}/queue/mode", a.setQueueMode)
+	// 随意听 rides the queue tier rather than becoming a mode of its own: it appends
+	// ordinary entries, so terminals, handoff and the four modes mean what they did.
+	a.playScope("POST /api/v1/nodes/{id}/radio/start", a.startRadio)
+	a.playScope("GET /api/v1/nodes/{id}/radio/status", a.radioStatus)
+	a.playScope("POST /api/v1/nodes/{id}/radio/settings", a.setRadioPrefs)
+	a.playScope("POST /api/v1/nodes/{id}/radio/stop", a.stopRadio)
 	a.playScope("POST /api/v1/nodes/{id}/queue/remove", a.removeQueueItem)
 	a.playScope("POST /api/v1/nodes/{id}/queue/move", a.moveQueueItem)
 	a.adminScope("POST /api/v1/nodes/{id}/server-endpoint", a.pushServerEndpoint)

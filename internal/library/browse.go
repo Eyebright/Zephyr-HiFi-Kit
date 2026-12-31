@@ -98,6 +98,9 @@ func init() {
 		// Same Go functions the track_keys rebuild materializes, so the UDF
 		// fallback and the stored column can never disagree.
 		"library_values": libraryValues,
+		// The normalized genre list. Same rule as above: a row the rebuild has not
+		// reached yet must group exactly like its stored genre_logical_json.
+		"library_genre_values": logicalGenreValues,
 		"library_dir":    libraryDir,
 		// Fixed-width hex keeps ORDER BY on the key both stable and total, so a
 		// reshuffled page can still be paged without a client-side full sort.
@@ -107,6 +110,15 @@ func init() {
 				h ^= uint64(s[i])
 				h *= 1099511628211
 			}
+			// Without this avalanche step the ordering is dominated by the bits the early
+			// bytes wrote: ids that share a prefix (path-derived, sequential) sort as a
+			// block, so a LIMIT over the lowest keys returns neighbours rather than a
+			// spread. The murmur3 finalizer mixes the trailing bytes into the high bits.
+			h ^= h >> 33
+			h *= 0xff51afd7ed558ccd
+			h ^= h >> 33
+			h *= 0xc4ceb9fe1a85ec53
+			h ^= h >> 33
 			return fmt.Sprintf("%016x", h)
 		},
 	}
@@ -304,12 +316,17 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		add("t.year>=?", *q.YearFrom)
 		add("t.year<=?", *q.YearTo)
 	}
+	// Genre narrows through the normalized list because that is the list the facet
+	// page took the value from; composers keep the plain ";" split.
 	for _, f := range []struct {
-		column string
-		value  *string
-	}{{"genre", q.Genre}, {"composer", q.Composer}} {
+		list  string
+		value *string
+	}{
+		{`COALESCE(k.genre_logical_json,library_genre_values(t.genre))`, q.Genre},
+		{`COALESCE(k.composer_json,library_values(t.composer))`, q.Composer},
+	} {
 		if f.value != nil {
-			add(`EXISTS(SELECT 1 FROM json_each(COALESCE(k.`+f.column+`_json,library_values(t.`+f.column+`))) WHERE value=?)`, *f.value)
+			add(`EXISTS(SELECT 1 FROM json_each(`+f.list+`) WHERE value=?)`, *f.value)
 		}
 	}
 	prefix := q.Directory
@@ -363,7 +380,7 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 		`COALESCE(` + groupSort + `) AS sort_group,` +
 		`COALESCE(` + groupInit + `) AS initial_group,` +
 		`COALESCE(k.rel_dir,library_dir(t.rel_path)) AS rel_dir,` +
-		`COALESCE(k.genre_json,library_values(t.genre)) AS genre_json,` +
+		`COALESCE(k.genre_logical_json,library_genre_values(t.genre)) AS genre_logical_json,` +
 		`COALESCE(k.composer_json,library_values(t.composer)) AS composer_json ` +
 		`FROM tracks t LEFT JOIN track_keys k ON k.id=t.id WHERE ` + strings.Join(where, " AND ") + `), `
 	// kind/name/value/artist/album/mount/directory/track identity are separate from
@@ -376,12 +393,12 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	case "albums":
 		identity = `'album',b.album,b.album,b.browse_artist,b.album,'','',''`
 	case "genres", "composers":
-		kind, col := "genre", "genre"
+		kind, list := "genre", "genre_logical_json"
 		if q.Category == "composers" {
-			kind, col = "composer", "composer"
+			kind, list = "composer", "composer_json"
 		}
 		identity = `'` + kind + `',v.value,v.value,'','','','',''`
-		from += ` JOIN json_each(b.` + col + `_json) v`
+		from += ` JOIN json_each(b.` + list + `) v`
 	case "years":
 		// Unknown years must remain separate from the 1–9 interval.
 		decade := `CAST(MAX(1,b.year/10*10) AS TEXT)||'–'||CAST(b.year/10*10+9 AS TEXT)`
@@ -409,10 +426,10 @@ func browseSQL(q BrowseQuery, selecting bool) (string, []any) {
 	// calling a UDF. source_id rides through for the same reason: the album tile
 	// needs to know how many sources its group spans.
 	metadata := `b.id,b.cover_hash,b.duration_ms,b.added_at,b.mtime_ns,b.year,b.browse_artist,b.album,b.genre,` +
-		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_json,b.composer_json,b.play_count,b.source_id`
+		`b.sort_title,b.initial_title,b.sort_album,b.initial_album,b.sort_artist,b.initial_artist,b.sort_group,b.initial_group,b.rel_dir,b.genre_logical_json,b.composer_json,b.play_count,b.source_id`
 	// SQLite column aliases are declared once on the raw CTE.
 	base += `raw(id,cover_hash,duration_ms,added_at,mtime_ns,year,browse_artist,album,genre,` +
-		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json,play_count,source_id,` + columns + `) AS (`
+		`sort_title,initial_title,sort_album,initial_album,sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_logical_json,composer_json,play_count,source_id,` + columns + `) AS (`
 	raw := `SELECT ` + metadata + `,` + identity + ` FROM ` + from
 	if q.Category == "folders" && !sources {
 		raw += ` UNION ALL SELECT ` + metadata + `,'track',b.title,b.id,b.artist,b.album,b.source_id,b.rel_dir,b.id FROM base b`

@@ -19,16 +19,17 @@ type RelatedAlbum struct {
 }
 
 // relatedAlbumsSQL scores sibling albums: same album artist 4, shared genre 2
-// (genres are multi-valued strings), year within one year 1. Targets are
-// either one album or every album of an artist.
+// (genres are multi-valued strings, compared after the same normalization the
+// browse facet uses, so "POP" and "Pop" are one genre here too), year within one
+// year 1. Targets are either one album or every album of an artist.
 func relatedAlbumsSQL(byAlbum bool) string {
 	cond := "artist=?"
 	if byAlbum {
 		cond = "artist=? AND album=?"
 	}
 	sharedGenre := `a.genre<>'' AND t.genre<>'' AND EXISTS(
-		SELECT 1 FROM json_each(library_values(a.genre)) g
-		WHERE g.value IN (SELECT value FROM json_each(library_values(t.genre))))`
+		SELECT 1 FROM json_each(library_genre_values(a.genre)) g
+		WHERE g.value IN (SELECT value FROM json_each(library_genre_values(t.genre))))`
 	return `WITH albums AS (
 	SELECT ` + albumArtistSQL + ` AS artist,album,
 		COALESCE(MAX(year),0) AS year,
@@ -153,14 +154,14 @@ const relatedPairsSQL = `WITH albums AS (
 		t.artist AS target_artist,t.album AS target_album,
 		(CASE WHEN a.artist=t.artist THEN 4 ELSE 0 END
 		+ CASE WHEN a.genre<>'' AND t.genre<>'' AND EXISTS(
-			SELECT 1 FROM json_each(library_values(a.genre)) g
-			WHERE g.value IN (SELECT value FROM json_each(library_values(t.genre)))) THEN 2 ELSE 0 END
+			SELECT 1 FROM json_each(library_genre_values(a.genre)) g
+			WHERE g.value IN (SELECT value FROM json_each(library_genre_values(t.genre)))) THEN 2 ELSE 0 END
 		+ CASE WHEN a.year>0 AND t.year>0 AND abs(a.year-t.year)<=1 THEN 1 ELSE 0 END) AS score,
 		a.added_at AS added_at
 	FROM albums a JOIN targets t ON NOT (a.artist=t.artist AND a.album=t.album)
 	WHERE a.artist=t.artist OR (a.genre<>'' AND t.genre<>'' AND EXISTS(
-		SELECT 1 FROM json_each(library_values(a.genre)) g
-		WHERE g.value IN (SELECT value FROM json_each(library_values(t.genre)))))
+		SELECT 1 FROM json_each(library_genre_values(a.genre)) g
+		WHERE g.value IN (SELECT value FROM json_each(library_genre_values(t.genre)))))
 		OR (a.year>0 AND t.year>0 AND abs(a.year-t.year)<=1)
 ), ranked AS (
 	SELECT scored.*,ROW_NUMBER() OVER (

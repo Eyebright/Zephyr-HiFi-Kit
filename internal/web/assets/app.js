@@ -128,6 +128,7 @@ const ICONS = {
   modeLoopAll: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>',
   modeLoopOne: '<path d="M17 2l3 3-3 3"/><path d="M3 10V9a4 4 0 014-4h13"/><path d="M7 22l-3-3 3-3"/><path d="M21 14v1a4 4 0 01-4 4H4"/><path d="M12 11v4"/><path d="M11 12h1"/>',
   modeShuffle: '<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>',
+  radio: '<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 010 8.4M7.8 16.2a6 6 0 010-8.4M18.6 5.4a10 10 0 010 13.2M5.4 18.6a10 10 0 010-13.2"/>',
   mqa: '<path d="M3 12h3l2-6 4 12 2-6h7"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   listView: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -1499,14 +1500,197 @@ function paintModePopover(prefix, mode, enabled) {
     b.setAttribute("aria-checked", String(on));
   });
 }
+// 随意听是服务端在补队列，控件放在队列操作条里当开关：按下开、再按下关。电台态与选曲理由
+// 都挂在队列轮询自带的字段上（radio / reason），所以这颗键不另起一条每秒请求。
+function plyRadioShell(deviceKey) {
+  return `<button class="btn xs ghost ply-radio" id="ply-radio-toggle" data-act="ply-radio-toggle" data-id="${esc(deviceKey || "")}" aria-pressed="false" disabled title="${appH("radioTitle")}" aria-label="${appH("radioTitle")}">${icon("radio", 12)} ${appH("radioTitle")}</button>`;
+}
+function paintRadioBtn(deviceKey, enabled) {
+  const btn = $("#ply-radio-toggle");
+  if (!btn) return;
+  const radio = (S.nodeQueue[deviceKey] || {}).radio || {};
+  const on = !!radio.active;
+  // 候选见底补不上曲目时只把键转琥珀：那句错误是服务端中文原文，直抄进界面会破多语。
+  const stalled = on && !!(radio.session && radio.session.last_error);
+  btn.classList.toggle("active", on);
+  btn.classList.toggle("stale", stalled);
+  btn.setAttribute("aria-pressed", String(on));
+  btn.disabled = !enabled || PB.radioBusy === deviceKey;
+  const tip = !enabled ? appT("radioNeedDevice") : stalled ? appT("radioStalledTip") : on ? appT("radioOnTip") : appT("radioOffTip");
+  if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+}
+async function radioToggle(deviceKey) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const q = S.nodeQueue[deviceKey] || {};
+  const turningOn = !(q.radio && q.radio.active);
+  const prev = q.radio;
+  const p = S.play[deviceKey] || {};
+  // 乐观回显：按下即亮/灭，写失败滚回；行上的理由要等轮询带回服务端真态才出现。
+  PB.radioBusy = deviceKey;
+  if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].radio = turningOn ? { active: true, queue_len: (q.tracks || []).length, tail: 0 } : undefined;
+  paintTransit(deviceKey);
+  try {
+    if (turningOn) {
+      const active = p.playing || p.state === "paused";
+      // 偏好随开启一起下去：第一批曲目就得按听众存的轴选，不能先宽着排几首再改口。
+      const pref = radioPref();
+      const r = await api("POST", `/nodes/${enc(target.id)}/radio/start`, { device_key: deviceKey, track_id: active ? p.track_id || "" : "", narrow: pref.scope, novelty: pref.novelty });
+      if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+      const served = Number(r && r.radio && r.radio.served) || 0;
+      // 队列跑道还长时开启一首都不塞，回执 served 为 0：这时说「播完后续排」，别报「排入 0 首」。
+      toast(appT(served ? "radioStartedToast" : "radioStartedArmedToast", { count: served }), "ok");
+    } else {
+      await api("POST", `/nodes/${enc(target.id)}/radio/stop`, { device_key: deviceKey });
+      if (S.nodeQueue[deviceKey]) delete S.nodeQueue[deviceKey].radio;
+      toast(appT("radioStoppedToast"), "ok");
+    }
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].radio = prev;
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
+}
+// 电台的两档设定（选曲范围与新曲倾向）是偏好，收在设置 → 管理员与偏好里，跟背景板与浏览器
+// 语言同侧存本机；队列操作条只剩开关和一句实况。设定改的是服务端那条会话的轴名，取值由
+// 种子曲当场决定——客户端手上只有曲目 id，流派与音乐源都不在本地。
+const RADIO_SCOPES = [
+  ["library", "globe", "radioScopeLibrary"], ["source", "server", "radioScopeSource"],
+  ["artist", "person", "radioScopeArtist"], ["album", "disc", "radioScopeAlbum"],
+  ["genre", "genre", "radioScopeGenre"]
+];
+const RADIO_NOVELTY = [[0, "radioNoveltyLow"], [5, "radioNoveltyMid"], [10, "radioNoveltyHigh"]];
+// 偏好存本机一条 "axis|novelty"，读不出合法值就当没设过：隐私模式让 localStorage 抛异常时，
+// 值改记在页内一份备份上——本页这一趟照样算数，只是关掉页面就忘。
+const RADIO_PREF_KEY = "zephyr-radio-pref";
+const RADIO_PREF_SCOPES = RADIO_SCOPES.map(([k]) => k);
+const RADIO_PREF_DEFAULT = { scope: "library", novelty: 5 };
+let RADIO_PREF_MEMORY = null;
+function radioPref() {
+  let raw = RADIO_PREF_MEMORY;
+  if (raw === null) {
+    try {
+      raw = typeof localStorage !== "undefined" ? String(localStorage.getItem(RADIO_PREF_KEY) || "") : "";
+    } catch (e) { raw = ""; }
+  }
+  const parts = String(raw).split("|");
+  const scope = parts[0] || "";
+  // 空串不当 0 档：那是一条写坏了的记录，不是"最不追新"。
+  const novelty = parts[1] ? Number(parts[1]) : NaN;
+  return {
+    scope: RADIO_PREF_SCOPES.includes(scope) ? scope : RADIO_PREF_DEFAULT.scope,
+    novelty: RADIO_NOVELTY.some(([n]) => n === novelty) ? novelty : RADIO_PREF_DEFAULT.novelty
+  };
+}
+function radioPrefSet(patch) {
+  const next = radioPref();
+  if (RADIO_PREF_SCOPES.includes(patch.scope)) next.scope = patch.scope;
+  if (RADIO_NOVELTY.some(([n]) => n === Number(patch.novelty))) next.novelty = Number(patch.novelty);
+  const raw = next.scope + "|" + next.novelty;
+  let saved = false;
+  try {
+    if (typeof localStorage !== "undefined") { localStorage.setItem(RADIO_PREF_KEY, raw); saved = true; }
+  } catch (e) { /* 存不下的那份留在页内备份上 */ }
+  RADIO_PREF_MEMORY = saved ? null : raw;
+  return { pref: next, saved };
+}
+// 会话上的 scope 是哪个字段有值就算哪一档；服务端读回来的空串等于没收窄。
+function radioScopeKey(scope) {
+  const s = scope || {};
+  if (s.source_id) return "source";
+  if (s.artist) return "artist";
+  if (s.album) return "album";
+  if (s.genre) return "genre";
+  return "library";
+}
+// 队列头这一句只播两件必须说出口的事：这一面已经走过听众点下的流派（悄悄放宽会让设置里选的
+// 档位和「為什麼排這首」再度对不上），以及见底了该去哪儿放宽。触屏没有 hover，开关的 title
+// 到不了这些地方，所以说明必须自己占一行，而不是挂在键上等人去指。
+function plyRadioNoteShell() {
+  return `<div id="ply-radio-note" class="ply-radio-note" data-shown="0" role="status"></div>`;
+}
+function paintRadioNote(deviceKey) {
+  const box = $("#ply-radio-note");
+  if (!box) return;
+  const radio = (S.nodeQueue[deviceKey] || {}).radio || {};
+  const sess = radio.session || {};
+  // 停顿有三种（候选见底、读取失败、队列装满），只有见底是"放宽范围"解得了的，服务端把种类带回
+  // 来说话，界面才好在正确那一种上指路。已在整库档时无从再宽，不劝。
+  const widen = !!radio.active && sess.stall === "pool" && radioScopeKey(sess.scope) !== "library";
+  const text = !radio.active ? "" : widen ? appT("radioStalledNarrowTip") : sess.hints ? appT("radioHintsTip") : "";
+  box.dataset.shown = text ? "1" : "0";
+  box.classList.toggle("ply-radio-stall", widen);
+  if (box.textContent !== text) box.textContent = text;
+}
+// 改偏好当场重调正在跑的每一台，走 radio/settings 而不是「关掉再开」：重启会话会清掉已排计数
+// 与理由表，队列里那些行就成了有序无名——界面在撒谎。轴名发给服务端对着锚点解析，取不到那一档
+// 它自己退宽；退成了哪一轴只有它知道，等轮询带回来，界面不猜。
+async function radioRetuneActive(pref) {
+  let touched = 0;
+  for (const deviceKey of Object.keys(S.nodeQueue)) {
+    const q = S.nodeQueue[deviceKey] || {};
+    const prev = q.radio && q.radio.session;
+    if (!prev || PB.radioBusy) continue;
+    // 会话挂在服务端，node_id 就写在会话里。设备清单暂时认不出这台（终端休眠、清单还没
+    // 刷完）时也要重调——否则偏好存进了浏览器，这一路却悄悄按旧轴一直跑到下次开启。
+    const node = prev.node_id || (availablePlaybackDevice(deviceKey) || {}).node_id;
+    if (!node) continue;
+    PB.radioBusy = deviceKey;
+    // 新曲倾向是原样回显的量，可以乐观落位；范围服务端解析成了哪一轴本地无从得知，不动它。
+    q.radio.session = { ...prev, novelty: pref.novelty };
+    paintTransit(deviceKey);
+    touched++;
+    try {
+      const r = await api("POST", `/nodes/${enc(node)}/radio/settings`, { device_key: deviceKey, narrow: pref.scope, novelty: pref.novelty });
+      if (r && r.radio) q.radio.session = r.radio;
+    } catch (e) {
+      toast(e.message, "err");
+      q.radio.session = prev;
+    } finally {
+      PB.radioBusy = null;
+      paintTransit(deviceKey);
+    }
+  }
+  if (touched) await refreshPlayerBar();
+  return touched;
+}
+// 服务端给的理由是打分时顺手产出的闭集 token，不是自由文案：认得的翻成词条，认不出的整段
+// 丢掉——宁可不显示，也不把内部字段名播报给用户。
+const RADIO_REASON_KEYS = {
+  genre: "radioWhyGenre", genre2: "radioWhyGenre2", unheard: "radioWhyUnheard", artist: "radioWhyArtist",
+  loved: "radioWhyLoved", fav: "radioWhyFav", away: "radioWhyAway", pace: "radioWhyPace",
+  cooling: "radioWhyCooling", loose: "radioWhyLoose",
+  // 派生标签的两条出处：说的是这首歌左右的行标着什么，不是它自己标着什么，所以词条里不许出现
+  // 流派名（§14.5 B 档硬约束），用户能核的是同藝人、同一张碟或同一个文件夹。
+  hint_artist: "radioWhyHintArtist", hint_near: "radioWhyHintNear",
+  // 企划轴（§14.5-1）：词就在文件夹名里，用户打开文件夹就能核对，所以词条直接报企划名。这五条
+  // 是闭合集，服务端字典里没写进来的键会整段丢掉，不会生出一句没人翻译过的话。
+  plan_test_pressing: "radioWhyPlanTest", plan_live: "radioWhyPlanLive",
+  plan_audiophile: "radioWhyPlanAudio", plan_instrumental: "radioWhyPlanInstr",
+  plan_remaster: "radioWhyPlanRemaster"
+};
+function radioReasonText(reason) {
+  if (!reason) return "";
+  return String(reason).split("|").map(tok => RADIO_REASON_KEYS[tok]).filter(Boolean).map(k => appT(k)).join("·");
+}
+function radioReasonSuffix(reason) {
+  const text = radioReasonText(reason);
+  // 徽标先行：电台续排的行要在副信息里一眼认得出，否则队列看着像自己攒的那份。理由本身读不懂
+  // 也不打紧——它是附注，认不出的 token 上面已经整段丢掉了。
+  return text ? ` · <span class="q-reason">${icon("radio", 11)}<span title="${appH("radioWhyTitle")}">${esc(text)}</span></span>` : "";
+}
 const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
   nodes: [], devices: [], registry: [], loaded: false, nodesError: false, devicesError: false, nodesAt: 0, inventoryRevision: 0,
   seq: 0, busy: null, fresh: false, trackID: "", track: null, dragging: false, volDrag: false,
   seekContext: null, seekPending: 0, volPending: 0, mutePrev: {}, muteBusy: "", pendingTransport: null,
   // 批次1乐观态：transit 记每台设备在途的传输写（pause/resume/start/prev/next/stop），
-  // modeBusy 是队列模式写的单飞闸；写入确认或失败前，按钮锁定、轮询不回填真实态。
-  transit: {}, modeBusy: null,
+  // modeBusy 是队列模式写的单飞闸；radioBusy 同理，管随意听开关那一次写。
+  // 写入确认或失败前，按钮锁定、轮询不回填真实态。
+  transit: {}, modeBusy: null, radioBusy: null,
   // Last play_error toasted per device: the console toasts a new failure once,
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
@@ -3413,7 +3597,8 @@ function queueTrackTitle(t) {
   return `<span class="q-title truncate">${esc(t.title || t.track_id)}${t.mqa ? " " + badge("MQA", "gold") : ""}${t.codec === "dsd" ? " " + badge("DSD", "gold") : ""}${t.cue_end ? " " + badge("CUE", "gold") : ""}${t.missing ? " " + badge(appT("m348"), "warn") : ""}</span>`;
 }
 function queueTrackSub(t, extra) {
-  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}</span>`;
+  // 理由排在末位：没有 reason 的行（不含电台的队列、歌单页）与原样逐字节一致。
+  return `<span class="q-sub txt-faint">${esc([t.artist, t.album].filter(Boolean).join(" · ") || "—")}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${extra || ""}${radioReasonSuffix(t.reason)}</span>`;
 }
 // One button carries both directions of the page selection. It only offers to clear once every
 // playable track on the page is ticked, so a partial selection keeps the way to finish it instead
@@ -5130,6 +5315,9 @@ Object.assign(ACT, {
       if (wrap) wrap.classList.remove("busy");
     }
   },
+  // 开关只活在队列操作条，设备键随行上的 data-id 走（与 ply-clear 同口径），PLY 只是兜底。
+  // 两档设定改到设置 → 管理员与偏好去了，那边的 CHG 键在 experience.js 里登记。
+  "ply-radio-toggle": (ds, el) => busyAct(el, () => radioToggle(ds.id || PLY.deviceKey)),
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
 

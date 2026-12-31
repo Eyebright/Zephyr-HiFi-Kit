@@ -13323,6 +13323,435 @@
         "The server never upgrades its own machine. Run the command on the host instead."
       ],
       "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioTitle",
+      "quoted": true,
+      "values": [
+        "随意听",
+        "隨意聽",
+        "Radio"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioOffTip",
+      "quoted": true,
+      "values": [
+        "开启随意听，服务端会自动续排曲目",
+        "開啟隨意聽，服務端會自動續排曲目",
+        "Turn on radio. The server keeps queueing tracks for you."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioOnTip",
+      "quoted": true,
+      "values": [
+        "关闭随意听，已排入的曲目保留",
+        "關閉隨意聽，已排入的曲目保留",
+        "Turn radio off. Tracks already queued stay in the queue."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStalledTip",
+      "quoted": true,
+      "values": [
+        "随意听暂时补不上曲目",
+        "隨意聽暫時補不上曲目",
+        "Radio has no more tracks to queue right now."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStalledNarrowTip",
+      "quoted": true,
+      "values": [
+        "这一档的曲目排完了，到设置 → 管理员与偏好放宽选曲范围",
+        "這一檔的曲目排完了，到設定 → 管理員與偏好放寬選曲範圍",
+        "This tier has nothing left — widen the pool under Settings → Administrator & preferences."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNeedDevice",
+      "quoted": true,
+      "values": [
+        "先选择播放设备",
+        "先選擇播放裝置",
+        "Pick a playback device first"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStartedToast",
+      "quoted": true,
+      "values": [
+        "随意听已开启，累计排入 {count} 首",
+        "隨意聽已開啟，累計排入 {count} 首",
+        "Radio on. {count} tracks queued so far."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStartedArmedToast",
+      "quoted": true,
+      "values": [
+        "随意听已开启，手头队列播完后续排",
+        "隨意聽已開啟，手頭隊列播完後續排",
+        "Radio on. It queues more once this queue runs out."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioStoppedToast",
+      "quoted": true,
+      "values": [
+        "随意听已关闭",
+        "隨意聽已關閉",
+        "Radio off"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyTitle",
+      "quoted": true,
+      "values": [
+        "为什么放这首",
+        "為什麼放這首",
+        "Why this track"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyGenre",
+      "quoted": true,
+      "values": [
+        "流派相近",
+        "流派相近",
+        "Similar genre"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyGenre2",
+      "quoted": true,
+      "values": [
+        "流派高度重合",
+        "流派高度重合",
+        "Same genre"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyUnheard",
+      "quoted": true,
+      "values": [
+        "从没听过",
+        "從未聽過",
+        "Never played"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyArtist",
+      "quoted": true,
+      "values": [
+        "同艺人",
+        "同藝人",
+        "Same artist"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyLoved",
+      "quoted": true,
+      "values": [
+        "常听完",
+        "常聽完",
+        "Usually finished"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyFav",
+      "quoted": true,
+      "values": [
+        "收藏过",
+        "收藏過",
+        "Favorited"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyAway",
+      "quoted": true,
+      "values": [
+        "久未听",
+        "久未聽",
+        "Long unheard"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPace",
+      "quoted": true,
+      "values": [
+        "时长相近",
+        "時長相近",
+        "Similar length"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyCooling",
+      "quoted": true,
+      "values": [
+        "刚播过仍排入",
+        "剛播過仍排入",
+        "Just played, still queued"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyLoose",
+      "quoted": true,
+      "values": [
+        "间隔已放宽",
+        "間隔已放寬",
+        "Spacing rules relaxed"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyHintArtist",
+      "quoted": true,
+      "values": [
+        "同艺人旁证",
+        "同藝人旁證",
+        "Same artist's other tags"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyHintNear",
+      "quoted": true,
+      "values": [
+        "同碟旁证",
+        "同碟旁證",
+        "Same disc's other tags"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioHintsTip",
+      "quoted": true,
+      "values": [
+        "已超出这个流派的标注范围：同艺人和同碟的相邻曲目也补了进来",
+        "已超出這個流派的標註範圍：同藝人和同碟的相鄰曲目也補了進來",
+        "Past what this genre tags: neighbouring records from the same artist or disc were added too."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPlanTest",
+      "quoted": true,
+      "values": [
+        "同属试音企划",
+        "同屬試音企劃",
+        "Same test-pressing series"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPlanLive",
+      "quoted": true,
+      "values": [
+        "同属现场录音",
+        "同屬現場錄音",
+        "Same live recording"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPlanAudio",
+      "quoted": true,
+      "values": [
+        "同属发烧企划",
+        "同屬發燒企劃",
+        "Same audiophile pressing"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPlanInstr",
+      "quoted": true,
+      "values": [
+        "同属纯器乐",
+        "同屬純器樂",
+        "Same instrumental set"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioWhyPlanRemaster",
+      "quoted": true,
+      "values": [
+        "同属发烧重制",
+        "同屬發燒重製",
+        "Same audiophile reissue"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeTitle",
+      "quoted": true,
+      "values": [
+        "选曲范围",
+        "選曲範圍",
+        "Track pool"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeLibrary",
+      "quoted": true,
+      "values": [
+        "整个曲库",
+        "整個曲庫",
+        "Whole library"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeSource",
+      "quoted": true,
+      "values": [
+        "只放这个音乐源",
+        "只放這個音樂源",
+        "Only this music source"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeArtist",
+      "quoted": true,
+      "values": [
+        "只放这位艺人",
+        "只放這位藝人",
+        "Only this artist"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeAlbum",
+      "quoted": true,
+      "values": [
+        "只放这张专辑",
+        "只放這張專輯",
+        "Only this album"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioScopeGenre",
+      "quoted": true,
+      "values": [
+        "只放这个流派",
+        "只放這個流派",
+        "Only this genre"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNoveltyTitle",
+      "quoted": true,
+      "values": [
+        "新曲倾向",
+        "新曲傾向",
+        "New-track dial"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNoveltyLow",
+      "quoted": true,
+      "values": [
+        "偏熟",
+        "偏熟",
+        "Familiar"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNoveltyMid",
+      "quoted": true,
+      "values": [
+        "均衡",
+        "均衡",
+        "Balanced"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioNoveltyHigh",
+      "quoted": true,
+      "values": [
+        "偏新",
+        "偏新",
+        "Fresh"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "radioAppliedToast",
+      "quoted": true,
+      "values": [
+        "电台设定已更新",
+        "電臺設定已更新",
+        "Radio settings updated"
+      ],
+      "sep": ", "
     }
   ]
 }

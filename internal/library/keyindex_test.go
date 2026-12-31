@@ -28,14 +28,21 @@ func keyFixture(t *testing.T) (*Service, string) {
 func TestGoHelpersMatchRegisteredUDFs(t *testing.T) {
 	s, _ := newService(t, &fakeRunner{}, t.TempDir())
 	var db = s.db
-	for _, raw := range []string{"", "Rock", "流行; Pop;pop", "  ;  ", "A;;b;A", "Unclassified"} {
-		var gotValues, gotDir, wantValues, wantDir string
-		if err := db.QueryRow(`SELECT library_values(?), library_dir(?)`, raw, "Album/Track.wav").Scan(&gotValues, &gotDir); err != nil {
+	// The genre list carries the dirt the normalizer exists for, so the UDF twin is
+	// pinned on those shapes too, not just on the plain ones.
+	for _, raw := range []string{"", "Rock", "流行; Pop;pop", "  ;  ", "A;;b;A", "Unclassified",
+		"Soul / Funk / R&B", "EMI  ∕ Pop Music", "QQ:909780808", "Classical_192k", "¯\\_(ツ)_/¯"} {
+		var gotValues, gotDir, gotGenre, wantValues, wantDir, wantGenre string
+		if err := db.QueryRow(`SELECT library_values(?), library_dir(?), library_genre_values(?)`, raw, "Album/Track.wav", raw).Scan(&gotValues, &gotDir, &gotGenre); err != nil {
 			t.Fatal(err)
 		}
 		wantValues, wantDir = libraryValues(raw), libraryDir("Album/Track.wav")
+		wantGenre = logicalGenreValues(raw)
 		if gotValues != wantValues {
 			t.Fatalf("library_values(%q): UDF %s != Go %s", raw, gotValues, wantValues)
+		}
+		if gotGenre != wantGenre {
+			t.Fatalf("library_genre_values(%q): UDF %s != Go %s", raw, gotGenre, wantGenre)
 		}
 		if gotDir != wantDir {
 			t.Fatalf("library_dir mismatch: %s != %s", gotDir, wantDir)
@@ -144,7 +151,10 @@ func TestTrackKeysStatsAndEnsure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats["tracks"] != 4 || stats["albums"] != 3 || stats["artists"] != 3 || stats["genres"] != 3 {
+	// 2 genres, not 3: "流行" folds into Pop and "pop" was already a case duplicate,
+	// so the fixture's three raw spellings are one facet. The browse-total check
+	// below is what proves the counter and the facet page still agree after the merge.
+	if stats["tracks"] != 4 || stats["albums"] != 3 || stats["artists"] != 3 || stats["genres"] != 2 {
 		t.Fatalf("stats: %+v", stats)
 	}
 	// Counts must equal what the unfiltered browse totals report.

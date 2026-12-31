@@ -899,6 +899,19 @@ img.cover.big { object-fit: cover; background: none; }
 .pb-eq-btn[aria-expanded="true"] { border-color: rgba(var(--gold-rgb),.35); }
 .pb-eq-btn.on { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pb-eq-btn[disabled] { opacity: .45; }
+/* 队列操作条里的随意听开关：形沿用同行的 xs ghost 文本键，点亮走 EQ 键那一路的琥珀金；
+   停顿态（候选见底补不上曲目）转深琥珀，表示电台还开着但没在续排。 */
+.ply-radio.active { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
+.ply-radio.stale { color: var(--amber); border-color: rgba(var(--amber-rgb),.55); }
+/* 队列行的选曲理由：电台徽标先做归因，文字仍走副信息的淡色，点线下划线只提示可悬停看全称。 */
+.q-reason { display: inline-flex; align-items: center; gap: 3px; cursor: help; }
+.q-reason svg { flex: none; color: var(--gold); }
+.q-reason span { border-bottom: 1px dotted rgba(var(--gold-rgb),.55); }
+/* 队列头那句电台实况：没事说的时候整行收起，不给操作条底下留空档；见底那句转琥珀，
+   与开关的停顿态同一个颜色。 */
+.ply-radio-note { display: none; padding: 2px 2px 6px; color: var(--muted); font-size: 11px; }
+.ply-radio-note[data-shown="1"] { display: block; }
+.ply-radio-stall { color: var(--amber); }
 .pop[open] > summary, .pb-sleep.active > summary { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pop[data-disabled="1"] > summary { opacity: .4; pointer-events: none; }
 .pop-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 70; min-width: 170px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }
