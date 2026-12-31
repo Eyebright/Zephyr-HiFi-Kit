@@ -7397,6 +7397,222 @@
         "版本檢查失敗，請重新整理狀態核實。",
         "The version check failed. Refresh the status to verify."
       ]
+    },
+    {
+      "indent": "  ",
+      "key": "升级残留清理",
+      "values": [
+        "升級殘留清理",
+        "Upgrade residue cleanup"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "清点升级管线留下的暂存包、渠道缓存残片与无人指向的旧安装包；只查白名单目录，曲库、挂载与凭据不在范围内。",
+      "values": [
+        "清點升級管線留下的暫存套件、管道快取殘片與無人指向的舊安裝套件；只檢視白名單目錄，曲庫、掛載與憑證不在範圍內。",
+        "Counts staged bundles, channel cache fragments and untargeted old installers left by the update pipeline; only whitelisted directories are scanned — library, mounts and credentials are out of scope."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "解锁管理员后读取清理预览。",
+      "values": [
+        "解鎖管理員後讀取清理預覽。",
+        "Unlock the administrator to read the cleanup preview."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "无法读取清理预览。",
+      "values": [
+        "無法讀取清理預覽。",
+        "The cleanup preview could not be read."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "正在清点升级残留…",
+      "values": [
+        "正在清點升級殘留…",
+        "Counting upgrade residue…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "升级暂存目录",
+      "values": [
+        "升級暫存目錄",
+        "Upgrade staging directory"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布渠道缓存",
+      "values": [
+        "發布管道快取",
+        "Release channel cache"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "下载库安装包",
+      "values": [
+        "下載庫安裝套件",
+        "Download library installers"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "{count} 项 · {size}",
+      "values": [
+        "{count} 項 · {size}",
+        "{count} items · {size}"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "没有发现可清理的残留。",
+      "values": [
+        "未發現可清理的殘留。",
+        "No cleanable residue was found."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "该目录尚未启用，无需清理。",
+      "values": [
+        "此目錄尚未啟用，無需清理。",
+        "This directory is not in use; nothing to clean."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "目录当前不可写（可能归属 root 或其他服务），这里无法删除。",
+      "values": [
+        "目錄目前不可寫入（可能屬於 root 或其他服務），此處無法刪除。",
+        "The directory is not writable (it may belong to root or another service); deletion is unavailable here."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "服务端自升级正在进行中，暂存目录本轮跳过。",
+      "values": [
+        "伺服器自我升級進行中，暫存目錄本輪略過。",
+        "A server self-upgrade is in progress; the staging directory is skipped this round."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "发布渠道暂不可达，为避免误删仍在分发的包，此项本轮停用。",
+      "values": [
+        "發布管道暫無法連通，為避免誤刪仍在分發的套件，此項本輪停用。",
+        "The release channel is unreachable; this item is disabled this round so packages still in distribution survive."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "本项当前不可用。",
+      "values": [
+        "此項目前無法使用。",
+        "This item is currently unavailable."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "只清点升级白名单目录；曲库、挂载、凭据与音频文件不在范围内。",
+      "values": [
+        "僅清點升級白名單目錄；曲庫、掛載、憑證與音訊檔案不在範圍內。",
+        "Only the upgrade whitelist is counted; library, mounts, credentials and audio files are out of scope."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "执行清理",
+      "values": [
+        "執行清理",
+        "Run cleanup"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。已选 {count} 项，约 {size}。",
+      "values": [
+        "刪除後無法復原；清單在預覽後有變化時，伺服器會拒絕依舊預覽執行。已選 {count} 項，約 {size}。",
+        "Deletion is irreversible; if the list changed since the preview, the server refuses to run against the stale one. Selected: {count} items, about {size}."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "重新预览",
+      "values": [
+        "重新預覽",
+        "Preview again"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "正在清点…",
+      "values": [
+        "正在清點…",
+        "Counting…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "清理所选…",
+      "values": [
+        "清理所選…",
+        "Clean selected…"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "先勾选至少一个清理项。",
+      "values": [
+        "請先勾選至少一個清理項目。",
+        "Tick at least one cleanup item first."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "清理升级残留？",
+      "values": [
+        "清理升級殘留？",
+        "Clean upgrade residue?"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "将删除：{names}（约 {size}）。只动升级白名单目录，曲库与原音频不受影响；删除后不可恢复。",
+      "values": [
+        "將刪除：{names}（約 {size}）。僅更動升級白名單目錄，曲庫與原始音訊不受影響；刪除後無法復原。",
+        "Will delete: {names} (about {size}). Only the upgrade whitelist is touched; the library and original audio are unaffected, and deletion is irreversible."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "已清理 {count} 个残留，释放 {size}。",
+      "values": [
+        "已清理 {count} 個殘留，釋放 {size}。",
+        "Cleaned {count} residues, freeing {size}."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "目录没有变化，可能刚被其他流程整理过。",
+      "values": [
+        "目錄沒有變化，可能剛被其他流程整理過。",
+        "The directories did not change; another flow may have just tidied them."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "清理未完成，请重新预览核实。",
+      "values": [
+        "清理未完成，請重新預覽核實。",
+        "The cleanup did not complete; run the preview again to verify."
+      ]
     }
   ],
   "trailingComma": true

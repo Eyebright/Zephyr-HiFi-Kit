@@ -361,5 +361,6 @@ const SETTINGS_I18N_ENTRIES = {
   "离线": ["離線", "Offline"],
   "不支持": ["不支援", "Unsupported"],
   "立即检查": ["立即檢查", "Check now"],
+  "重新预览": ["重新預覽", "Preview again"],
 };
 I18n.register("settings", Object.fromEntries(Object.entries(SETTINGS_I18N_ENTRIES).map(([source, translations]) => [source, [source, ...translations]])));

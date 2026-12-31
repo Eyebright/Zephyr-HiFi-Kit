@@ -265,6 +265,82 @@ test("the version check polls the feed once through /update/check and reloads th
   assert.match(h.elements.get("#settings-versions-body").innerHTML, /settings-note err/);
 });
 
+test("the scrub card stays a locked note until the admin unlocks it", async () => {
+  const h = harness(); h.open("maintenance");
+  await h.run("settingsRefreshScrub()");
+  assert.equal(h.calls.filter(c => c.route.endsWith("/settings/maintenance/scrub-preview")).length, 0);
+  assert.match(h.elements.get("#settings-scrub-body").innerHTML, /解锁管理员后读取清理预览/);
+});
+
+test("the scrub preview lists whitelisted rows and degrades a disabled one with its reason", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
+  const preview = {
+    items: [
+      { id: "stage", count: 3, bytes: 1234567, deletable: true },
+      { id: "feed-cache", count: 0, bytes: 0, deletable: true },
+      { id: "dist-packages", count: 2, bytes: 999, deletable: false, reason: "feed_unreachable" }
+    ],
+    preview_token: "tok-1"
+  };
+  h.fetchHandler = route => { assert.equal(route, "/api/v1/settings/maintenance/scrub-preview"); return response(preview); };
+  await h.run("settingsRefreshScrub(() => true)");
+  const body = h.elements.get("#settings-scrub-body").innerHTML;
+  assert.match(body, /升级暂存目录/);
+  assert.match(body, /3 项/);
+  assert.match(body, /没有发现可清理的残留/);
+  // 停用行要带着原因出现，且勾选框禁用。
+  assert.match(body, /发布渠道暂不可达/);
+  assert.match(body, /disabled[^>]*data-id="dist-packages"|data-id="dist-packages"[^>]*disabled/);
+  assert.match(body, /data-act="settings-scrub-preview"/);
+  assert.match(body, /data-act="settings-scrub-run"/);
+  assert.match(body, /已选 0 项/);
+});
+
+test("the scrub run posts SCRUB with the preview token and reloads afterwards", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run("SETTINGS.session={authenticated:true};toast=()=>{};confirmDlg=async()=>true");
+  const preview = {
+    items: [
+      { id: "stage", count: 3, bytes: 1234567, deletable: true },
+      { id: "feed-cache", count: 1, bytes: 512, deletable: true },
+      { id: "dist-packages", count: 2, bytes: 999, deletable: true }
+    ],
+    preview_token: "tok-1"
+  };
+  h.fetchHandler = (route, opts) => {
+    if (route === "/api/v1/settings/maintenance/scrub-preview") return response(preview);
+    assert.equal(route, "/api/v1/settings/maintenance/scrub");
+    assert.equal(opts.method, "POST");
+    const sent = JSON.parse(opts.body);
+    assert.equal(sent.confirm, "SCRUB");
+    assert.equal(sent.preview_token, "tok-1");
+    assert.deepEqual(sent.items, ["stage"]);
+    return response({ items: [{ id: "stage", deleted: 3, bytes: 1234567 }], freed_bytes: 1234567 });
+  };
+  await h.run("settingsRefreshScrub(() => true)");
+  h.calls.length = 0;
+  await h.run("CHG['settings-scrub-pick']({dataset:{id:'stage'},checked:true})");
+  assert.equal(h.run("SETTINGS.scrubPicked.has('stage')"), true);
+  await h.run("ACT['settings-scrub-run']()");
+  assert.deepEqual(h.calls.map(c => c.route), [
+    "/api/v1/settings/maintenance/scrub",
+    "/api/v1/settings/maintenance/scrub-preview"
+  ]);
+  assert.equal(h.run("SETTINGS.busy.has('settings-scrub-run')"), false);
+  // 新预览回到未勾选状态，勾选项不跨清单存活。
+  assert.equal(h.run("SETTINGS.scrubPicked.has('stage')"), false);
+
+  // 令牌过期按 409 如实回报，卡内留可重试说明。
+  h.fetchHandler = (route, opts) => route === "/api/v1/settings/maintenance/scrub-preview"
+    ? response(preview)
+    : errorResponse(409, "scrub_preview_mismatch");
+  await h.run("settingsRefreshScrub(() => true)");
+  await h.run("CHG['settings-scrub-pick']({dataset:{id:'stage'},checked:true})");
+  await h.run("ACT['settings-scrub-run']()");
+  assert.match(h.elements.get("#settings-scrub-error").innerHTML, /settings-note err/);
+});
+
 test("late metadata preview cannot restore data after logout, session loss or view changes", async () => {
   for (const change of ["logout", "session", "view"]) {
     const h = harness(); h.open("maintenance");
@@ -311,9 +387,9 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 9, "nine cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 10, "ten cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "版本迭代体检", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
+  for (const title of ["音乐数据概况", "版本迭代体检", "升级残留清理", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;

@@ -272,7 +272,7 @@ const SETTINGS_SECTION_LOADERS = {
     () => refreshCatalog(),
     () => settingsRefreshAptSources()
   ],
-  maintenance: [current => settingsRefreshMaintenance(current), current => settingsRefreshVersions(current)],
+  maintenance: [current => settingsRefreshMaintenance(current), current => settingsRefreshVersions(current), current => settingsRefreshScrub(current)],
   about: [
     current => settingsAdmin() ? settingsRefreshConnect(current) : null,
     () => $("#settings-content-about") ? settingsMcpTokensRefresh() : null,
@@ -2031,6 +2031,7 @@ function settingsGreetName() {
 function settingsMaintenanceShell() {
   return settingsHTML`<section class="card"><h3>音乐数据概况</h3><div id="settings-maintenance-counts" class="settings-count-grid">${settingsNote("解锁管理员后读取维护统计。")}</div></section>
     <section class="card"><h3>${icon("refresh", 17)} ${settingsT("版本迭代体检")}</h3><p>${settingsT("汇总服务端、发布渠道、终端与安卓安装包的已知版本状态；这里只读本地记录，点「立即检查」才会查询发布源一次。")}</p><div id="settings-versions-body">${settingsNote("解锁管理员后读取版本体检。")}</div><div id="settings-versions-error" role="status" aria-live="polite"></div></section>
+    <section class="card"><h3>${icon("trash", 17)} ${settingsT("升级残留清理")}</h3><p>${settingsT("清点升级管线留下的暂存包、渠道缓存残片与无人指向的旧安装包；只查白名单目录，曲库、挂载与凭据不在范围内。")}</p><div id="settings-scrub-body">${settingsNote("解锁管理员后读取清理预览。")}</div><div id="settings-scrub-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("grid", 17)} ${settingsT("封面管理")}</h3><p>${settingsT("封面记录与图片都存在服务端；这里读用量、补全封面并清理，原音频不受影响。")}</p><div id="settings-covers-body">${settingsNote("解锁管理员后读取封面统计。")}</div><div id="settings-cover-fill-body">${settingsNote("解锁管理员后读取封面补全状态。")}</div><div id="settings-cover-fill-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("listView", 17)} ${settingsT("歌词管理")}</h3><p>${settingsT("歌词按曲目缓存在服务端；终端播放时按需在线拉取，这里只读统计与清理。")}</p><div id="settings-lyrics-body">${settingsNote("解锁管理员后读取歌词统计。")}</div><div id="settings-lyrics-error" role="status" aria-live="polite"></div></section>
     <section class="card"><h3>${icon("edit", 17)} ${settingsT("曲库信息修复")}</h3><p>两种修复都只改写曲库记录，不动原音频；先预览，确认后才写曲库。</p><div class="settings-maintenance-row"><div><strong>${settingsT("补齐缺失标签")}</strong><p>${settingsT("读取每个候选文件的标签，按标签与目录规则填空，并重新合并这些曲目的专辑卡片。")}</p></div><span class="acts">${settingsButton("metadata-preview", "只读预览", { admin: true, task: "metadata-preview", icon: "eye", busyLabel: "正在预览…" })}${settingsButton("metadata-apply", "按预览补齐…", { domId: "metadata-apply", admin: true, task: "metadata-apply", className: "danger sm", busyLabel: "正在补齐…", blocked: true })}</span></div><div id="metadata-organization-note" class="settings-small" role="status" aria-live="polite"></div><div class="settings-maintenance-row"><div><strong>${settingsT("修复乱码标签")}</strong><p>${settingsT("只依据文件名和上级目录改写损坏字段；不读音频、不改曲目 ID。")}</p></div><span class="acts">${settingsButton("text-repair-preview", "预览乱码修复", { icon: "eye", task: "text-repair-preview", busyLabel: "正在预览…" })}${settingsButton("text-repair-apply", "修复乱码标签…", { admin: true, task: "text-repair-apply", className: "danger sm", busyLabel: "正在修复…" })}</span></div><div id="text-repair-note" class="settings-small" role="status"></div></section>
@@ -2047,6 +2048,7 @@ async function settingsRefreshMaintenance(current) {
     settingsPaintMetadataOrganization();
     settingsSyncCoverFillPoll();
     SETTINGS.versions = null; SETTINGS.versionsError = ""; settingsPaintVersions();
+    SETTINGS.scrub = null; SETTINGS.scrubError = ""; SETTINGS.scrubPicked.clear(); settingsPaintScrub();
     return;
   }
   // Paint the last known stats instantly; the fresh fetch replaces them in
@@ -2213,6 +2215,91 @@ async function settingsVersionsCheck() {
     SETTINGS.busy.delete(SETTINGS_VERSIONS_TASK); settingsApplyAccess(); settingsPaintVersions();
   }
 }
+// --- 升级残留清理 ---
+// 清单式呈现：服务端只报白名单目录里的候选数量与字节，每一项默认不勾；
+// 不可用的行带着机读原因降级展示，绝不因一项失败让整卡报错。
+const SETTINGS_SCRUB_PREVIEW_TASK = "settings-scrub-preview";
+const SETTINGS_SCRUB_TASK = "settings-scrub-run";
+const SCRUB_ITEM_LABELS = { stage: "升级暂存目录", "feed-cache": "发布渠道缓存", "dist-packages": "下载库安装包" };
+const SCRUB_REASON_NOTES = {
+  not_configured: "该目录尚未启用，无需清理。",
+  unwritable: "目录当前不可写（可能归属 root 或其他服务），这里无法删除。",
+  upgrade_in_progress: "服务端自升级正在进行中，暂存目录本轮跳过。",
+  feed_unreachable: "发布渠道暂不可达，为避免误删仍在分发的包，此项本轮停用。"
+};
+async function settingsRefreshScrub(current) {
+  if (!settingsAdmin()) { SETTINGS.scrub = null; SETTINGS.scrubError = ""; SETTINGS.scrubPicked.clear(); settingsPaintScrub(); return; }
+  try {
+    const preview = await api("GET", "/settings/maintenance/scrub-preview");
+    if (current && !current()) return;
+    SETTINGS.scrub = preview || null; SETTINGS.scrubError = "";
+  } catch (e) {
+    if (current && !current()) return;
+    SETTINGS.scrub = null;
+    // 会话过期交给统一的会话复查；其余失败只在卡内留一句可重试的说明。
+    SETTINGS.scrubError = e && e.status === 401 ? "" : String((e && e.message) || settingsT("无法读取清理预览。"));
+  }
+  // 清单变了，沿用旧勾选等于让用户对着没见过的字节签字：令牌作废，勾选同步清空。
+  SETTINGS.scrubPicked.clear();
+  settingsPaintScrub();
+}
+function settingsPaintScrub() {
+  const el = $("#settings-scrub-body"); if (!el) return;
+  if (!settingsAdmin()) { el.innerHTML = settingsNote("解锁管理员后读取清理预览。"); return; }
+  if (SETTINGS.busy.has(SETTINGS_SCRUB_PREVIEW_TASK)) { el.innerHTML = settingsNote("正在清点升级残留…"); return; }
+  const p = SETTINGS.scrub;
+  if (!p) { el.innerHTML = SETTINGS.scrubError ? settingsNote(SETTINGS.scrubError, "err") : settingsNote("正在清点升级残留…"); return; }
+  const items = p.items || [];
+  const rows = items.map(it => {
+    const label = settingsT(SCRUB_ITEM_LABELS[it.id] || it.id);
+    const meta = it.count ? settingsT("{count} 项 · {size}", { count: settingsNumber(it.count), size: settingsVolumeSize(it.bytes) }) : settingsT("没有发现可清理的残留。");
+    const note = it.deletable ? "" : settingsT(SCRUB_REASON_NOTES[it.reason] || "本项当前不可用。");
+    return settingsHTML`<div class="settings-maintenance-row"><label class="settings-dup-pick"><input type="checkbox" data-id="${esc(it.id)}" data-change="settings-scrub-pick"${it.deletable ? "" : " disabled"}${SETTINGS.scrubPicked.has(it.id) ? " checked" : ""}><span></span></label><div><strong>${esc(label)}</strong><p>${esc(meta)}${note ? " " + esc(note) : ""}</p></div></div>`;
+  }).join("");
+  const picked = items.filter(it => SETTINGS.scrubPicked.has(it.id));
+  const bytes = picked.reduce((sum, it) => sum + Number(it.bytes || 0), 0);
+  el.innerHTML = settingsHTML`${rows}${settingsNote("只清点升级白名单目录；曲库、挂载、凭据与音频文件不在范围内。")}
+    <div class="settings-maintenance-row"><div><strong>${esc(settingsT("执行清理"))}</strong><p>${esc(settingsT("删除后不可恢复；清单在预览之后有变化时，服务端会拒绝按旧预览执行。已选 {count} 项，约 {size}。", { count: settingsNumber(picked.length), size: settingsVolumeSize(bytes) }))}</p></div><span class="acts">${settingsButton("settings-scrub-preview", "重新预览", { admin: true, task: SETTINGS_SCRUB_PREVIEW_TASK, icon: "refresh", busyLabel: "正在清点…" })}${settingsButton("settings-scrub-run", "清理所选…", { admin: true, task: SETTINGS_SCRUB_TASK, className: "danger sm", busyLabel: "正在清理…" })}</span></div>`;
+}
+function settingsScrubToggle(el) {
+  const id = el.dataset.id;
+  const it = ((SETTINGS.scrub && SETTINGS.scrub.items) || []).find(x => x.id === id);
+  if (!it || !it.deletable) return;
+  if (el.checked) SETTINGS.scrubPicked.add(id); else SETTINGS.scrubPicked.delete(id);
+  settingsPaintScrub();
+}
+async function settingsScrubRun() {
+  if (!settingsRequireAdmin() || SETTINGS.busy.has(SETTINGS_SCRUB_TASK)) return;
+  const preview = SETTINGS.scrub;
+  const items = ((preview && preview.items) || []).filter(it => SETTINGS.scrubPicked.has(it.id));
+  if (!preview || !items.length) { settingsToast(settingsT("先勾选至少一个清理项。"), "warn"); return; }
+  const names = items.map(it => settingsT(SCRUB_ITEM_LABELS[it.id] || it.id)).join("、");
+  const bytes = items.reduce((sum, it) => sum + Number(it.bytes || 0), 0);
+  const ok = await confirmDlg({
+    title: settingsT("清理升级残留？"),
+    message: settingsT("将删除：{names}（约 {size}）。只动升级白名单目录，曲库与原音频不受影响；删除后不可恢复。", { names, size: settingsVolumeSize(bytes) }),
+    okText: settingsT("确认清理"),
+    danger: true
+  });
+  if (!ok) return;
+  SETTINGS.busy.add(SETTINGS_SCRUB_TASK); settingsApplyAccess(); settingsPaintScrub();
+  settingsError("settings-scrub-error", "");
+  try {
+    const report = await api("POST", "/settings/maintenance/scrub", {
+      confirm: "SCRUB", preview_token: preview.preview_token, items: items.map(it => it.id)
+    });
+    const done = ((report && report.items) || []).filter(o => o.deleted > 0);
+    settingsToast(done.length
+      ? settingsT("已清理 {count} 个残留，释放 {size}。", { count: settingsNumber(done.reduce((n, o) => n + o.deleted, 0)), size: settingsVolumeSize((report && report.freed_bytes) || 0) })
+      : settingsT("目录没有变化，可能刚被其他流程整理过。"), "ok");
+    await settingsRefreshScrub(() => true);
+  } catch (e) {
+    await settingsFailure(e, "settings-scrub-error", settingsT("清理未完成，请重新预览核实。"));
+  } finally {
+    SETTINGS.busy.delete(SETTINGS_SCRUB_TASK); settingsApplyAccess(); settingsPaintScrub();
+  }
+}
+
 // --- 歌词缓存清理 ---
 // A lyric row is a cache: deleting one costs a re-read or a request to the provider on the next
 // listen, and nothing else. The card therefore previews first and shows the exact row count in the
@@ -2578,7 +2665,7 @@ function settingsLanguageChanged() {
       if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
-      settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll(); settingsPaintVersions();
+      settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll(); settingsPaintVersions(); settingsPaintScrub();
     } else if (id === "folders") {
       const editor = $("#settings-folder-editor [data-settings-form='settings-mount-save']")?.dataset.id;
       const countNote = $("#settings-count-note");
@@ -2676,6 +2763,8 @@ Object.assign(ACT, {
   "settings-cover-fill-reset": () => settingsCoverFillReset(),
   "settings-lyrics-clear": ds => settingsLyricsClear(ds.kind),
   "settings-versions-check": () => settingsVersionsCheck(),
+  "settings-scrub-preview": () => settingsRefreshScrub(() => true),
+  "settings-scrub-run": () => settingsScrubRun(),
   "settings-goto-about": () => settingsAnchorsJump("about"),
   "settings-goto-packages": () => settingsAnchorsJump("packages"),
   "metadata-preview": () => settingsMetadataPreview(),
@@ -2694,6 +2783,7 @@ Object.assign(CHG, {
   "settings-restore-file": el => settingsRestoreFileChanged(el),
   "settings-mount-scan": el => settingsScanSync(el.dataset.id),
   "settings-dup-pick": el => settingsDupToggle(el.dataset.idx),
+  "settings-scrub-pick": el => settingsScrubToggle(el),
   "settings-dav-provider": el => settingsDavProvider(el.value),
 });
 function settingsCaptureAccess(event) {

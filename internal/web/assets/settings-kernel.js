@@ -65,6 +65,7 @@ const SETTINGS = {
   discoveries: null, ignoredOpen: false,
   maintenance: null, metadataPreview: null, metadataSeq: 0, albumRegroupPreview: null, albumRegroupSeq: 0, observer: null, pendingJump: "", eq: null, mcpConfig: "",
   versions: null, versionsError: "",
+  scrub: null, scrubError: "", scrubPicked: new Set(),
   dupReview: null, dupRows: [], dupPicked: new Set(), dupSeq: 0, dupGroups: [], dupDone: [], dupUndo: [], dupPageGids: [], dupPagePending: 1, dupPageDone: 1, dupTab: "pending",
   loaded: new Set(), aptSources: null
 };
