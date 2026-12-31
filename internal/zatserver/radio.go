@@ -168,6 +168,11 @@ type radioAnchor struct {
 	Album    string `json:"album,omitempty"`
 	Genres   string `json:"genres,omitempty"`
 	DurMS    int    `json:"dur_ms,omitempty"`
+	// Campaigns are the 企划 keys the seed's own folder path carries. They come from the same
+	// dictionary the scan stores, read straight off the path here so starting a radio on a track
+	// needs no extra query, and they are the second axis: a seed with no genre at all can still
+	// say it is a 发烧 recording.
+	Campaigns []string `json:"campaigns,omitempty"`
 }
 
 func (a radioAnchor) genreSet() map[string]bool {
@@ -297,6 +302,7 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 			Genres:   t.Genre,
 			DurMS:    t.DurationMS,
 		}
+		sess.Anchor.Campaigns = library.MatchCampaignsFor(t.RelPath)
 	}
 	s.radio.mu.Lock()
 	s.radio.load(s)
@@ -607,7 +613,8 @@ func (s *Server) commitRadioPicks(deviceKey string, sess *RadioSession, picked [
 	// batch leans on something coherent instead of an unbounded genre cloud.
 	if reseed && sess.AnchorID == "" && sess.Anchor.Artist == "" {
 		sess.AnchorID = picked[0].ID
-		sess.Anchor = radioAnchor{SourceID: picked[0].SourceID, Artist: picked[0].Artist, Album: picked[0].Album, Genres: picked[0].Genres, DurMS: picked[0].DurationMS}
+		sess.Anchor = radioAnchor{SourceID: picked[0].SourceID, Artist: picked[0].Artist, Album: picked[0].Album,
+			Genres: picked[0].Genres, DurMS: picked[0].DurationMS, Campaigns: picked[0].Campaigns}
 	}
 	if err := s.radio.persist(s); err != nil {
 		slog.Warn("radio state persist failed", "err", err)
@@ -632,6 +639,7 @@ type radioPick struct {
 	Genres     string
 	SourceID   string
 	DurationMS int
+	Campaigns  []string
 	Weight     float64
 	Fresh      bool
 	Score      int
@@ -660,7 +668,8 @@ func radioScoreAll(cands []library.RadioCandidate, sess *RadioSession, queued []
 			why = radioAddToken(why, radioTokenCooling)
 		}
 		out = append(out, radioPick{
-			ID: c.ID, Artist: c.Artist, Album: c.Album, Genres: c.Genre, SourceID: c.SourceID, DurationMS: c.DurationMS,
+			ID: c.ID, Artist: c.Artist, Album: c.Album, Genres: c.Genre, SourceID: c.SourceID,
+			DurationMS: c.DurationMS, Campaigns: c.Campaigns,
 			Weight: weight, Fresh: fresh, Score: score, Reason: why,
 		})
 	}
@@ -692,6 +701,15 @@ const (
 	// sits in.
 	radioTokenHintArtist = "hint_artist"
 	radioTokenHintNear   = "hint_near"
+	// Campaign credits name which 企划 the two rows share, and that is the checkable kind of
+	// claim: the word sits in the folder the file lives in, so the listener can open it. One
+	// token per dictionary key keeps the set closed — the console owns the wording in three
+	// languages, so renaming a chip never touches a stored row.
+	radioTokenPlanTest     = "plan_test_pressing"
+	radioTokenPlanLive     = "plan_live"
+	radioTokenPlanAudio    = "plan_audiophile"
+	radioTokenPlanInstr    = "plan_instrumental"
+	radioTokenPlanRemaster = "plan_remaster"
 )
 
 const (
@@ -702,6 +720,45 @@ const (
 	// and stays silent, which is what §14.5 asks of a guess that is not decisive.
 	radioHintWeak = 2
 )
+
+const (
+	// radioCampaignCredit is a shared 企划: the same kind of release. It is a fact about the two
+	// rows rather than an inference about neighbours — that is why it is not tiered like a hint —
+	// but it says how a disc was made, not what the listener is in the mood for, so it sits below
+	// the artist link (5) and beside a completion signal (4).
+	radioCampaignCredit = 4
+)
+
+// radioSharedCampaign returns the first campaign key both rows carry, in the seed's order. Two
+// slices of at most two keys, so this stays a scan rather than a set built per candidate.
+func radioSharedCampaign(cams []string, anchor []string) string {
+	for _, a := range anchor {
+		for _, c := range cams {
+			if a == c {
+				return a
+			}
+		}
+	}
+	return ""
+}
+
+// radioCampaignToken maps a dictionary key onto its reason token. An unknown key credits nothing:
+// the console drops a token it has no wording for, and a chip with no text reads as a bug.
+func radioCampaignToken(key string) string {
+	switch key {
+	case library.CampaignTestPressing:
+		return radioTokenPlanTest
+	case library.CampaignLive:
+		return radioTokenPlanLive
+	case library.CampaignAudiophile:
+		return radioTokenPlanAudio
+	case library.CampaignInstrumental:
+		return radioTokenPlanInstr
+	case library.CampaignRemaster:
+		return radioTokenPlanRemaster
+	}
+	return ""
+}
 
 // radioScore is the explainable integer half of the ranking: shared genre, artist,
 // favourite and freshness bonuses against an album penalty, plus a completion signal only
@@ -738,6 +795,9 @@ func radioScore(c library.RadioCandidate, sess *RadioSession, anchor map[string]
 	}
 	if sess.Anchor.Artist != "" && radioSameName(c.Artist, sess.Anchor.Artist) {
 		mark(5, radioTokenArtist)
+	}
+	if tok := radioCampaignToken(radioSharedCampaign(c.Campaigns, sess.Anchor.Campaigns)); tok != "" {
+		mark(radioCampaignCredit, tok)
 	}
 	if c.PlaysWindow >= 2 {
 		// One sample is not a rate. muse averages the whole history; in a home library a

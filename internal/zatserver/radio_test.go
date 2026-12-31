@@ -420,6 +420,63 @@ func mustScore(c library.RadioCandidate, sess *RadioSession) int {
 	return score
 }
 
+// A campaign is the second axis of §14.5-1: the word is in the folder, so the credit is not
+// tiered the way a borrowed label is, it is named, and it also applies to a row that already
+// carries a genre. An unknown stored key stays silent — the console has no wording for it.
+func TestRadioScoreCreditsSharedCampaign(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{Artist: "Chet Baker", Campaigns: []string{library.CampaignAudiophile}})
+	anchor := sess.Anchor.genreSet()
+	bare := library.RadioCandidate{ID: "c0", Artist: "Someone Else", PlayCount: 1,
+		LastPlayed: time.Now().Add(-200 * 24 * time.Hour).Unix()}
+	bareScore, _, bareWhy := radioScore(bare, sess, anchor)
+
+	shared := bare
+	shared.ID = "c1"
+	shared.Campaigns = []string{library.CampaignAudiophile}
+	score, _, why := radioScore(shared, sess, anchor)
+	if score-bareScore != radioCampaignCredit {
+		t.Fatalf("shared campaign moved the score by %d, want %d", score-bareScore, radioCampaignCredit)
+	}
+	if !strings.Contains(why, radioTokenPlanAudio) {
+		t.Fatalf("a shared campaign is checkable copy, so it may be named: %q", why)
+	}
+
+	// Orthogonal axes: a tagged row keeps its genre credit and adds the campaign one, where a
+	// hint is only ever borrowed when the row's own labels earn nothing.
+	both := shared
+	both.ID = "c2"
+	both.Genre = "Jazz"
+	tagged := radioSessionFor(radioAnchor{Artist: "Chet Baker", Genres: "Jazz",
+		Campaigns: []string{library.CampaignAudiophile}})
+	tagScore, _, tagWhy := radioScore(both, tagged, tagged.Anchor.genreSet())
+	bareTagged := both
+	bareTagged.Campaigns = nil
+	bareScore2, _, _ := radioScore(bareTagged, tagged, tagged.Anchor.genreSet())
+	if tagScore-bareScore2 != radioCampaignCredit {
+		t.Fatalf("a tagged row should stack the campaign credit, got %d over %d", tagScore, bareScore2)
+	}
+	if !strings.Contains(tagWhy, radioTokenGenre) || !strings.Contains(tagWhy, radioTokenPlanAudio) {
+		t.Fatalf("both credits belong in the sentence: %q", tagWhy)
+	}
+
+	// A different campaign is not a reason, and neither is one the dictionary no longer knows.
+	other := bare
+	other.ID = "c3"
+	other.Campaigns = []string{library.CampaignLive}
+	otherScore, _, otherWhy := radioScore(other, sess, anchor)
+	if otherScore != bareScore || otherWhy != bareWhy {
+		t.Fatalf("an unrelated campaign must move nothing: %d/%q vs %d/%q", otherScore, otherWhy, bareScore, bareWhy)
+	}
+	stale := radioSessionFor(radioAnchor{Artist: "Chet Baker", Campaigns: []string{"retired_series"}})
+	staleCand := bare
+	staleCand.ID = "c4"
+	staleCand.Campaigns = []string{"retired_series"}
+	staleScore, _, staleWhy := radioScore(staleCand, stale, stale.Anchor.genreSet())
+	if staleScore != bareScore || staleWhy != bareWhy {
+		t.Fatalf("a key with no token must stay silent: %d %q vs %d %q", staleScore, staleWhy, bareScore, bareWhy)
+	}
+}
+
 // A face that fell back to derived labels stops one step short of that ladder (§14.5): the
 // album gap still gives way, so the limit narrows the ladder rather than shutting the face
 // off, but an artist inside the spacing window is not served again even when that leaves the

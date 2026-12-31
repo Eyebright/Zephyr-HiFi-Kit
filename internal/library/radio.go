@@ -55,6 +55,10 @@ type RadioCandidate struct {
 	// for every row that has a real genre, and for rows the neighbors cannot speak for. A
 	// scorer may use them; a disclosure has to name their source, never the genre.
 	Hints []GenreHint `json:"hints,omitempty"`
+	// Campaigns are the 企划 labels the row's own folder path carries (see campaignRules). Unlike
+	// Hints they say nothing about genre and they mark tagged rows too, so a scorer credits them
+	// on their own axis and the disclosure says 同企划 rather than naming a style.
+	Campaigns []string `json:"campaigns,omitempty"`
 }
 
 // RadioScope narrows the pool. Empty fields are unrestricted; the fields that are
@@ -93,7 +97,9 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 		COALESCE(p.last_at,0),COALESCE(p.cnt_recent,0),COALESCE(p.cnt_window,0),COALESCE(p.measured,0),
 		COALESCE(t.last_radio_pick_at,0),t.source_id,
 		(SELECT COALESCE(json_group_array(json_object('genre',genre,'weight',weight,'source',source)),'[]')
-			FROM (SELECT genre,weight,source FROM track_genre_hint WHERE track_id=t.id ORDER BY weight DESC,genre))
+			FROM (SELECT genre,weight,source FROM track_genre_hint WHERE track_id=t.id ORDER BY weight DESC,genre)),
+		(SELECT COALESCE(json_group_array(campaign),'[]')
+			FROM (SELECT campaign FROM track_campaign WHERE track_id=t.id ORDER BY campaign))
 	FROM tracks t
 	LEFT JOIN (
 		SELECT track_id,MAX(started_at) AS last_at,
@@ -150,10 +156,10 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 	for rows.Next() {
 		var c RadioCandidate
 		var fav, dur int
-		var hintJSON string
+		var hintJSON, campaignJSON string
 		if err := rows.Scan(&c.ID, &c.Artist, &c.Album, &c.Genre, &dur, &c.PlayCount, &c.AddedAt,
 			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked, &c.SourceID,
-			&hintJSON); err != nil {
+			&hintJSON, &campaignJSON); err != nil {
 			return nil, err
 		}
 		c.DurationMS, c.Favorited = dur, fav == 1
@@ -163,6 +169,11 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 			}
 			for i := range c.Hints {
 				c.Hints[i].TrackID = c.ID
+			}
+		}
+		if campaignJSON != "" && campaignJSON != "[]" {
+			if err := json.Unmarshal([]byte(campaignJSON), &c.Campaigns); err != nil {
+				return nil, err
 			}
 		}
 		out = append(out, c)
