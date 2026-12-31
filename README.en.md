@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.24 · Release tag `v1.24`**
+**和风HiFi音乐播放套件 · Version 1.25 · Release tag `v1.25`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,19 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.24
+## What is new in 1.25
+
+1.25 turns "just press shuffle" into something that actually keeps playing: the library runs its own station, every pick explains itself, and both preferences move into settings and retune the live session — plus an old hole in random sampling that affected the whole library:
+
+- Shuffle-radio arrives: `radio/start`, `radio/status` and `radio/stop` on the play scope, backed by a selection core that computes explainable score terms before turning them into weights (floored at 0.1, because an unfloored cooling turns into a hard exclusion) and draws without replacement. Per-artist batch quota with a hard cross-batch gap, an album spacing window, a new-music quota carried over between batches and multiplicative cooling for recently heard tracks all apply; when constraints clash they surrender in a fixed order, and the scope (source / artist / album / genre) is never relaxed. The candidate pool reuses the random-browse shuffle key and takes the first 1,200 rows, so one seed reproduces one pool, and the tracks table gains a single `last_radio_pick_at` column instead of a new table.
+- Every pick says why: each queue row trails its artist–album subtitle with a closed-set reason token (genre / never heard / same artist / campaign …). Stalls are split into exhausted pool, read failure and full queue — only the first earns a "back to the whole library" pointer in the live line beside the switch, and a pass that quietly widened past the genre scope says so — while a slice that runs dry is re-cut with a fresh seed, so a session is no longer capped by the pool.
+- Both preferences live in settings and take effect immediately: scope and novelty move from the queue panel to Settings → Admin & preferences, stored in the browser. `radio/settings` retunes the running session instead of restarting it (a restart would wipe the runway counter and reason table), the client sends only the axis name, and a terminal temporarily missing from the device list is retuned through the node id its own session carries.
+- Genres are reconciled first, and untagged tracks still get airtime: 262 raw genre values collapse into 135 logical ones, with the browse panel and filters, the radio pool and its narrowing and similar-album recommendations all reading that one key, and the "same genre" rung matching membership instead of a substring. A purely derived genre hint inherits dominant corroborating evidence; in radio, side B is only reached once side A runs dry, corroboration scores half and never poses as a genre, and the campaign axis runs on an explicit word list plus a `track_campaign` table.
+- An old sampling bug is fixed: the `library_shuffle` sort key was missing its murmur3 finalisation, so with shared id prefixes "take the smallest N" really took an adjacent block — the first 200 of 1,000 same-prefix ids covered 8 of 40 artists and now covers 39–40. The random browse page and random draws use the same key and benefit too.
+- Interface and website: the connection status chip moves from the top-right corner into the sidebar footer, the contact line collapses to `©2026 Zephyr.HK` followed by an envelope icon, and on narrow screens it rides along with the drawer pinned to its lower edge. The landing page is rebuilt with a standalone download centre (13 items with real byte sizes and SHA256 checksums), four scenario cards and a five-dimension comparison table.
+- Regression: the full Go suite passes, all 1,067 front-end guard cases (1,023 console + 44 endpoint-side) pass, and the end-to-end suite is green.
+
+## What is new in 1.24 (past release)
 
 1.24 reconciles "listed in the library" with "actually playable": formats this build has no native decoder for now play through an ffmpeg PCM fallback, the playable flag returns to being a derived value, and the bit-perfect claim stops resting on the terminal's own acknowledgement:
 
