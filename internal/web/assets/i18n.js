@@ -151,6 +151,7 @@ const I18n = (() => {
     searchPlaceholder: ["全局搜索…（按 / 或 Ctrl+K）", "全域搜尋…（按 / 或 Ctrl+K）", "Global search… (press / or Ctrl+K)"],
     search: ["全局搜索", "全域搜尋", "Global search"],
     connection: ["服务器连接状态", "伺服器連線狀態", "Server connection"],
+    contactMail: ["联系邮箱", "聯絡電郵", "Contact email"],
     settings: ["设置", "設置", "Settings"],
     alerts: ["消息中心", "訊息中心", "Messages"],
     operationLog: ["操作日志", "操作記錄", "Activity"],

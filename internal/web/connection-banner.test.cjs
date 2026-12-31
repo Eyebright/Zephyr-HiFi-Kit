@@ -318,9 +318,15 @@ test("the banner element and the CSS hand-off rules are wired", () => {
   assert.match(style, /#conn-banner \{ position: sticky;/);
   assert.match(style, /#conn-banner\.down \{/);
   assert.match(style, /#conn-banner\.ok \{/);
-  // P0-6: the phone topbar hides #conn-text, but the down state forces it back.
+  // P0-6 的旧形是"窄屏顶栏藏掉 #conn-text，断线时再逼回来"——状态牌已整块搬进侧栏左下角，
+  // 抽屉里那份要永远读得全，所以窄屏既不许藏文案也不许藏签名那截，断线仍由上面的横幅播报。
   const experience = fs.readFileSync(path.join(assets, "experience.css"), "utf8");
-  assert.match(experience, /#conn-text \{ display: none; \}\s*\n\s*body\.conn-down #conn-text \{ display: inline; \}/);
+  assert.match(index, /<div class="side-foot">\s*<div id="conn" class="conn ok"/, "the status chip lives in the sidebar footer");
+  assert.doesNotMatch(/<header class="topbar">[\s\S]*?<\/header>/.exec(index)[0], /id="conn"/, "the topbar no longer carries it");
+  assert.doesNotMatch(style, /#conn(-text|-security)?\s*\{[^}]*display:\s*none/, "no viewport may hide the moved status");
+  assert.doesNotMatch(experience, /#conn(-text|-security)?\s*\{[^}]*display:\s*none/, "no viewport may hide the moved status");
+  assert.match(experience, /#sidebar \.side-foot \{[^}]*position: sticky; bottom: 0;/, "the drawer pins the foot: its nav scrolls, so a status chip at the end of the content would sit below the fold");
+  assert.match(experience, /#sidebar \.side-foot \.conn \{ flex-wrap: wrap;/, "the drawer wraps the long signature line instead of clipping it");
   // The offline shell notice yields to the global banner so both never stack.
   const controller = fs.readFileSync(path.join(assets, "controller.css"), "utf8");
   assert.match(controller, /body\.conn-down #controller-offline \{ display: none; \}/);
