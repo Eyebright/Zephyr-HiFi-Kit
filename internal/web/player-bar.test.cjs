@@ -185,7 +185,7 @@ function harness(t) {
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move)|radio\/(start|stop))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move)|radio\/(start|settings|stop))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
         const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
@@ -222,6 +222,14 @@ function harness(t) {
           for (let i = 0; i < served; i++) rows.push({ track_id: `radio-${i + 1}`, title: `电台 ${i + 1}` });
           h.queues[key] = { ...q, tracks: rows, radio: { active: true, session: { served }, queue_len: rows.length, tail: rows.length - (q.position || 0) - 1 } };
           return { radio: h.queues[key].radio.session, queue: h.queues[key] };
+        }
+        if (action === "radio/settings") {
+          // 与会端同口径：就地编辑会话，收窄字段整表覆盖，已排计数与队列行一概不动。
+          const q = h.queues[key] || {};
+          const sess = ((q.radio || {}).session) || {};
+          sess.scope = { source_id: body.source_id || "", artist: body.artist || "", album: body.album || "", genre: body.genre || "" };
+          sess.novelty = body.novelty;
+          return { radio: sess };
         }
         if (action === "radio/stop") {
           const q = h.queues[key];
@@ -4776,4 +4784,125 @@ test("queue rows name why the radio served them and drop tokens the console does
   assert.ok(html[1].includes(h.run("appT('radioWhyLoose')")), "a known token still translates beside an unknown one");
   assert.ok(!html[1].includes("mystery"), "an unrecognised token never reaches the screen");
   assert.ok(!html[2].includes("q-reason"), "a row without a reason paints exactly as before");
+});
+
+test("电台行带一枚归因徽标，理由全称不靠 hover 才拿得到", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a", reason: "genre|unheard" }, { track_id: "song-b" }],
+    position: 0, radio: { active: true, session: { served: 2 } }
+  };
+  await h.tick();
+  const rows = h.el("ply-qlist").innerHTML.split('<div class="q-row').slice(1);
+  assert.match(rows[0], /class="q-reason"><svg/, "标了理由的行前面挂着电台徽标，一眼看得出是电台续排的");
+  assert.ok(!rows[1].includes("q-reason"), "没有理由的行一个字节都不多");
+});
+
+test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起上屏", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  assert.ok(h.el("ply-radio-cfg"), "队列头在开关旁边挂着这颗面板键");
+  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "1", "电台没开时面板不可点：范围本就从种子曲推导");
+  assert.ok(h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioPanelOffTip')")), "关闭态只说一句能做什么");
+  assert.ok(!h.el("ply-radio-cfg-menu").innerHTML.includes(h.run("appT('radioWhyCurrent')")), "没有会话就不编一份读数");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a", reason: "genre|unheard" }, { track_id: "song-b" }],
+    position: 0,
+    radio: {
+      active: true, tail: 1,
+      session: { served: 7, novelty: 5, scope: { artist: "歌手" }, anchor: { artist: "歌手", album: "专辑", genres: "Electronic;Ambient", source_id: "srv" } }
+    }
+  };
+  await h.tick();
+  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "0", "电台点亮后面板可用");
+  const menu = h.el("ply-radio-cfg-menu").innerHTML;
+  assert.ok(menu.includes(h.run("appT('radioReadout', { served: 7, tail: 1 })")), "已排几首与队列还剩几首落在面板头部");
+  assert.ok(menu.includes(h.run("appT('radioWhyGenre')") + "·" + h.run("appT('radioWhyUnheard')")), "当前曲的理由以全称上屏，触屏不必 hover");
+  const items = [...h.el("ply-radio-cfg-menu").querySelectorAll("[data-scope]")];
+  assert.equal(items.length, 5, "五档范围都在面板里");
+  assert.equal(items.filter(el => el.classList.contains("active")).length, 1, "当前那一档打勾");
+  assert.equal(items.find(el => el.dataset.scope === "artist").classList.contains("active"), true, "勾的是会话正在用的那档");
+  assert.equal([...h.el("ply-radio-cfg-menu").querySelectorAll("[data-n]")].find(el => el.dataset.n === "5").classList.contains("active"), true, "新曲倾向同样只亮一档");
+});
+
+test("范围档位按种子曲的字段给，缺字段就禁用也不写服务端", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a" }], position: 0,
+    radio: { active: true, session: { served: 1, novelty: 5, anchor: { artist: "歌手" } } }
+  };
+  await h.tick();
+  const menu = h.el("ply-radio-cfg-menu");
+  const item = scope => [...menu.querySelectorAll("[data-scope]")].find(el => el.dataset.scope === scope);
+  assert.equal(item("library").disabled, false, "整个曲库永远可退");
+  assert.equal(item("artist").disabled, false, "种子曲有艺人名，这一档就开");
+  for (const scope of ["source", "album", "genre"]) {
+    assert.equal(item(scope).disabled, true, `${scope} 档缺字段即禁用`);
+    assert.ok(item(scope).getAttribute("title").includes(h.run("appT('radioScopeNeedAnchor')")), "禁用理由写在这颗键上");
+  }
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run(`ACT['radio-scope']({ id: '${key}', scope: 'genre' }, null)`);
+  assert.equal(h.calls.filter(c => c.route.endsWith("/radio/settings")).length, 0, "禁用的档位即便被程序按下也不发写");
+  assert.deepEqual(h.actions.at(-1), [h.run("appT('radioScopeNeedAnchor')"), "err"], "当场说清楚为什么没改");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.served"), 1, "会话字段一动不动");
+});
+
+test("电台面板在途写只压可点性不收合，连改两档不必重开", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a" }], position: 0,
+    radio: { active: true, session: { served: 6, novelty: 5, scope: {}, anchor: { artist: "歌手", album: "专辑", genres: "Electronic", source_id: "srv" } } }
+  };
+  await h.tick();
+  const pending = deferred();
+  h.override = (method, route) => route === "/nodes/a/radio/settings" ? pending.promise : undefined;
+  h.el("ply-radio-cfg").open = true;
+  const first = h.run(`ACT['radio-scope']({ id: '${key}', scope: 'album' }, null)`);
+  await flush();
+  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "1", "写途中这颗键不可再点");
+  assert.equal(h.el("ply-radio-cfg").open, true, "但面板不当场合上：改完一档还要接着改第二档");
+  pending.resolve({ radio: { served: 6, novelty: 5, scope: { album: "专辑" }, anchor: h.queues[key].radio.session.anchor } });
+  await first;
+  h.override = null;
+  await h.tick();
+  assert.equal(h.el("ply-radio-cfg").dataset.disabled, "0", "回执落位后重新可点");
+  await h.run(`ACT['radio-novelty']({ id: '${key}', n: 0 }, null)`);
+  assert.deepEqual(h.calls.filter(c => c.route === "/nodes/a/radio/settings").at(-1).body,
+    { device_key: key, novelty: 0, source_id: "", artist: "", album: "专辑", genre: "" }, "第二档带着第一档的结果整表送出");
+});
+
+test("改电台设定就地写 radio/settings，整表带回且失败滚回", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a", reason: "loose" }], position: 0,
+    radio: {
+      active: true, tail: 0,
+      session: { served: 9, novelty: 5, scope: { genre: "Electronic" }, anchor: { artist: "歌手", album: "专辑", genres: "Electronic;Ambient", source_id: "srv" } }
+    }
+  };
+  await h.tick();
+  h.calls.length = 0; h.actions.length = 0;
+  await h.run(`ACT['radio-scope']({ id: '${key}', scope: 'artist' }, null)`);
+  const call = h.calls.find(c => c.route === "/nodes/a/radio/settings");
+  assert.ok(call, "改范围走的是就地编辑，不是关掉再开");
+  assert.deepEqual(call.body, { device_key: key, novelty: 5, source_id: "", artist: "歌手", album: "", genre: "" }, "收窄字段整套带回，新曲倾向原样不动");
+  assert.equal(h.calls.filter(c => c.route.endsWith("/radio/stop")).length, 0, "retune 不关电台");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.served"), 9, "已排计数不因改设定而清零");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.scope.genre"), "", "整表覆盖后旧范围不残留");
+  assert.equal(h.actions.at(-1)[1], "ok");
+  h.override = (method, route) => {
+    if (route !== "/nodes/a/radio/settings") return undefined;
+    throw new Error("没有正在运行的电台会话");
+  };
+  await h.run(`ACT['radio-novelty']({ id: '${key}', n: 10 }, null)`);
+  h.override = null;
+  assert.deepEqual(h.calls.filter(c => c.route === "/nodes/a/radio/settings").at(-1).body,
+    { device_key: key, novelty: 10, source_id: "", artist: "歌手", album: "", genre: "" }, "只动旋钮也把当前范围带回，否则服务端读成没收窄");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.novelty"), 5, "写失败把旋钮滚回原位");
+  assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.session.scope.artist"), "歌手", "已生效的范围不受牵连");
+  assert.deepEqual(h.actions.at(-1), ["没有正在运行的电台会话", "err"], "服务端那句中文原文就是提示");
 });

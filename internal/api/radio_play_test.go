@@ -498,6 +498,19 @@ func TestRadioSettingsRetuneInPlace(t *testing.T) {
 	if labelledAfter != labelledBefore {
 		t.Fatalf("the retune dropped disclosures: %d -> %d", labelledBefore, labelledAfter)
 	}
+	// The scope fields are a whole replacement, not a patch: a body that only moves the dial
+	// reads as "narrowing dropped". The console resends the live scope for exactly this reason,
+	// and pinning the verb's behaviour is what keeps that contract from drifting silently.
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/settings", map[string]any{"novelty": 3}); s != http.StatusOK {
+		t.Fatalf("dial-only retune: %d %s", s, b)
+	}
+	dialOnly, _, _ := read()
+	if dialOnly.Novelty != 3 || dialOnly.Scope.Artist != "" {
+		t.Fatalf("a dial-only body left the scope standing: %+v", dialOnly)
+	}
+	if dialOnly.Served != before.Served {
+		t.Fatalf("the dial-only retune reset the served count: %d -> %d", before.Served, dialOnly.Served)
+	}
 	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", nil); s != http.StatusOK {
 		t.Fatalf("stop: %d %s", s, b)
 	}

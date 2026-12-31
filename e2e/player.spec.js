@@ -68,7 +68,7 @@ async function mockHardware(page, node) {
     const view = { ...st.queue, tracks: rows };
     if (!st.radio) return view;
     // last_error 与真服务端同形：候选见底时会话带中文原句，前端只据此转停顿态、不把原句上屏。
-    return { ...view, radio: { active: true, session: { served: st.radio.served, ...(st.radio.error ? { last_error: st.radio.error } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
+    return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
   };
   const install = (st, index) => {
     const track = st.queue.tracks[index];
@@ -190,9 +190,20 @@ async function mockHardware(page, node) {
     if (req.method() === 'POST' && action.endsWith('/clear')) return route.fulfill({ json: {} });
     // 随意听：开 = 挂上会话并按跑道补队列，关 = 会话没了指纹但行留着。
     if (action === 'radio/start') {
-      st.radio = { served: 0, seq: 0 };
+      // 锚点与真服务端同形：会话记下种子曲的艺人/专辑/流派/源，控制台的收窄档位从它推导。
+      const seedRow = TRACK_POOL.find(r => r.track_id === body.track_id) || TRACK_POOL[0];
+      st.radio = {
+        served: 0, seq: 0, novelty: 5, scope: {},
+        anchor: { artist: seedRow.artist || '', album: seedRow.album || '', genres: 'Classical;Ambient', source_id: 'local' }
+      };
       radioTopUp(st);
       return route.fulfill({ json: { radio: st.radio, queue: queueView(st) } });
+    }
+    if (action === 'radio/settings') {
+      // 与会端同口径：整表覆盖收窄字段与新曲倾向，就地编辑会话，已排计数与队列行一概不动。
+      st.radio.novelty = Number(body.novelty);
+      st.radio.scope = { source_id: body.source_id || '', artist: body.artist || '', album: body.album || '', genre: body.genre || '' };
+      return route.fulfill({ json: { radio: st.radio } });
     }
     if (action === 'radio/stop') {
       st.radio = null;
@@ -1195,6 +1206,56 @@ test('候选见底补不上曲目时开关转停顿态，服务端的中文原�
   await expect(sw).toHaveClass(/stale/);
   expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioStalledTip')));
   await expect(page.locator('body')).not.toContainText('候选池', '服务端中文原句不进界面，只换本词条的提示');
+});
+
+test('电台面板把跑道读数与理由全称搬上屏幕，改设定就地写 radio/settings 且整表带回', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  // 触屏口径：没有 hover，开关的说明与理由全称只能靠这块面板上屏，所以按窄屏量。
+  await page.setViewportSize({ width: 390, height: 780 });
+  const sw = page.locator('#ply-radio-toggle');
+  await sw.scrollIntoViewIfNeeded();
+  await sw.click();
+  await expect(sw).toHaveClass(/active/);
+  const panel = page.locator('#ply-radio-cfg');
+  await expect(panel).toHaveAttribute('data-disabled', '0');
+  await panel.locator('summary').click();
+  const menu = page.locator('#ply-radio-cfg-menu');
+  const words = await page.evaluate(() => ({
+    readout: appT('radioReadout', { served: 5, tail: 5 }), manual: appT('radioWhyManual'),
+    why: appT('radioWhyGenre') + '·' + appT('radioWhyFav'), artist: appT('radioScopeArtist'),
+  }));
+  await expect(menu, '跑道读数在面板头部').toContainText(words.readout);
+  await expect(menu, '正在播的是自己排的行，面板不编理由').toContainText(words.manual);
+  const anchorArtist = await page.evaluate(k => ((((S.nodeQueue[k] || {}).radio || {}).session || {}).anchor || {}).artist, key);
+  expect(anchorArtist, '收窄档位从服务端的种子曲推导').toBe('Vela Ensemble');
+  await expect(menu.locator('[data-scope="library"]')).toHaveClass(/active/);
+
+  const scoped = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await menu.locator('[data-scope="artist"]').click();
+  expect((await scoped).postDataJSON())
+    .toEqual({ device_key: key, novelty: 5, source_id: '', artist: anchorArtist, album: '', genre: '' });
+  await expect(menu.locator('[data-scope="artist"]')).toHaveClass(/active/);
+  await expect(menu.locator('[data-scope="library"]')).not.toHaveClass(/active/);
+
+  // 步进一档：当前曲换成电台排入的行。点控制台别的键会按 .pop 的共用口径收上面板，重开就是。
+  const stepped = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/queue/next'));
+  await page.locator('#ply-next').click();
+  await stepped;
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).tracks || [])[1] || {}).reason, key)).toBe('genre|fav');
+  await expect(panel, '点队列里的别的键时面板按 .pop 的共用口径收起').not.toHaveAttribute('open');
+  await panel.locator('summary').click();
+  await expect(menu, '当前曲的理由不再只有 hover 才有').toContainText(words.why);
+
+  const dialed = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await menu.locator('[data-n="10"]').click();
+  expect((await dialed).postDataJSON())
+    .toEqual({ device_key: key, novelty: 10, source_id: '', artist: anchorArtist, album: '', genre: '' }, '只动旋钮也把当前范围整表带回');
+  expect(await page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).scope.artist, key)).toBe(anchorArtist);
+  expect(await page.evaluate(() => [...document.querySelectorAll('#ply-radio-cfg [data-scope]')].filter(el => el.disabled).length),
+    '种子曲四项字段齐备，没有一档该禁用').toBe(0);
+  await expect.poll(() => page.evaluate(k => ((S.nodeQueue[k] || {}).tracks || []).length, key)).toBe(6);
 });
 
 test('窄屏队列操作条多一项随意听靠换行不靠出血，开关与同行操作同形也点得动', async ({ page, request }) => {

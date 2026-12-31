@@ -50,8 +50,10 @@ func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
 }
 
 // setRadioPrefs retunes the running session's narrowing and novelty dial without dropping
-// it, so the entries already served keep their disclosure. It answers with the session
-// alone; the console picks the updated state up from the queue poll it is already running.
+// it, so the entries already served keep their disclosure. The scope fields replace the
+// narrowing wholesale, the way the queue write does: a caller that only moves the novelty dial
+// resends the scope it wants kept. It answers with the session alone; the console picks the
+// updated state up from the queue poll it is already running.
 func (a *API) setRadioPrefs(w http.ResponseWriter, r *http.Request) {
 	if a.zat == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
