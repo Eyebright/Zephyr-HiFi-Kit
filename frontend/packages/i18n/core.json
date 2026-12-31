@@ -87,6 +87,15 @@
     },
     {
       "indent": "    ",
+      "key": "contactMail",
+      "values": [
+        "联系邮箱",
+        "聯絡電郵",
+        "Contact email"
+      ]
+    },
+    {
+      "indent": "    ",
       "key": "settings",
       "values": [
         "设置",

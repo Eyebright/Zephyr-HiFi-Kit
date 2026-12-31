@@ -64,7 +64,10 @@
   body.xp-nav-open #sidebar { transform: translateX(0); visibility: visible; }
   #sidebar .brand { flex: none; }
   #sidebar .brand-meta { display: flex; }
-  #sidebar .side-foot { display: flex; flex-direction: column; margin-top: auto; padding-top: 20px; }
+  #sidebar .side-foot { display: flex; flex-direction: column; margin-top: auto; padding-top: 20px; position: sticky; bottom: 0; background: var(--surface); }
+  /* 抽屉里导航本身要滚（曲库树与播放列表都在里面），状态牌留在内容末尾就永远在折线之下——
+     钉在抽屉下缘，滚动时始终读得到；桌面侧栏本来就在底部，不受影响。 */
+  #sidebar .side-foot .conn { flex-wrap: wrap; row-gap: 2px; }
   #sidebar .nav { flex: none; display: flex; flex-direction: column; overflow: visible; margin-top: 22px; padding-bottom: 20px; }
   #sidebar .nav-item { min-height: 44px; }
   #sidebar .nav-item.active { box-shadow: inset 2px 0 0 var(--amber); }
@@ -79,8 +82,6 @@
   .search-box { min-width: 0; flex: 1; }
   .search-box input { min-width: 0; width: 100%; }
   .xp-top-label { display: none; }
-  #conn-text { display: none; }
-  body.conn-down #conn-text { display: inline; }
   #top-audit { display: none; }
   .xp-onboarding { padding: 16px; }
   .xp-onboarding-head, .xp-profile-prompt { align-items: flex-start; flex-direction: column; }
