@@ -552,3 +552,32 @@ func TestRadioRecordReasonsKeepsTheNewest(t *testing.T) {
 		}
 	}
 }
+
+// R-ROTATE: swapping faces has to be worth a second candidate read, so three things must all
+// hold — the read was truncated (there is a library behind the slice), the slice has too
+// little left to serve, and the last roll is old enough that a dry pool isn't just churn.
+func TestRadioShouldRotateGates(t *testing.T) {
+	now := time.Now().Unix()
+	hold := int64(radioRotateHold.Seconds())
+	cases := []struct {
+		name           string
+		read, eligible int
+		rotatedAt      int64
+		want           bool
+	}{
+		{"读满上限且见底", radioPoolMax, radioRotateEligible - 1, 0, true},
+		{"见底到零也算", radioPoolMax, 0, 0, true},
+		{"还剩一批可选就不换", radioPoolMax, radioRotateEligible, 0, false},
+		{"没读满上限即范围就这么大", radioPoolMax - 1, 0, 0, false},
+		{"刚换过还在冷却里", radioPoolMax, 0, now - hold + 60, false},
+		{"冷却期满再换", radioPoolMax, 0, now - hold, true},
+	}
+	for _, c := range cases {
+		sess := radioSessionFor(radioAnchor{Artist: "Aurora"})
+		sess.RotatedAt = c.rotatedAt
+		if got := radioShouldRotate(c.read, c.eligible, sess, now); got != c.want {
+			t.Fatalf("%s: radioShouldRotate(%d, %d, rotated_at=%d) = %v, want %v",
+				c.name, c.read, c.eligible, c.rotatedAt, got, c.want)
+		}
+	}
+}

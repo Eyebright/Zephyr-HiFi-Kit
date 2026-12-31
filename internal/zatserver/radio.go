@@ -73,7 +73,18 @@ const (
 	// radioCoolMark is how much a row has to be held back before the console says so. A
 	// one percent drag is the curve's tail, not a decision the listener can hear.
 	radioCoolMark = 0.9
+	// radioRotateEligible is how few servable rows may be left in the slice currently in
+	// view before radio re-rolls its seed and reads a different face of the library. One
+	// batch's worth is the point where the next fill starts scraping the bottom.
+	radioRotateEligible = radioBatch
+	// radioRotateHold stops a pool barely larger than the read cap — where a new face buys
+	// nothing — from paying a second candidate read on every single fill.
+	radioRotateHold = 30 * time.Minute
 )
+
+// radioPoolMax mirrors the library's read cap as a seam, so a test can exhaust a slice
+// without a 1,200-row corpus. Production reads the library's own number.
+var radioPoolMax = library.RadioPoolMax
 
 // radioFloat64 is a seam for tests; production uses the global math/rand/v2 source.
 var radioFloat64 = rand.Float64
@@ -119,6 +130,9 @@ type RadioSession struct {
 	Reasons   []radioReason `json:"reasons,omitempty"`
 	LastErr   string        `json:"last_error,omitempty"`
 	LastTopUp int64         `json:"last_top_up,omitempty"`
+	// RotatedAt is when the seed was last re-rolled because the slice it cut had too little
+	// left to serve. Zero means the session is still on the face it started with.
+	RotatedAt int64 `json:"rotated_at,omitempty"`
 }
 
 // radioReason is one served entry's disclosure, kept in serving order so the oldest can
@@ -245,7 +259,7 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	sess := &RadioSession{
 		DeviceKey: target.DeviceKey,
 		NodeID:    target.NodeID,
-		Seed:      fmt.Sprintf("rs_%x", time.Now().UnixNano()),
+		Seed:      radioNewSeed(),
 		Scope:     scope,
 		Novelty:   novelty,
 		Frac:      radioDefaultFrac,
@@ -411,6 +425,40 @@ func (s *Server) RadioStop(nodeID, deviceKey string) (bool, error) {
 	return true, nil
 }
 
+// radioNewSeed names a fresh slice of the candidate pool. The pool is cut by hashing
+// seed+"/"+id, so a new seed lands on a nearly disjoint set of rows rather than nudging the
+// same window.
+func radioNewSeed() string {
+	return fmt.Sprintf("rs_%x", time.Now().UnixNano())
+}
+
+// radioShouldRotate reports whether the slice in view has too little left to keep serving.
+// A read that came back short of the cap proves the pool is exactly what the listener's
+// scope allows, so re-rolling the seed would change nothing and the answer is no — running
+// out of a narrowed pool is a stop, not a slice to swap.
+func radioShouldRotate(read, eligible int, sess *RadioSession, now int64) bool {
+	if read < radioPoolMax || eligible >= radioRotateEligible {
+		return false
+	}
+	return now-sess.RotatedAt >= int64(radioRotateHold.Seconds())
+}
+
+// radioReroll reads the candidate pool under a fresh seed and rescores it. The queued-id
+// exclusion and the anti-cluster tails describe what the listener heard rather than what
+// this seed happened to show, so they carry over untouched. A failed read reports false and
+// leaves the old face in place: serving from a slice that is running dry beats stalling the
+// queue over a read error.
+func (s *Server) radioReroll(sess *RadioSession, scope library.RadioScope, queued []string, now int64) ([]radioPick, bool) {
+	seed := radioNewSeed()
+	cands, err := s.lib.RadioCandidates(seed, scope, radioPoolMax)
+	if err != nil {
+		slog.Warn("radio slice reroll failed", "err", err)
+		return nil, false
+	}
+	sess.Seed, sess.RotatedAt = seed, now
+	return radioScoreAll(cands, sess, queued, now), true
+}
+
 // radioTopUp appends entries until the unplayed tail clears the low-water mark. Both step
 // paths call it, which is what makes sequence mode's end-of-queue stop unreachable while a
 // session is on. With no session it costs one map read, so ordinary playback sees no
@@ -448,16 +496,23 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 	if tail >= radioLowWater {
 		return
 	}
-	cands, err := s.lib.RadioCandidates(sess.Seed, library.RadioScope{
+	scope := library.RadioScope{
 		SourceID: sess.Scope.SourceID, Artist: sess.Scope.Artist,
 		Album: sess.Scope.Album, Genre: sess.Scope.Genre,
-	}, library.RadioPoolMax)
+	}
+	cands, err := s.lib.RadioCandidates(sess.Seed, scope, radioPoolMax)
 	if err != nil {
 		s.markRadioErr(target.DeviceKey, err)
 		return
 	}
 	now := time.Now().Unix()
 	scored := radioScoreAll(cands, sess, row.IDs, now)
+	if radioShouldRotate(len(cands), len(scored), sess, now) {
+		// This face is used up; roll the seed and read a different slice.
+		if fresh, ok := s.radioReroll(sess, scope, row.IDs, now); ok {
+			scored = fresh
+		}
+	}
 	if len(scored) == 0 {
 		s.markRadioErr(target.DeviceKey, errors.New("候选池已空"))
 		return
