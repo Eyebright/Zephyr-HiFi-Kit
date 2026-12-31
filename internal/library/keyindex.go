@@ -205,8 +205,8 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO track_keys(id,sort_title,initial_title,sort_album,initial_album,
-		sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,composer_json)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+		sort_artist,initial_artist,sort_group,initial_group,rel_dir,genre_json,genre_logical_json,composer_json)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 			albums[r.groupArtist+"\x00"+r.album] = true
 			artists[r.groupArtist] = true
 			trackArtists[r.artist] = true
-			for _, g := range splitLibraryValues(r.genre) {
+			for _, g := range logicalGenres(r.genre) {
 				genres[g] = true
 			}
 			for _, c := range splitLibraryValues(r.composer) {
@@ -238,7 +238,7 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 			pinyinKey(r.album), browseInitial(r.album),
 			pinyinKey(r.artist), browseInitial(r.artist),
 			pinyinKey(r.groupArtist), browseInitial(r.groupArtist),
-			libraryDir(r.relPath), libraryValues(r.genre), libraryValues(r.composer)); err != nil {
+			libraryDir(r.relPath), libraryValues(r.genre), logicalGenreValues(r.genre), libraryValues(r.composer)); err != nil {
 			return err
 		}
 	}
@@ -368,7 +368,7 @@ func (s *Service) EnsureTrackKeys(ctx context.Context) error {
 // bareBrowse reports a query whose entity set is the entire library: no
 // filter narrows the grouping, so library_stats already holds the exact
 // counts the live CTE would compute (equivalence is under construction —
-// both sides group through the same splitLibraryValues/albumArtist rules).
+// both sides group through the same logicalGenres/albumArtist rules).
 func bareBrowse(q BrowseQuery) bool {
 	if q.Q != "" || q.Artist != nil || q.Album != nil || q.Genre != nil || q.Composer != nil ||
 		q.Year != nil || q.YearFrom != nil || q.YearTo != nil || q.Directory != "" ||

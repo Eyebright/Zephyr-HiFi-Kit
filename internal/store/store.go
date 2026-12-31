@@ -308,6 +308,16 @@ func (s *Store) additiveMigrate() error {
 		// be trusted at all; a stats-only difference serves the page and triggers one
 		// background refresh, so a recorded play no longer retires the folder snapshot.
 		{"browse_cache", "stats_gen", "INTEGER NOT NULL DEFAULT 0"},
+		// track_keys: genre_logical_json holds the normalized genre entity list (see
+		// library.logicalGenres). It is deliberately nullable rather than
+		// NOT NULL DEFAULT '': browse reads it through
+		// COALESCE(k.genre_logical_json, library_genre_values(t.genre)), and a row that
+		// the upgrade rebuild has not reached yet must fall through to the UDF. A
+		// constant '' would be non-NULL, so every pre-rebuild row would hand json_each
+		// an empty string and the genre facet would come back blank until a full
+		// rebuild ran. genre_json keeps the raw split for the same reason in reverse:
+		// an older binary still reads it after a downgrade.
+		{"track_keys", "genre_logical_json", "TEXT"},
 	}
 	for _, c := range cols {
 		if err := s.addColumnIfMissing(c.table, c.name, c.decl); err != nil {
@@ -1102,6 +1112,7 @@ CREATE TABLE IF NOT EXISTS track_keys (
   initial_group TEXT,
   rel_dir       TEXT,
   genre_json    TEXT,
+  genre_logical_json TEXT,
   composer_json TEXT
 );
 
