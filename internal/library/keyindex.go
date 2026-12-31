@@ -51,7 +51,7 @@ func libraryDir(s string) string {
 
 type trackKeyRow struct {
 	id, title, artist, album, genre, composer, relPath, groupArtist, sourceID, dupOf, cover string
-	size                                                                       int64
+	size                                                                                    int64
 }
 
 // RebuildTrackKeys recomputes the materialized browse keys and the library

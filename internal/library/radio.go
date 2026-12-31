@@ -64,6 +64,11 @@ type RadioScope struct {
 	Artist   string
 	Album    string
 	Genre    string
+	// AllowHints widens the genre predicate to derived labels (P2 charter §14.5 mode B): a row
+	// whose neighbours are labelled decisively joins a face the listener narrowed by genre.
+	// Off by default, because "only this genre" otherwise starts meaning "whatever sits next to
+	// this genre" — a widening the disclosure has to say out loud.
+	AllowHints bool
 }
 
 // RadioCandidates reads a bounded candidate slice ordered by the same
@@ -113,12 +118,23 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 		args = append(args, scope.Album)
 	}
 	if scope.Genre != "" {
-		// Membership in the normalized genre values, which is what the browse genre filter
-		// does too (same materialized column, same UDF fallback). A substring match reads
-		// "Rock" inside "Progressive Rock" as the same genre, so the tier served rows the
-		// library files under a different one and the panel's reason disagreed with the pool.
-		sb.WriteString(` AND EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_logical_json,library_genre_values(t.genre))) WHERE LOWER(value)=?)`)
-		args = append(args, strings.ToLower(strings.TrimSpace(scope.Genre)))
+		lower := strings.ToLower(strings.TrimSpace(scope.Genre))
+		if scope.AllowHints {
+			// Mode B. The hint side admits a row with no label of its own that sits in a group
+			// whose dominant genre is this one, decisively enough to rank (§14.1: 7,605
+			// routeable rows plus 1,872 ranking-only). The genre arrives twice on purpose: one
+			// bound for the name, one for the weight floor.
+			sb.WriteString(` AND (EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_logical_json,library_genre_values(t.genre))) WHERE LOWER(value)=?)
+				OR EXISTS(SELECT 1 FROM track_genre_hint h WHERE h.track_id=t.id AND h.weight>=? AND LOWER(h.genre)=?))`)
+			args = append(args, lower, GenreHintFloor, lower)
+		} else {
+			// Membership in the normalized genre values, which is what the browse genre filter
+			// does too (same materialized column, same UDF fallback). A substring match reads
+			// "Rock" inside "Progressive Rock" as the same genre, so the tier served rows the
+			// library files under a different one and the panel's reason disagreed with the pool.
+			sb.WriteString(` AND EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_logical_json,library_genre_values(t.genre))) WHERE LOWER(value)=?)`)
+			args = append(args, lower)
+		}
 	}
 	// SQLite's LOWER only folds ASCII, so a non-ASCII genre filter matches on the
 	// stored case; the scope is a convenience narrowing, not a correctness gate.

@@ -82,6 +82,60 @@ func TestRadioCandidatesCarryGenreHints(t *testing.T) {
 	}
 }
 
+// A face narrowed by genre is a promise, so mode A must not admit the untagged row at all;
+// mode B admits it because the neighbours label it decisively. Same seed, same scope, only the
+// flag differs.
+func TestRadioGenreScopeAdmitsHintsOnlyWhenWidened(t *testing.T) {
+	s := hintFixture(t)
+	read := func(allow bool) map[string]bool {
+		t.Helper()
+		cands, err := s.RadioCandidates("seed", RadioScope{Genre: "Jazz", AllowHints: allow}, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, c := range cands {
+			out[c.ID] = true
+		}
+		return out
+	}
+	strict := read(false)
+	if !strict["j1"] || !strict["j2"] || strict["b1"] || strict["free"] || strict["lone"] {
+		t.Fatalf("true-tag narrowing must hold: %v", strict)
+	}
+	wide := read(true)
+	if !wide["free"] {
+		t.Fatalf("mode B must admit the row its folder labels Jazz: %v", wide)
+	}
+	if wide["lone"] {
+		t.Fatalf("a row nobody can label stays out even widened: %v", wide)
+	}
+	if wide["b1"] {
+		t.Fatalf("a row tagged Blues does not join a Jazz face because its neighbours are Jazz: %v", wide)
+	}
+}
+
+// Retagging the siblings moves the hint to another genre, so the widened Jazz face must stay
+// closed to that row: the gate reads the current distribution, not the one at first build.
+func TestRadioGenreScopeFollowsRetaggedNeighbours(t *testing.T) {
+	s := hintFixture(t)
+	if _, err := s.db.Exec(`UPDATE tracks SET genre='Blues' WHERE id IN ('j1','j2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RebuildTrackKeys(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := s.RadioCandidates("seed", RadioScope{Genre: "Jazz", AllowHints: true}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cands {
+		if c.ID == "free" {
+			t.Fatalf("a row whose neighbours now read Blues must not join a Jazz face: %+v", c)
+		}
+	}
+}
+
 // A hint table rebuilt after the tags move must not keep describing the old library: the
 // derivation is a statement about neighbours, so it is recomputed wholesale.
 func TestGenreHintsFollowRetaggedNeighbours(t *testing.T) {

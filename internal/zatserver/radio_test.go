@@ -352,6 +352,92 @@ func TestRadioSampleRelaxesBeforeGivingUp(t *testing.T) {
 	}
 }
 
+// A derived label borrows what the neighbours agree on, never a genre this file carries: the
+// credit is half of a real one, the token names the grouping the listener can check, and the
+// ranking-only band moves the score in silence.
+func TestRadioScoreCreditsHintsWithoutNamingAGenre(t *testing.T) {
+	sess := radioSessionFor(radioAnchor{Artist: "Chet Baker", Genres: "Jazz"})
+	anchor := sess.Anchor.genreSet()
+	bare := library.RadioCandidate{ID: "h0", Artist: "Someone Else", PlayCount: 1,
+		LastPlayed: time.Now().Add(-200 * 24 * time.Hour).Unix()}
+	bareScore, _, bareWhy := radioScore(bare, sess, anchor)
+
+	strong := bare
+	strong.ID = "h1"
+	strong.Hints = []library.GenreHint{{Genre: "Jazz", Weight: library.GenreHintRouteable, Source: library.HintArtist}}
+	score, _, why := radioScore(strong, sess, anchor)
+	if score-bareScore != radioHintStrong {
+		t.Fatalf("routeable hint moved the score by %d, want %d", score-bareScore, radioHintStrong)
+	}
+	if !strings.Contains(why, radioTokenHintArtist) {
+		t.Fatalf("a decisive hint must name its source: %q", why)
+	}
+	if strings.Contains(why, radioTokenGenre) || strings.Contains(why, radioTokenGenre2) {
+		t.Fatalf("a hint may never be disclosed as a genre credit: %q", why)
+	}
+
+	weak := bare
+	weak.ID = "h2"
+	weak.Hints = []library.GenreHint{{Genre: "Jazz", Weight: library.GenreHintFloor, Source: library.HintAlbum}}
+	weakScore, _, weakWhy := radioScore(weak, sess, anchor)
+	if weakScore-bareScore != radioHintWeak {
+		t.Fatalf("ranking-only hint moved the score by %d, want %d", weakScore-bareScore, radioHintWeak)
+	}
+	if weakWhy != bareWhy {
+		t.Fatalf("a hint under the routeable tier must stay silent: %q vs %q", weakWhy, bareWhy)
+	}
+
+	// A row tagged with the anchor's own genre earns the real credit and borrows nothing, so a
+	// hint can never top up a label the file already has.
+	tagged := strong
+	tagged.ID = "h3"
+	tagged.Genre = "Jazz"
+	tagScore, _, tagWhy := radioScore(tagged, sess, anchor)
+	if tagScore-bareScore != 10 {
+		t.Fatalf("a tagged row should earn the genre credit alone: %d", tagScore-bareScore)
+	}
+	if strings.Contains(tagWhy, radioTokenHintArtist) {
+		t.Fatalf("a tagged row does not need the neighbours: %q", tagWhy)
+	}
+
+	// A hint about a genre the anchor does not carry earns nothing, and neither does any hint
+	// when the anchor has no genre at all.
+	other := strong
+	other.ID = "h4"
+	other.Hints = []library.GenreHint{{Genre: "Classical", Weight: 100, Source: library.HintArtist}}
+	if s, _, _ := radioScore(other, sess, anchor); s != bareScore {
+		t.Fatalf("a non-overlapping hint scored %d, want %d", s, bareScore)
+	}
+	blank := radioSessionFor(radioAnchor{Artist: "Chet Baker"})
+	if s, _, _ := radioScore(strong, blank, blank.Anchor.genreSet()); s != mustScore(bare, blank) {
+		t.Fatalf("a genreless anchor must not be matched by a guess: %d", s)
+	}
+}
+
+// mustScore is the reference point for the delta assertions above.
+func mustScore(c library.RadioCandidate, sess *RadioSession) int {
+	score, _, _ := radioScore(c, sess, sess.Anchor.genreSet())
+	return score
+}
+
+// A face that fell back to derived labels stops one step short of that ladder (§14.5): the
+// album gap still gives way, so the limit narrows the ladder rather than shutting the face
+// off, but an artist inside the spacing window is not served again even when that leaves the
+// batch short — a hint groups by artist, so a B face that relaxed all the way is one artist's
+// greatest hits.
+func TestRadioSampleWidenedFaceHoldsArtistRules(t *testing.T) {
+	clash := radioPool([]string{"A", "A", "B", "B"}, []string{"x", "x", "y", "y"})
+	sess := &RadioSession{Frac: radioDefaultFrac, Hints: true}
+	if got := radioSample(clash, 4, 4, sess, nil); len(got) != 4 {
+		t.Fatalf("a widened face lost the album relaxation as well: %d picks", len(got))
+	}
+	pool := radioPool([]string{"Solo", "Solo"}, []string{"x", "y"})
+	sess.LastArtists = []string{"Solo", "Solo"}
+	if got := radioSample(pool, 2, 2, sess, nil); len(got) != 0 {
+		t.Fatalf("a widened face repeated an artist inside the spacing window: %+v", got)
+	}
+}
+
 func TestRadioSampleFillsFreshQuota(t *testing.T) {
 	sess := radioSessionFor(radioAnchor{})
 	sess.FreshPct = 100

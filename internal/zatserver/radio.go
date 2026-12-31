@@ -136,15 +136,20 @@ type RadioSession struct {
 	// last. It lives on the session marker rather than on the queue rows because the
 	// queue is a plain linear list every terminal reads, and it is bounded: a reason
 	// older than the visible tail is worthless.
-	Reasons   []radioReason `json:"reasons,omitempty"`
-	LastErr   string        `json:"last_error,omitempty"`
+	Reasons []radioReason `json:"reasons,omitempty"`
+	LastErr string        `json:"last_error,omitempty"`
 	// Stall names which kind of stop LastErr is, so the console can offer the one remedy that
 	// fits. Empty means the last fill succeeded.
 	Stall     string `json:"stall,omitempty"`
-	LastTopUp int64         `json:"last_top_up,omitempty"`
+	LastTopUp int64  `json:"last_top_up,omitempty"`
 	// RotatedAt is when the seed was last re-rolled because the slice it cut had too little
 	// left to serve. Zero means the session is still on the face it started with.
 	RotatedAt int64 `json:"rotated_at,omitempty"`
+	// Hints marks a genre-narrowed face that fell back to derived labels (§14.5 mode B): the
+	// true-tag pool ran dry, so rows the neighbours label are being admitted too. The console
+	// has to say so — a face that quietly widened past the genre the listener picked is the
+	// exact disagreement F.8.2 was written against.
+	Hints bool `json:"hints,omitempty"`
 }
 
 // radioReason is one served entry's disclosure, kept in serving order so the oldest can
@@ -385,6 +390,11 @@ func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty int) er
 	if !ok {
 		return ErrNoSession
 	}
+	if sess.Scope.Genre != scope.Genre {
+		// A different genre is a fresh promise, so it starts on true labels again and only
+		// falls back once that face runs dry.
+		sess.Hints = false
+	}
 	sess.Scope = scope
 	sess.Novelty = min(max(novelty, 0), 10)
 	sess.UpdatedAt = time.Now().Unix()
@@ -462,12 +472,22 @@ func radioShouldRotate(read, eligible int, sess *RadioSession, now int64) bool {
 // queue over a read error.
 func (s *Server) radioReroll(sess *RadioSession, scope library.RadioScope, queued []string, now int64) ([]radioPick, bool) {
 	seed := radioNewSeed()
+	picks, ok := s.radioFace(seed, sess, scope, queued, now)
+	if ok {
+		sess.Seed, sess.RotatedAt = seed, now
+	}
+	return picks, ok
+}
+
+// radioFace reads one candidate slice under a given seed and scores it. A failed read reports
+// false and changes nothing: the caller keeps the face it has, because serving from a slice
+// that is running dry beats stalling the queue over a read error.
+func (s *Server) radioFace(seed string, sess *RadioSession, scope library.RadioScope, queued []string, now int64) ([]radioPick, bool) {
 	cands, err := s.lib.RadioCandidates(seed, scope, radioPoolMax)
 	if err != nil {
-		slog.Warn("radio slice reroll failed", "err", err)
+		slog.Warn("radio slice read failed", "err", err)
 		return nil, false
 	}
-	sess.Seed, sess.RotatedAt = seed, now
 	return radioScoreAll(cands, sess, queued, now), true
 }
 
@@ -511,6 +531,9 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 	scope := library.RadioScope{
 		SourceID: sess.Scope.SourceID, Artist: sess.Scope.Artist,
 		Album: sess.Scope.Album, Genre: sess.Scope.Genre,
+		// A face that already fell back stays widened: reading the dry true-tag pool again
+		// would refill nothing and the next top-up would stall on a pool that has rows in it.
+		AllowHints: sess.Hints,
 	}
 	cands, err := s.lib.RadioCandidates(sess.Seed, scope, radioPoolMax)
 	if err != nil {
@@ -523,6 +546,17 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 		// This face is used up; roll the seed and read a different slice.
 		if fresh, ok := s.radioReroll(sess, scope, row.IDs, now); ok {
 			scored = fresh
+		}
+	}
+	if len(scored) == 0 && !sess.Hints && scope.Genre != "" {
+		// The face the listener narrowed is dry. §14.5 mode B fills it from derived labels
+		// rather than stalling — on this library that is the difference between a genre radio
+		// and nothing, since the SMB half resolves a genre for barely a fifth of its rows. The
+		// flag is what the console needs to say the face went past the genre it was given.
+		widened := scope
+		widened.AllowHints = true
+		if picks, ok := s.radioFace(sess.Seed, sess, widened, row.IDs, now); ok && len(picks) > 0 {
+			scored, sess.Hints = picks, true
 		}
 	}
 	if len(scored) == 0 {
@@ -652,6 +686,21 @@ const (
 	radioTokenPace    = "pace"
 	radioTokenCooling = "cooling"
 	radioTokenLoose   = "loose"
+	// Derived-label credits. A hint may never name a genre: it says what the rows around this
+	// file are tagged with, not what this file is. Two tokens cover the four grouping sources
+	// because the listener can check both the same way — the artist, or the folder an album
+	// sits in.
+	radioTokenHintArtist = "hint_artist"
+	radioTokenHintNear   = "hint_near"
+)
+
+const (
+	// radioHintStrong is a derived label at or above the routeable tier (§14.1: dominance ≥0.8).
+	// Half of a real genre credit, because it is an inference about neighbours.
+	radioHintStrong = 5
+	// radioHintWeak is a derived label in the ranking-only band (0.6–0.8). It moves the ranking
+	// and stays silent, which is what §14.5 asks of a guess that is not decisive.
+	radioHintWeak = 2
 )
 
 // radioScore is the explainable integer half of the ranking: shared genre, artist,
@@ -664,8 +713,9 @@ func radioScore(c library.RadioCandidate, sess *RadioSession, anchor map[string]
 	mark := func(points int, token string) {
 		s += points
 		// Credits are issued in descending point order, so the cap drops the weakest
-		// factor rather than the one that actually decided the pick.
-		if points > 0 && len(why) < radioReasonCredits {
+		// factor rather than the one that actually decided the pick. A silent credit
+		// (radioHintWeak) passes no token on purpose: the score moves, the sentence does not.
+		if points > 0 && token != "" && len(why) < radioReasonCredits {
 			why = append(why, token)
 		}
 	}
@@ -678,6 +728,10 @@ func radioScore(c library.RadioCandidate, sess *RadioSession, anchor map[string]
 		} else {
 			mark(10*shared, radioTokenGenre)
 		}
+	} else if pts, tok := radioHintCredit(c.Hints, anchor); pts > 0 {
+		// Only a row that earns nothing from its own labels borrows the neighbours'. A row that
+		// is tagged and overlaps would otherwise claim a genre it never carried.
+		mark(pts, tok)
 	}
 	if c.PlayCount == 0 {
 		mark(6, radioTokenUnheard)
@@ -778,6 +832,63 @@ func radioAlpha(novelty int) float64 {
 	return 0.95 - 0.06*float64(min(max(novelty, 0), 10))
 }
 
+// radioHintCredit turns a row's derived labels into a credit against the anchor's genres.
+// The strongest overlapping hint decides both the size and whether anything is said at all:
+// at the routeable tier the disclosure names the source (同藝人 / 同專輯), below it the credit
+// stays silent. A hint never yields a genre claim, and an anchor with no genre of its own
+// cannot be matched by a guess about someone else's.
+func radioHintCredit(hints []library.GenreHint, anchor map[string]bool) (int, string) {
+	if len(anchor) == 0 {
+		return 0, ""
+	}
+	best := 0
+	for _, h := range hints {
+		if h.Weight < library.GenreHintFloor || !anchor[strings.ToLower(strings.TrimSpace(h.Genre))] {
+			continue
+		}
+		if h.Weight > best {
+			best = h.Weight
+		}
+	}
+	switch {
+	case best >= library.GenreHintRouteable:
+		return radioHintStrong, radioHintToken(hints, best)
+	case best >= library.GenreHintFloor:
+		return radioHintWeak, ""
+	}
+	return 0, ""
+}
+
+// radioHintToken reports the source behind the winning weight. Two hints tied at one weight
+// take the stronger grouping rule, which is the order §14.1 measured them in.
+func radioHintToken(hints []library.GenreHint, weight int) string {
+	tok := ""
+	rank := func(source string) string {
+		switch source {
+		case library.HintArtist:
+			return radioTokenHintArtist
+		case library.HintFolder, library.HintAlbum, library.HintCover:
+			return radioTokenHintNear
+		}
+		return ""
+	}
+	for _, h := range hints {
+		if h.Weight != weight {
+			continue
+		}
+		candidate := rank(h.Source)
+		if candidate == "" {
+			continue
+		}
+		if tok == "" || candidate == radioTokenHintArtist {
+			tok = candidate
+		}
+	}
+	return tok
+}
+
+// radioGenreOverlap counts shared logical genres, skipping the empty sentinel so two untagged
+// rows never credit each other.
 func radioGenreOverlap(genre string, anchor map[string]bool) int {
 	if len(anchor) == 0 {
 		return 0
@@ -809,6 +920,13 @@ func radioArtistCap(batch int, frac float64) int {
 // fixed order — quota, album gap, artist cap, then widen the window one candidate at a
 // time, and only then the artist spacing — and never touches the caller's scope, which is
 // a filter the listener asked for, not a preference.
+//
+// A face that fell back to derived labels (§14.5 mode B) stops one step short of that
+// ladder: the album gap may give way and the window may widen, but the artist cap and the
+// no-repeat spacing do not, so a short batch is served instead. Those rows cluster by
+// artist by construction — a hint is only emitted when the neighbours agree — so a B face
+// that relaxed like an A face would turn the radio into one artist's greatest hits, which
+// is the cost the charter names and rules out.
 func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd func() float64) []radioPick {
 	if n <= 0 || len(scored) == 0 {
 		return nil
@@ -861,7 +979,7 @@ func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd f
 				dropFresh = true
 			case !dropAlbum:
 				dropAlbum, relaxed = true, true
-			case !dropArtist:
+			case !dropArtist && !sess.Hints:
 				dropArtist, relaxed = true, true
 			// Widening comes before breaking the spacing: an anchor artist can own the top
 			// of the ranking, and walking further down it is better than the listener
@@ -870,7 +988,7 @@ func radioSample(scored []radioPick, n, artistCap int, sess *RadioSession, rnd f
 				window = append(window, scored[next])
 				next++
 				relaxed = true
-			case !dropSpacing:
+			case !dropSpacing && !sess.Hints:
 				dropSpacing, relaxed = true, true
 			default:
 				return radioFinish(sess, radioMarkLoose(out, relaxed), gotFresh, freshTarget, carry)
