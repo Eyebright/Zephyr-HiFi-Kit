@@ -72,3 +72,17 @@ frontend/node_modules/
 # 上面全局 dist/ 规则会让跳过 npm build 的 go build 出包缺岛,
 # CI 的漂移门 (git diff --exit-code internal/web/assets) 依赖这份被跟踪的产物。
 !internal/web/assets/dist/
+
+# repository root keeps shipped docs only (CHANGELOG / INSTALL / PROTOCOL / README* /
+# notices). Chinese-named project briefs, surveys and design notes are local working
+# material and stay out of the tree; add an explicit ! line here if one must ship.
+/*.md
+!/CHANGELOG.md
+!/INSTALL.md
+!/PROTOCOL.md
+!/README.md
+!/README.cn.md
+!/README.en.md
+!/README.zh-Hant.md
+!/THIRD_PARTY_NOTICES.md
+!/airplay-cli-README.md
