@@ -41,7 +41,11 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 	t.Logf("集中度：頭部藝人 %q 佔池 %.1f%%（%d 首），頭部專輯佔池 %.1f%%（%d 首）",
 		profile.topArtist, pct(profile.topArtistN, profile.pool), profile.topArtistN,
 		pct(profile.topAlbumN, profile.pool), profile.topAlbumN)
+	t.Logf("反扎堆的盲区：池内無藝人 %d 首（%.1f%%）、無專輯 %d 首（%.1f%%）、無流派 %d 首（%.1f%%）",
+		profile.noArtist, pct(profile.noArtist, profile.pool), profile.noAlbum,
+		pct(profile.noAlbum, profile.pool), profile.noGenre, pct(profile.noGenre, profile.pool))
 
+	radioResetPicks(t, st)
 	cands, err := lib.RadioCandidates("audit-seed", library.RadioScope{}, library.RadioPoolMax)
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
@@ -69,14 +73,25 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 	t.Logf("换一个 seed 的切片只重叠 %d/%d 行：会话换种子等于换一片曲库", shared, len(other))
 
 	radioFloat64 = rand.New(rand.NewSource(20261231)).Float64
-	report := radioRunBatches(t, st, lib, cands, auditBatches, radioReasonKeep, 5, true)
+	// The main run is shaped like production: `enqueueManyDevice` keeps the played prefix,
+	// and radioScoreAll hard-excludes every id in the queue list, so a live session never
+	// repeats until the slice runs out. The trimmed window is the sensitivity case below.
+	report := radioRunBatches(t, st, lib, cands, auditBatches, 0, 5, true)
 	t.Logf("长跑 %d 批（%d 首，覆盖播放 %.1f 小时）：不足整批 %d 批，候选见底于第 %d 批",
 		report.batches, report.served, report.hours, report.shortBatches, report.emptyBatch)
-	t.Logf("去重：服务过 %d 个不同曲目，第 %d 首出现首次重复，重复共 %d 首（%.1f%%）",
-		report.distinct, report.firstRepeatAt, report.repeats, pct(report.repeats, report.served))
-	t.Logf("反扎堆：同藝人相邻间隔最小 %d 首、中位 %d 首，落在 %d 首间隔窗内的有 %d 次；同專輯最小 %d 首；最長連續同藝人 %d 首；触发放宽的批 %d（%.1f%%）",
+	repeatLine := fmt.Sprintf("第 %d 首出现首次重复，重复共 %d 首（%.1f%%）",
+		report.firstRepeatAt, report.repeats, pct(report.repeats, report.served))
+	if report.repeats == 0 {
+		repeatLine = "一次也没有重复——队列整段保留时已排入的行被硬排除，这是应当的结果"
+	}
+	t.Logf("去重：服务过 %d 个不同曲目，%s", report.distinct, repeatLine)
+	t.Logf("反扎堆（只算有名有姓的行）：同藝人相邻间隔最小 %d 首、中位 %d 首，落在 %d 首间隔窗内的有 %d 次（同批内 %d 次、跨批 %d 次）；同專輯最小 %d 首；最長連續同藝人 %d 首；服务里有藝人名的 %d/%d 首、有專輯名的 %d/%d 首",
 		report.artistGapMin, report.artistGapMedian, radioArtistSpacing, report.tightGaps,
-		report.albumGapMin, report.longestRun, report.looseBatches, pct(report.looseBatches, report.batches))
+		report.tightSameBatch, report.tightCrossBatch,
+		report.albumGapMin, report.longestRun,
+		report.served-report.noArtist, report.served, report.served-report.noAlbum, report.served)
+	t.Logf("放宽标记：带 loose 的 %d 首（占服务首数 %.1f%%），即真库上反扎堆几乎不必让步",
+		report.looseBatches, pct(report.looseBatches, report.served))
 	t.Logf("新曲配额：目标 %d%%，按首数实际 unheard %.1f%%；冷却标记 %d 首（%.1f%%）",
 		radioFreshShare, pct(report.fresh, report.served), report.cooled, pct(report.cooled, report.served))
 	t.Logf("理由 token：%s", report.tokenLine())
@@ -84,14 +99,15 @@ func TestRadioRealCorpusAudit(t *testing.T) {
 
 	// The slice is fixed for the session's life, so what matters long-run is how many of
 	// its rows a listener actually reaches before the sampler starts recycling. window is
-	// the queue the picker must avoid: radioReasonKeep models a terminal that trims played
-	// rows, 0 models a queue that keeps every row it ever served.
+	// the queue the picker must avoid: 0 is production, where every row ever served stays in
+	// the list and is therefore excluded; radioReasonKeep models a client that drops played
+	// rows, which shrinks the exclusion set and lets the same rows come back around.
 	t.Logf("多样性扫描（%d 批 = %d 首，切片 %d 行，真池 %d 行）：", auditBatches, auditBatches*radioBatch, len(cands), profile.pool)
 	for _, novelty := range []int{0, 5, 10} {
 		for _, window := range []int{radioReasonKeep, 0} {
 			kind := fmt.Sprintf("裁窗 %d 行", window)
 			if window == 0 {
-				kind = "队列不裁"
+				kind = "保留全部"
 			}
 			r := radioRunBatches(t, st, lib, cands, auditBatches, window, novelty, false)
 			t.Logf("novelty=%d %-10s：不同曲目 %d/%d（%.1f%%），重复 %d 首（%.1f%%），冷却标记 %.1f%%，见底于第 %d 批",
@@ -110,6 +126,7 @@ const auditBatches = 240
 type radioCorpusStats struct {
 	total, pool, undecodable, dups, zeroDur, unmounted int
 	artists, albums, genres, history, favorites        int
+	noArtist, noAlbum, noGenre                         int
 	poolMS                                             int64
 	topArtist                                          string
 	topArtistN, topAlbumN                              int
@@ -136,6 +153,12 @@ func radioCorpusProfile(t *testing.T, st *store.Store) radioCorpusStats {
 	scan(&p.artists, `SELECT COUNT(DISTINCT album_artist) FROM tracks WHERE album_artist<>'' AND `+radioPoolWhere)
 	scan(&p.albums, `SELECT COUNT(DISTINCT album) FROM tracks WHERE album<>'' AND `+radioPoolWhere)
 	scan(&p.genres, `SELECT COUNT(DISTINCT genre) FROM tracks WHERE genre<>'' AND `+radioPoolWhere)
+	// The blind spots of the anti-cluster rules: a row with no artist name cannot be held
+	// apart from the next row by that artist, so its share of the pool is the share the
+	// spacing rule is silent about.
+	scan(&p.noArtist, `SELECT COUNT(*) FROM tracks WHERE album_artist='' AND `+radioPoolWhere)
+	scan(&p.noAlbum, `SELECT COUNT(*) FROM tracks WHERE album='' AND `+radioPoolWhere)
+	scan(&p.noGenre, `SELECT COUNT(*) FROM tracks WHERE genre='' AND `+radioPoolWhere)
 	scan(&p.history, `SELECT COUNT(*) FROM play_history WHERE started_at>=?`, time.Now().Add(-90*24*time.Hour).Unix())
 	scan(&p.favorites, `SELECT COUNT(*) FROM favorites WHERE kind='track'`)
 	scan(&p.topArtistN, `SELECT COUNT(*) FROM tracks WHERE album_artist=(
@@ -154,7 +177,8 @@ type radioRunReport struct {
 	artistGapMin, artistGapMedian, albumGapMin int
 	looseBatches, cooled, repeats, longestRun  int
 	tightGaps, firstRepeatAt, distinct         int
-	fresh                                      int
+	tightSameBatch, tightCrossBatch            int
+	noArtist, noAlbum, fresh                   int
 	hours                                      float64
 	tokens                                     map[string]int
 	readMS, chainMS                            []int64
@@ -203,15 +227,23 @@ func (r radioRunReport) tokenLine() string {
 	return strings.Join(parts, " ")
 }
 
-// radioRunBatches replays radioTopUp's chain batch after batch over a sliding queue
-// window, the way a terminal that trims played rows does. The clock advances by the
-// served rows' real durations, so the cooldown curve sees the time a listener would spend.
+// radioRunBatches replays radioTopUp's chain batch after batch. window is how much of the
+// queue the picker has to avoid: 0 keeps every row served so far, which is what the device
+// queue does, and a smaller number models a client that drops played rows. The clock
+// advances by the served rows' real durations, so the cooldown curve sees the time a
+// listener would spend.
 func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice []library.RadioCandidate, batches, window, novelty int, refetch bool) radioRunReport {
 	t.Helper()
 	// A production snapshot has never served radio, and a rerun must not inherit the
 	// previous pass's cooldown marks — otherwise the next config measures the last one.
-	if _, err := st.DB.Exec(`UPDATE tracks SET last_radio_pick_at=0`); err != nil {
-		t.Fatalf("reset pick markers: %v", err)
+	radioResetPicks(t, st)
+	// The same applies to a slice held in memory instead of refetched: production reads
+	// last_radio_pick_at back on every fill, so a reused slice has to carry its own marks or
+	// the cooldown curve stays invisible for the whole run.
+	rowIndex := map[string]int{}
+	for i := range slice {
+		slice[i].LastPicked = 0
+		rowIndex[slice[i].ID] = i
 	}
 	sess := radioSessionFor(radioAnchor{
 		SourceID: slice[0].SourceID, Artist: slice[0].Artist, Album: slice[0].Album,
@@ -222,8 +254,8 @@ func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice 
 	var played int64
 	queued := []string{slice[0].ID}
 	out := radioRunReport{tokens: map[string]int{}, batches: batches}
-	artistAt := map[string][]int{}
-	albumAt := map[string][]int{}
+	artistAt := map[string][]radioPos{}
+	albumAt := map[string][]radioPos{}
 	seen := map[string]bool{}
 	var artists []string
 	for b := 0; b < batches; b++ {
@@ -285,13 +317,26 @@ func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice 
 			} else {
 				out.distinct++
 			}
+			if p.Artist == "" {
+				out.noArtist++
+			}
+			if p.Album == "" {
+				out.noAlbum++
+			}
 			seen[p.ID] = true
 			artists = append(artists, p.Artist)
-			artistAt[p.Artist] = append(artistAt[p.Artist], out.served)
-			albumAt[p.Album] = append(albumAt[p.Album], out.served)
+			artistAt[p.Artist] = append(artistAt[p.Artist], radioPos{at: out.served, batch: b})
+			albumAt[p.Album] = append(albumAt[p.Album], radioPos{at: out.served, batch: b})
 		}
 		if err := lib.MarkRadioPicks(ids, now); err != nil {
 			t.Fatalf("mark picks: %v", err)
+		}
+		if !refetch {
+			for _, p := range picked {
+				if i, ok := rowIndex[p.ID]; ok {
+					slice[i].LastPicked = now
+				}
+			}
 		}
 		sess.Served += len(picked)
 		sess.LastArtists = radioTailWindow(sess.LastArtists, picked, radioArtistSpacing, func(p radioPick) string { return p.Artist })
@@ -305,33 +350,63 @@ func radioRunBatches(t *testing.T, st *store.Store, lib *library.Service, slice 
 		now += batchMS / 1000
 	}
 	out.hours = float64(played) / 3.6e6
-	out.artistGapMin, out.artistGapMedian, out.tightGaps = radioGapStats(artistAt, radioArtistSpacing)
-	out.albumGapMin, _, _ = radioGapStats(albumAt, radioGap)
+	out.artistGapMin, out.artistGapMedian, out.tightGaps, out.tightSameBatch, out.tightCrossBatch = radioGapStats(artistAt, radioArtistSpacing)
+	out.albumGapMin, _, _, _, _ = radioGapStats(albumAt, radioGap)
 	out.longestRun = radioLongestRun(artists)
 	return out
 }
 
+// radioResetPicks clears the cooldown markers the picker writes, so a run starts from the
+// state a fresh production library is in. It has to happen before a slice is read as well:
+// RadioCandidates carries last_radio_pick_at into the row, so a slice fetched after an
+// earlier pass would spend the whole run pretending it was just queued.
+func radioResetPicks(t *testing.T, st *store.Store) {
+	t.Helper()
+	if _, err := st.DB.Exec(`UPDATE tracks SET last_radio_pick_at=0`); err != nil {
+		t.Fatalf("reset pick markers: %v", err)
+	}
+}
+
+// radioPos is one served row's place in the run: its index and which top-up put it there.
+// The split matters because the artist spacing window is seeded from the tail of what was
+// served *before* the batch, so same-artist picks inside one batch answer to the per-batch
+// quota instead; counting them as spacing breaks would blame the wrong rule.
+type radioPos struct {
+	at, batch int
+}
+
 // radioGapStats returns the smallest and median distance between two picks of the same
-// key, in served rows, plus how many of those distances fall inside the spacing rule.
-// Keys served once are excluded: they say nothing about spacing.
-func radioGapStats(at map[string][]int, spacing int) (int, int, int) {
+// key, in served rows, plus how many of those distances fall inside the spacing rule,
+// split by whether the pair came from one top-up or from two.
+// Keys served once are excluded: they say nothing about spacing. Empty keys are excluded
+// too, because the sampler only holds apart named artists — counting the nameless rows as
+// one shared key would read as a spacing violation the rule never claimed to prevent.
+func radioGapStats(at map[string][]radioPos, spacing int) (int, int, int, int, int) {
 	var gaps []int
-	lowest, tight := 1<<30, 0
-	for _, pos := range at {
+	lowest, tight, sameBatch, crossBatch := 1<<30, 0, 0, 0
+	for key, pos := range at {
+		if key == "" {
+			continue
+		}
 		for i := 1; i < len(pos); i++ {
-			gap := pos[i] - pos[i-1]
+			gap := pos[i].at - pos[i-1].at
 			gaps = append(gaps, gap)
 			lowest = min(lowest, gap)
 			if gap < spacing {
 				tight++
+				if pos[i].batch == pos[i-1].batch {
+					sameBatch++
+				} else {
+					crossBatch++
+				}
 			}
 		}
 	}
 	if len(gaps) == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, 0, 0
 	}
 	sort.Ints(gaps)
-	return lowest, gaps[len(gaps)/2], tight
+	return lowest, gaps[len(gaps)/2], tight, sameBatch, crossBatch
 }
 
 func radioLongestRun(artists []string) int {
