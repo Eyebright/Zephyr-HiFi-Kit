@@ -363,16 +363,17 @@ test("scenarios and comparison stay factual and non-disparaging", () => {
   }
 });
 
-test("hero leads with the live demo and a quick-install path", () => {
+test("hero leads with the 30-second self-check and a quick-install path", () => {
   const HERO_LINE = { "index.html": "一个曲库，", "zh-Hant.html": "一個曲庫，", "en.html": "One library." };
   for (const file of Object.keys(PAGES)) {
     const html = read(file);
     assert.ok(html.includes(HERO_LINE[file]), file + " keeps the original hero slogan in the H1");
     assert.equal(html.includes("h1-brand"), false, file + " has no H1 brand prefix");
     const cta = (html.split('class="hero-cta')[1] || "").split("</div>")[0];
-    assert.ok(cta.includes('href="#demo-play"'), file + " primary CTA opens the demo fold");
+    assert.ok(cta.includes('href="#check"'), file + " primary CTA lands on the 30-second self-check");
+    assert.equal(cta.includes("#demo-play"), false, file + " hero must not promise an online demo the site does not run");
     assert.ok(cta.includes('href="#download"'), file + " secondary CTA leads to the download center");
-    assert.ok(html.includes('<details class="fold rv" id="demo-play">'), file + " demo fold is addressable");
+    assert.ok(html.includes('<details class="fold rv" id="demo-play">'), file + " demo fold stays deep-linkable inside the real-interface section");
     assert.ok(html.includes('data-spy="download"'), file + " nav spies the download center");
     assert.equal(html.includes('data-spy="install"'), false, file + " stale install spy is gone");
   }
