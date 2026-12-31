@@ -21,6 +21,18 @@ import (
 // seedRadioLibrary registers a mount with n playable tracks across four artists.
 func seedRadioLibrary(t *testing.T, dir string, n int) {
 	t.Helper()
+	seedRadioLibraryBy(t, dir, n, 4)
+}
+
+// radioSeedArtists names the artists a seeded library spreads its rows over.
+var radioSeedArtists = []string{"Aurora", "Beacon", "Cinder", "Drift", "Ember", "Fathom", "Glow", "Hallow", "Ivory", "Juniper"}
+
+// seedRadioLibraryBy spreads n playable rows over the first `by` artists. The artist count
+// is a test input because every anti-cluster rule is relative to it: a four-pick spacing
+// window cannot be honoured at all by a pool of four names, so a seed that thin stops
+// testing variety and starts testing the relaxation ladder.
+func seedRadioLibraryBy(t *testing.T, dir string, n, by int) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +41,7 @@ func seedRadioLibrary(t *testing.T, dir string, n int) {
 	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at,kind,status) VALUES('rsrc','localhost','Radio','/radio',1,'local','mounted')`); err != nil {
 		t.Fatal(err)
 	}
-	artists := []string{"Aurora", "Beacon", "Cinder", "Drift"}
+	artists := radioSeedArtists[:by]
 	for i := 0; i < n; i++ {
 		id := radioTrackID(i)
 		artist := artists[i%len(artists)]
@@ -111,7 +123,7 @@ func putQueue(t *testing.T, base, nodeID string, ids []string, position int) {
 func TestRadioStartFeedsQueueThroughTheStepPath(t *testing.T) {
 	base, _, dir, a := setupFullAPI(t, "dev")
 	nodeID := registerNode(t, base, "radio-feed")
-	seedRadioLibrary(t, dir, 40)
+	seedRadioLibraryBy(t, dir, 40, 10)
 
 	sess, q, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5)
 	if err != nil {
@@ -148,7 +160,11 @@ func TestRadioStartFeedsQueueThroughTheStepPath(t *testing.T) {
 	if len(seen) != 17 {
 		t.Fatalf("radio served %d distinct tracks across 17 entries", len(seen))
 	}
-	// Four artists and a 40% cap: no artist may own more than half the run.
+	// Ten artists, a per-batch quota of ceil(batch×0.4) and a four-pick spacing window: the
+	// spacing keeps any artist at least four picks apart, so even the artist the ranking
+	// favours most can only hold about a third of a seventeen-track run. No artist may own
+	// half of it — that is the clustering a listener names, and the reason the seed needs
+	// more artists than the window is wide.
 	counts := servedArtists(t, dir)
 	total, widest := 0, 0
 	for _, n := range counts {
