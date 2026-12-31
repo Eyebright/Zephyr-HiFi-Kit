@@ -181,6 +181,10 @@ func (a *API) routes() {
 	a.registerSettingsAllowedRootsRoutes()
 	a.adminScope("PATCH /api/v1/settings/onboarding", a.updateSettingsOnboarding)
 	a.adminScope("GET /api/v1/settings/maintenance", a.settingsMaintenance)
+	// The version-iteration card reads this single aggregate instead of four
+	// endpoints, so an instance with the update service disabled gets one honest
+	// 503 on the card rather than four half-rendered panels.
+	a.adminScope("GET /api/v1/settings/maintenance/versions", a.settingsMaintenanceVersions)
 	a.adminScope("GET /api/v1/settings/maintenance/text-preview", a.settingsTextRepairPreview)
 	// The tag repair rewrites rows and rebuilds the artist/track keys, so it is wrapped and
 	// confirmed like every other maintenance write. A console cached before 0.97 posts without a

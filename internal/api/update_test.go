@@ -304,3 +304,41 @@ func TestNodeUpgradeEndpoint(t *testing.T) {
 		t.Fatalf("unknown node: %d", s)
 	}
 }
+
+func TestSettingsMaintenanceVersionsRoute(t *testing.T) {
+	// Without the update service the card gets one honest 503, not four blank panels.
+	a := adminTestAPI(t)
+	cookie := adminTestSetup(t, a)
+	r := adminTestRequest("GET", "")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	a.settingsMaintenanceVersions(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "update_unavailable") {
+		t.Fatalf("nil-update service answer: %d %s", w.Code, w.Body.String())
+	}
+	// With it, one read carries all four sections.
+	base, _ := setupUpdate(t, offlineFeed{}, update.Options{Current: "0.3.0"})
+	s, b := doJSON(t, "GET", base+"/settings/maintenance/versions", nil)
+	if s != http.StatusOK {
+		t.Fatalf("versions: %d %s", s, b)
+	}
+	var out struct {
+		Server struct {
+			Current string `json:"current"`
+		} `json:"server"`
+		Manifest map[string]any  `json:"manifest"`
+		Fleet    struct {
+			Target string `json:"target"`
+		} `json:"fleet"`
+		Android map[string]any `json:"android"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Server.Current != "0.3.0" || out.Fleet.Target != "0.3.0" {
+		t.Fatalf("aggregate = %s", b)
+	}
+	if out.Manifest == nil || out.Android == nil {
+		t.Fatalf("missing sections: %s", b)
+	}
+}

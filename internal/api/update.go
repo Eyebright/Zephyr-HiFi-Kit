@@ -87,6 +87,18 @@ func (a *API) updateFleet(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, a.upd.FleetStatus())
 }
 
+// settingsMaintenanceVersions is the maintenance card's one read: it aggregates
+// the self-update state, the release source's verification line, the dry fleet
+// snapshot and the Android APK gap. Nothing here reaches the network — the card's
+// "check now" button posts /update/check, so exactly one route may poll the feed.
+func (a *API) settingsMaintenanceVersions(w http.ResponseWriter, _ *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.upd.VersionCheck())
+}
+
 // updateFleetPolicy validates and persists the convergence policy.
 func (a *API) updateFleetPolicy(w http.ResponseWriter, r *http.Request) {
 	if a.upd == nil {
