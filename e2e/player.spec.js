@@ -68,7 +68,8 @@ async function mockHardware(page, node) {
     const view = { ...st.queue, tracks: rows };
     if (!st.radio) return view;
     // last_error 与真服务端同形：候选见底时会话带中文原句，前端只据此转停顿态、不把原句上屏。
-    return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
+    // stall 是同形的另一半——见底、读错、队列装满是三种停顿，界面只在第一种上指路。
+    return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error, stall: st.radio.stall || 'pool' } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
   };
   const install = (st, index) => {
     const track = st.queue.tracks[index];
@@ -1209,6 +1210,35 @@ test('候选见底补不上曲目时开关转停顿态，服务端的中文原�
   await expect(sw).toHaveClass(/stale/);
   expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioStalledTip')));
   await expect(page.locator('body')).not.toContainText('候选池', '服务端中文原句不进界面，只换本词条的提示');
+});
+
+test('见底且收窄着时面板指路回整个曲库，退回去之后这句话消失', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  const st = hw.state(key);
+  await page.locator('#ply-radio-toggle').click();
+  const panel = page.locator('#ply-radio-cfg');
+  await expect(panel).toHaveAttribute('data-disabled', '0');
+  await panel.locator('summary').click();
+  const menu = page.locator('#ply-radio-cfg-menu');
+  await menu.locator('[data-scope="artist"]').click();
+  await expect(menu.locator('[data-scope="artist"]')).toHaveClass(/active/);
+  st.radio.error = '候选池已空';
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).last_error, key),
+    { timeout: 15_000 }).toBe('候选池已空');
+  const tip = await page.evaluate(() => appT('radioStalledNarrowTip'));
+  await expect(menu, '见底且收窄着，面板把退路说在这一节里').toContainText(tip);
+  await expect(menu.locator('[data-scope="library"]'), '指的那颗键就在下面可直接点').toBeEnabled();
+
+  const widened = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
+  await menu.locator('[data-scope="library"]').click();
+  expect((await widened).postDataJSON(), '退望整库是四份收窄字段全空')
+    .toEqual({ device_key: key, novelty: 5, source_id: '', artist: '', album: '', genre: '' });
+  st.radio.error = '';
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).last_error, key),
+    { timeout: 15_000 }).toBeUndefined();
+  await expect(menu, '排上了就不再劝').not.toContainText(tip);
 });
 
 test('电台面板把跑道读数与理由全称搬上屏幕，改设定就地写 radio/settings 且整表带回', async ({ page, request }) => {
