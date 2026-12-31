@@ -20,6 +20,10 @@ type radioStartBody struct {
 	Artist    string `json:"artist"`
 	Album     string `json:"album"`
 	Genre     string `json:"genre"`
+	// Narrow names the axis to read off the seed track ("source" / "artist" / "album" /
+	// "genre" / "library"), which is how the console sends a stored preference: it holds the
+	// track id only. Set fields above lose to it when both arrive.
+	Narrow string `json:"narrow"`
 	// Novelty is optional: absent means the middle of the dial, where known tracks
 	// still come back but a long-unheard half of the library stops being invisible.
 	Novelty *int `json:"novelty"`
@@ -40,7 +44,7 @@ func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
 		novelty = *body.Novelty
 	}
 	sess, q, err := a.zat.RadioStart(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
-		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre,
+		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
 	}, novelty)
 	if err != nil {
 		radioFail(w, err)
@@ -69,7 +73,7 @@ func (a *API) setRadioPrefs(w http.ResponseWriter, r *http.Request) {
 		novelty = *body.Novelty
 	}
 	sess, err := a.zat.RadioSetPrefs(r.Context(), r.PathValue("id"), body.DeviceKey, zatserver.RadioScope{
-		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre,
+		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
 	}, novelty)
 	if err != nil {
 		radioFail(w, err)

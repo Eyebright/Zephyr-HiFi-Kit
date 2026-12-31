@@ -1,6 +1,7 @@
 package zatserver
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"math"
@@ -91,6 +92,58 @@ func TestRadioScoreNeedsTwoSamplesForCompletion(t *testing.T) {
 	bad, _, _ := radioScore(library.RadioCandidate{ID: "t3", PlayCount: 5, LastPlayed: stale, PlaysWindow: 5, Measured: 1}, sess, anchor)
 	if good-base != 4 || bad-base != -3 {
 		t.Fatalf("completion bands: good %+d bad %+d (base %d)", good-base, bad-base, base)
+	}
+}
+
+// The console stores the listener's preference as an axis, so the seed's own fields are the
+// only values a session may narrow by. Reading them is what makes the first batch already
+// match the dial rather than the ones after it.
+func TestRadioNarrowReadsTheAxisOffTheSeed(t *testing.T) {
+	full := radioAnchor{SourceID: "s1", Artist: "Chet Baker", Album: "My Favorite Things", Genres: "Jazz; Bossa"}
+	for _, tc := range []struct {
+		name, axis string
+		want       RadioScope
+	}{
+		{"genre takes the first value", "genre", RadioScope{Genre: "Jazz"}},
+		{"album", "album", RadioScope{Album: "My Favorite Things"}},
+		{"artist", "artist", RadioScope{Artist: "Chet Baker"}},
+		{"source", "source", RadioScope{SourceID: "s1"}},
+		{"library clears every field", "library", RadioScope{}},
+		{"an unknown axis narrows nothing", "mood", RadioScope{}},
+		{"absent axis keeps what the caller sent", "", RadioScope{Artist: "Elsewhere"}},
+	} {
+		in := RadioScope{Artist: "Elsewhere", Narrow: tc.axis}
+		if tc.axis == "" {
+			in = RadioScope{Artist: "Elsewhere"}
+		}
+		if got := in.resolveNarrow(full); got != tc.want {
+			t.Errorf("%s: got %+v want %+v", tc.name, got, tc.want)
+		}
+	}
+	// A seed that does not carry the preferred axis steps to the next wider one it does; the
+	// preference degrades instead of quietly widening to the whole library.
+	thin := radioAnchor{SourceID: "s1", Artist: "Chet Baker"}
+	if got := (RadioScope{Narrow: "genre"}).resolveNarrow(thin); got != (RadioScope{Artist: "Chet Baker"}) {
+		t.Errorf("genre on an untagged seed: %+v", got)
+	}
+	if got := (RadioScope{Narrow: "album"}).resolveNarrow(thin); got != (RadioScope{Artist: "Chet Baker"}) {
+		t.Errorf("album on a single: %+v", got)
+	}
+	if got := (RadioScope{Narrow: "artist"}).resolveNarrow(radioAnchor{SourceID: "s1"}); got != (RadioScope{SourceID: "s1"}) {
+		t.Errorf("artist with no artist: %+v", got)
+	}
+	// Blank genres must not count as a value, and a seed with nothing at all narrows to
+	// the whole library whatever was asked.
+	if got := (RadioScope{Narrow: "genre"}).resolveNarrow(radioAnchor{Genres: " ; "}); got != (RadioScope{}) {
+		t.Errorf("blank genres: %+v", got)
+	}
+	if got := (RadioScope{Narrow: "album"}).resolveNarrow(radioAnchor{}); got != (RadioScope{}) {
+		t.Errorf("anchorless session: %+v", got)
+	}
+	// The axis is a request field, never session state: a persisted or polled scope must not
+	// start carrying it, or the console would read back a narrowing it cannot see the values of.
+	if enc, err := json.Marshal(RadioScope{Genre: "Jazz", Narrow: "genre"}); err != nil || strings.Contains(string(enc), "narrow") {
+		t.Fatalf("narrow leaked into the session json: %s (%v)", enc, err)
 	}
 }
 

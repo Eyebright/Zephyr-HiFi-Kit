@@ -109,6 +109,54 @@ type RadioScope struct {
 	Artist   string `json:"artist,omitempty"`
 	Album    string `json:"album,omitempty"`
 	Genre    string `json:"genre,omitempty"`
+	// Narrow names the axis to read off the seed track instead of naming its values. The
+	// console keeps the listener's preference as an axis because all it holds is the track id
+	// — the seed's genre and music source live server-side — so the fields get filled in where
+	// the anchor snapshot is. Never serialized: a session stores the resolved narrowing only.
+	Narrow string `json:"-"`
+}
+
+// radioNarrowRungs walks a requested axis down to the wider ones the seed can still carry,
+// widest last. A saved preference degrades rather than quietly opening the mix up to the
+// whole library, which is not what the listener asked for.
+var radioNarrowRungs = map[string][]string{
+	"genre":  {"genre", "artist", "source"},
+	"album":  {"album", "artist", "source"},
+	"artist": {"artist", "source"},
+	"source": {"source"},
+}
+
+// resolveNarrow turns Narrow into the fields on hand. "library" and an unknown axis both
+// mean no narrowing, and no field is read off a seed that does not carry it.
+func (sc RadioScope) resolveNarrow(a radioAnchor) RadioScope {
+	want := sc.Narrow
+	if want == "" {
+		sc.Narrow = ""
+		return sc
+	}
+	for _, axis := range radioNarrowRungs[want] {
+		switch axis {
+		case "genre":
+			for _, g := range library.RadioGenres(a.Genres) {
+				if g = strings.TrimSpace(g); g != "" {
+					return RadioScope{Genre: g}
+				}
+			}
+		case "album":
+			if a.Album != "" {
+				return RadioScope{Album: a.Album}
+			}
+		case "artist":
+			if a.Artist != "" {
+				return RadioScope{Artist: a.Artist}
+			}
+		case "source":
+			if a.SourceID != "" {
+				return RadioScope{SourceID: a.SourceID}
+			}
+		}
+	}
+	return RadioScope{}
 }
 
 // RadioSession is one device's live radio: what it was seeded from, how far it may
@@ -304,6 +352,9 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 		}
 		sess.Anchor.Campaigns = library.MatchCampaignsFor(t.RelPath)
 	}
+	// Read the requested axis off the seed before the first batch is picked, so a saved
+	// preference narrows the very entries the listener hears rather than only the ones after.
+	sess.Scope = sess.Scope.resolveNarrow(sess.Anchor)
 	s.radio.mu.Lock()
 	s.radio.load(s)
 	s.radio.sessions[target.DeviceKey] = sess
@@ -396,6 +447,7 @@ func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty int) er
 	if !ok {
 		return ErrNoSession
 	}
+	scope = scope.resolveNarrow(sess.Anchor)
 	if sess.Scope.Genre != scope.Genre {
 		// A different genre is a fresh promise, so it starts on true labels again and only
 		// falls back once that face runs dry.

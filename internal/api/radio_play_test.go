@@ -248,6 +248,66 @@ func TestRadioScopeNarrowsThePool(t *testing.T) {
 	}
 }
 
+// A stored preference names an axis, not values: the console holds the seed's track id and
+// nothing else, so the server has to read the narrowing off the anchor before the first batch
+// is picked — otherwise the listener's first few tracks come from the wide face they asked out of.
+func TestRadioNarrowAxisResolvesAgainstTheSeed(t *testing.T) {
+	base, _, dir, a := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-narrow")
+	seedRadioLibrary(t, dir, 40)
+
+	s, body := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{"track_id": radioTrackID(0), "narrow": "album"})
+	if s != http.StatusOK {
+		t.Fatalf("narrow start: %d %s", s, body)
+	}
+	var reply struct {
+		Radio struct {
+			Scope  zatserver.RadioScope `json:"scope"`
+			Served int                  `json:"served"`
+		} `json:"radio"`
+	}
+	if err := json.Unmarshal(body, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Radio.Scope.Album != "Aurora Vol1" || reply.Radio.Scope.Artist != "" {
+		t.Fatalf("axis resolved wrong: %+v", reply.Radio.Scope)
+	}
+	if reply.Radio.Served == 0 {
+		t.Fatal("an axis-narrowed start served nothing")
+	}
+	if strings.Contains(string(body), "narrow") {
+		t.Fatalf("the axis leaked into the session reply: %s", body)
+	}
+	for i := 0; i < 10; i++ {
+		stepQueue(t, a, nodeID)
+	}
+	for artist, n := range servedArtists(t, dir) {
+		if artist != "Aurora" && n > 0 {
+			t.Fatalf("the seed's album leaked to %s: %d picks", artist, n)
+		}
+	}
+
+	// The same axis vocabulary retunes a live session, and replacing the narrowing wholesale
+	// means the album field has to go, not sit alongside the new genre.
+	s, body = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/settings", map[string]any{"narrow": "genre"})
+	if s != http.StatusOK {
+		t.Fatalf("narrow retune: %d %s", s, body)
+	}
+	// Decoded into a fresh value: the scope fields are omitempty, so reusing the buffer above
+	// would leave the album sitting next to the new genre.
+	var retuned struct {
+		Radio struct {
+			Scope zatserver.RadioScope `json:"scope"`
+		} `json:"radio"`
+	}
+	if err := json.Unmarshal(body, &retuned); err != nil {
+		t.Fatal(err)
+	}
+	if retuned.Radio.Scope != (zatserver.RadioScope{Genre: "Electronic"}) {
+		t.Fatalf("retuned scope: %+v", retuned.Radio.Scope)
+	}
+}
+
 func TestRadioStartWithoutCandidates(t *testing.T) {
 	base, _, dir, a := setupFullAPI(t, "dev")
 	nodeID := registerNode(t, base, "radio-empty")
