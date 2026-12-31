@@ -1241,5 +1241,22 @@ I18n.register("app", {
   "radioWhyAway": ["久未听", "久未聽", "Long unheard"],
   "radioWhyPace": ["时长相近", "時長相近", "Similar length"],
   "radioWhyCooling": ["刚播过仍排入", "剛播過仍排入", "Just played, still queued"],
-  "radioWhyLoose": ["间隔已放宽", "間隔已放寬", "Spacing rules relaxed"]
+  "radioWhyLoose": ["间隔已放宽", "間隔已放寬", "Spacing rules relaxed"],
+  "radioPanelTitle": ["电台设定", "電臺設定", "Radio settings"],
+  "radioPanelOffTip": ["开启随意听后可调选曲范围与新曲倾向", "開啟隨意聽後可調選曲範圍與新曲傾向", "Turn radio on to set the pool and the new-track dial."],
+  "radioReadout": ["电台已排 {served} 首，队列还剩 {tail} 首", "電臺已排 {served} 首，佇列還剩 {tail} 首", "Radio queued {served} tracks. {tail} left in the queue."],
+  "radioWhyCurrent": ["这一首的选曲理由", "這一首的選曲理由", "Why this track"],
+  "radioWhyManual": ["这一首是你自己排的", "這一首是你自己排的", "You queued this one yourself."],
+  "radioScopeTitle": ["选曲范围", "選曲範圍", "Track pool"],
+  "radioScopeLibrary": ["整个曲库", "整個曲庫", "Whole library"],
+  "radioScopeSource": ["只放这个音乐源", "只放這個音樂源", "Only this music source"],
+  "radioScopeArtist": ["只放这位艺人", "只放這位藝人", "Only this artist"],
+  "radioScopeAlbum": ["只放这张专辑", "只放這張專輯", "Only this album"],
+  "radioScopeGenre": ["只放这个流派", "只放這個流派", "Only this genre"],
+  "radioScopeNeedAnchor": ["当前曲目缺少这项信息", "當前曲目缺少這項資訊", "The current track has no value for this."],
+  "radioNoveltyTitle": ["新曲倾向", "新曲傾向", "New-track dial"],
+  "radioNoveltyLow": ["偏熟", "偏熟", "Familiar"],
+  "radioNoveltyMid": ["均衡", "均衡", "Balanced"],
+  "radioNoveltyHigh": ["偏新", "偏新", "Fresh"],
+  "radioAppliedToast": ["电台设定已更新", "電臺設定已更新", "Radio settings updated"]
 });

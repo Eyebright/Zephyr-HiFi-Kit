@@ -1552,6 +1552,102 @@ async function radioToggle(deviceKey) {
     paintTransit(deviceKey);
   }
 }
+// 电台设定收在一颗弹层键里：选曲范围与新曲倾向改的都是服务端那条会话，跑道读数与「这一首为
+// 什么排进来」也落在这里——触屏没有 hover，开关的几种说明只有这样才能上屏。键位与开关同现同灭。
+const RADIO_SCOPES = [
+  ["library", "globe", "radioScopeLibrary"], ["source", "server", "radioScopeSource"],
+  ["artist", "person", "radioScopeArtist"], ["album", "disc", "radioScopeAlbum"],
+  ["genre", "genre", "radioScopeGenre"]
+];
+const RADIO_NOVELTY = [[0, "radioNoveltyLow"], [5, "radioNoveltyMid"], [10, "radioNoveltyHigh"]];
+// 收窄字段一律取自服务端的种子曲：客户端手上的曲目对象没有流派与源，自己拼会把上一首的种子接到
+// 这一首的范围上。字段缺失时这一档直接禁用，而不是发一个什么都不筛的假收窄。
+function radioScopeFields(anchor, scope) {
+  const a = anchor || {};
+  if (scope === "library") return {};
+  if (scope === "source") return a.source_id ? { source_id: a.source_id } : null;
+  if (scope === "artist") return a.artist ? { artist: a.artist } : null;
+  if (scope === "album") return a.album ? { album: a.album } : null;
+  if (scope !== "genre") return null;
+  const genre = String(a.genres || "").split(/[;|]/).map(s => s.trim()).filter(Boolean)[0] || "";
+  return genre ? { genre } : null;
+}
+// 会话上的 scope 是哪个字段有值就算哪一档；服务端读回来的空串等于没收窄。
+function radioScopeKey(scope) {
+  const s = scope || {};
+  if (s.source_id) return "source";
+  if (s.artist) return "artist";
+  if (s.album) return "album";
+  if (s.genre) return "genre";
+  return "library";
+}
+function plyRadioPanelShell() {
+  return `<details class="pop ply-radio-cfg" id="ply-radio-cfg" data-disabled="1"><summary id="ply-radio-cfg-btn" aria-label="${appH("radioPanelTitle")}" aria-expanded="false" title="${appH("radioPanelTitle")}">${icon("sliders", 12)}</summary><div class="pop-menu" role="menu" id="ply-radio-cfg-menu"></div></details>`;
+}
+function paintRadioPanel(deviceKey, enabled) {
+  const wrap = $("#ply-radio-cfg"), menu = $("#ply-radio-cfg-menu");
+  if (!wrap || !menu) return;
+  const q = S.nodeQueue[deviceKey] || {};
+  const radio = q.radio || {};
+  const sess = radio.session || {};
+  const on = !!radio.active;
+  // 关掉电台时不让人改一份不存在的会话：范围字段本来就从种子曲推导，电台未起就没有种子。
+  const usable = on && enabled && PB.radioBusy !== deviceKey;
+  wrap.dataset.disabled = usable ? "0" : "1";
+  // 在途写只压可点性、不收面板：否则改一档面板当场合上，第二档还得再点开一次。
+  if (!on || !enabled) wrap.open = false;
+  const anchor = sess.anchor || {};
+  const current = radioScopeKey(sess.scope);
+  const novelty = Number(sess.novelty);
+  const rows = q.tracks || [];
+  const now = rows[Number(q.position) || 0] || {};
+  const why = radioReasonText(now.reason) || appT("radioWhyManual");
+  const scopeItems = RADIO_SCOPES.map(([k, ic, label]) => {
+    const dead = !radioScopeFields(anchor, k);
+    const on2 = on && current === k;
+    return `<button class="pop-item${on2 ? " active" : ""}" role="menuitemradio" aria-checked="${on2}" data-act="radio-scope" data-id="${esc(deviceKey)}" data-scope="${k}"${dead ? ` disabled title="${appH("radioScopeNeedAnchor")}"` : ""}>${icon(ic, 16)}<span>${appT(label)}</span><span class="pop-check">${icon("check", 13)}</span></button>`;
+  }).join("");
+  const noveltyItems = RADIO_NOVELTY.map(([n, label]) => {
+    const on2 = on && novelty === n;
+    return `<button class="pop-item${on2 ? " active" : ""}" role="menuitemradio" aria-checked="${on2}" data-act="radio-novelty" data-id="${esc(deviceKey)}" data-n="${n}"><span>${appT(label)}</span><span class="pop-check">${icon("check", 13)}</span></button>`;
+  }).join("");
+  menu.innerHTML = `<div class="pop-head">${on ? appH("radioReadout", { served: Number(sess.served) || 0, tail: Number(radio.tail) || 0 }) : appH("radioPanelOffTip")}</div>` +
+    (on ? `<div class="pop-head ply-radio-group">${appH("radioWhyCurrent")}</div><div class="pop-head ply-radio-why">${esc(why)}</div>` : "") +
+    `<div class="pop-head ply-radio-group">${appH("radioScopeTitle")}</div>${scopeItems}<div class="pop-head ply-radio-group">${appH("radioNoveltyTitle")}</div>${noveltyItems}`;
+}
+// 改设定走 radio/settings 而不是「关掉再开」：重启会话会清掉已排计数与理由表，队列里那些行就
+// 成了有序无名——界面在撒谎。所以只做乐观回显，真态由正在跑的队列轮询带回。
+async function radioRetune(deviceKey, patch) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const q = S.nodeQueue[deviceKey];
+  const prev = q && q.radio && q.radio.session;
+  if (!prev) return;
+  const fields = "scope" in patch ? radioScopeFields(prev.anchor, patch.scope) : {};
+  if ("scope" in patch && !fields) {
+    toast(appT("radioScopeNeedAnchor"), "err");
+    return;
+  }
+  const novelty = "novelty" in patch ? Number(patch.novelty) || 0 : Number(prev.novelty) || 0;
+  // settings 的收窄字段是整表覆盖，不是增量：无论改的是哪一档，四份字段都整套带回，退望
+  // 整个曲库就是四份全空。乐观回显与写请求共用这一份，滚回时才有可比的原值。
+  const scopeObj = { source_id: "", artist: "", album: "", genre: "", ...("scope" in patch ? fields : prev.scope || {}) };
+  PB.radioBusy = deviceKey;
+  q.radio.session = { ...prev, novelty, scope: scopeObj };
+  paintTransit(deviceKey);
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/radio/settings`, { device_key: deviceKey, novelty, ...scopeObj });
+    if (r && r.radio) q.radio.session = r.radio;
+    toast(appT("radioAppliedToast"), "ok");
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    q.radio.session = prev;
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
+}
 // 服务端给的理由是打分时顺手产出的闭集 token，不是自由文案：认得的翻成词条，认不出的整段
 // 丢掉——宁可不显示，也不把内部字段名播报给用户。
 const RADIO_REASON_KEYS = {
@@ -1565,7 +1661,9 @@ function radioReasonText(reason) {
 }
 function radioReasonSuffix(reason) {
   const text = radioReasonText(reason);
-  return text ? ` · <span class="q-reason" title="${appH("radioWhyTitle")}">${esc(text)}</span>` : "";
+  // 徽标先行：电台续排的行要在副信息里一眼认得出，否则队列看着像自己攒的那份。理由本身读不懂
+  // 也不打紧——它是附注，认不出的 token 上面已经整段丢掉了。
+  return text ? ` · <span class="q-reason">${icon("radio", 11)}<span title="${appH("radioWhyTitle")}">${esc(text)}</span></span>` : "";
 }
 const PB = {
   deviceKey: "", nodeId: "", device: null, chosen: false,
@@ -5202,6 +5300,10 @@ Object.assign(ACT, {
   },
   // 开关只活在队列操作条，设备键随行上的 data-id 走（与 ply-clear 同口径），PLY 只是兜底。
   "ply-radio-toggle": (ds, el) => busyAct(el, () => radioToggle(ds.id || PLY.deviceKey)),
+  // 面板两档改的都是同一条会话，勾选由乐观回显当场落位、真态随队列轮询带回；PB.radioBusy 已经
+  // 把整块面板压成不可点，所以不必再给每颗键挂 busyAct 的转圈。
+  "radio-scope": ds => radioRetune(ds.id || PLY.deviceKey, { scope: ds.scope }),
+  "radio-novelty": ds => radioRetune(ds.id || PLY.deviceKey, { novelty: Number(ds.n) }),
   // 阶段 D2c 子轮一："ply-save" 随 plySaveQueue 迁入 frontend/packages/control/player.js。
 });
 

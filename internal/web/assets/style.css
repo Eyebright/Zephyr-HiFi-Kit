@@ -903,8 +903,14 @@ img.cover.big { object-fit: cover; background: none; }
    停顿态（候选见底补不上曲目）转深琥珀，表示电台还开着但没在续排。 */
 .ply-radio.active { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .ply-radio.stale { color: var(--amber); border-color: rgba(var(--amber-rgb),.55); }
-/* 队列行的选曲理由：文字仍走副信息的淡色，点线下划线只提示可悬停看全称。 */
-.q-reason { border-bottom: 1px dotted rgba(var(--gold-rgb),.55); cursor: help; }
+/* 队列行的选曲理由：电台徽标先做归因，文字仍走副信息的淡色，点线下划线只提示可悬停看全称。 */
+.q-reason { display: inline-flex; align-items: center; gap: 3px; cursor: help; }
+.q-reason svg { flex: none; color: var(--gold); }
+.q-reason span { border-bottom: 1px dotted rgba(var(--gold-rgb),.55); }
+/* 电台设定面板：读数占头一段，分组之间用细线拉开；开关灭着的时候这颗键整块不可点。 */
+.ply-radio-cfg .pop-menu { min-width: 208px; }
+.ply-radio-group { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ply-radio-why { color: var(--text); }
 .pop[open] > summary, .pb-sleep.active > summary { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pop[data-disabled="1"] > summary { opacity: .4; pointer-events: none; }
 .pop-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 70; min-width: 170px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }
