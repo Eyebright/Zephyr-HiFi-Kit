@@ -1611,9 +1611,12 @@ function paintRadioPanel(deviceKey, enabled) {
     const on2 = on && novelty === n;
     return `<button class="pop-item${on2 ? " active" : ""}" role="menuitemradio" aria-checked="${on2}" data-act="radio-novelty" data-id="${esc(deviceKey)}" data-n="${n}"><span>${appT(label)}</span><span class="pop-check">${icon("check", 13)}</span></button>`;
   }).join("");
+  // 停顿有三种（候选见底、读取失败、队列装满），只有见底是"放宽范围"解得了的，服务端把种类带回
+  // 来说话，界面才好在正确那一种上指路。已在整库档时无从再宽，不劝。
+  const widen = on && sess.stall === "pool" && current !== "library";
   menu.innerHTML = `<div class="pop-head">${on ? appH("radioReadout", { served: Number(sess.served) || 0, tail: Number(radio.tail) || 0 }) : appH("radioPanelOffTip")}</div>` +
     (on ? `<div class="pop-head ply-radio-group">${appH("radioWhyCurrent")}</div><div class="pop-head ply-radio-why">${esc(why)}</div>` : "") +
-    `<div class="pop-head ply-radio-group">${appH("radioScopeTitle")}</div>${scopeItems}<div class="pop-head ply-radio-group">${appH("radioNoveltyTitle")}</div>${noveltyItems}`;
+    `<div class="pop-head ply-radio-group">${appH("radioScopeTitle")}</div>${widen ? `<div class="pop-head ply-radio-stall">${appH("radioStalledNarrowTip")}</div>` : ""}${scopeItems}<div class="pop-head ply-radio-group">${appH("radioNoveltyTitle")}</div>${noveltyItems}`;
 }
 // 改设定走 radio/settings 而不是「关掉再开」：重启会话会清掉已排计数与理由表，队列里那些行就
 // 成了有序无名——界面在撒谎。所以只做乐观回显，真态由正在跑的队列轮询带回。

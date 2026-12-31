@@ -911,6 +911,7 @@ img.cover.big { object-fit: cover; background: none; }
 .ply-radio-cfg .pop-menu { min-width: 208px; }
 .ply-radio-group { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .ply-radio-why { color: var(--text); }
+.ply-radio-stall { color: var(--amber); }
 .pop[open] > summary, .pb-sleep.active > summary { color: var(--gold); border-color: rgba(var(--gold-rgb),.5); background: rgba(var(--gold-rgb),.08); }
 .pop[data-disabled="1"] > summary { opacity: .4; pointer-events: none; }
 .pop-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 70; min-width: 170px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--panel-rgb),.99); box-shadow: 0 14px 36px rgba(var(--shadow-rgb),.5); }

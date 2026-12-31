@@ -13370,6 +13370,17 @@
     },
     {
       "indent": "  ",
+      "key": "radioStalledNarrowTip",
+      "quoted": true,
+      "values": [
+        "这一档的曲目排完了，选「整个曲库」继续",
+        "這一檔的曲目排完了，選「整個曲庫」繼續",
+        "This tier has nothing left. Pick Whole library to continue."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
       "key": "radioNeedDevice",
       "quoted": true,
       "values": [

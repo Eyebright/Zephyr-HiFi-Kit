@@ -1227,6 +1227,7 @@ I18n.register("app", {
   "radioOffTip": ["开启随意听，服务端会自动续排曲目", "開啟隨意聽，服務端會自動續排曲目", "Turn on radio. The server keeps queueing tracks for you."],
   "radioOnTip": ["关闭随意听，已排入的曲目保留", "關閉隨意聽，已排入的曲目保留", "Turn radio off. Tracks already queued stay in the queue."],
   "radioStalledTip": ["随意听暂时补不上曲目", "隨意聽暫時補不上曲目", "Radio has no more tracks to queue right now."],
+  "radioStalledNarrowTip": ["这一档的曲目排完了，选「整个曲库」继续", "這一檔的曲目排完了，選「整個曲庫」繼續", "This tier has nothing left. Pick Whole library to continue."],
   "radioNeedDevice": ["先选择播放设备", "先選擇播放裝置", "Pick a playback device first"],
   "radioStartedToast": ["随意听已开启，累计排入 {count} 首", "隨意聽已開啟，累計排入 {count} 首", "Radio on. {count} tracks queued so far."],
   "radioStartedArmedToast": ["随意听已开启，手头队列播完后续排", "隨意聽已開啟，手頭隊列播完後續排", "Radio on. It queues more once this queue runs out."],

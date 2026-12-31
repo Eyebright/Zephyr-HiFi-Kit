@@ -1225,6 +1225,7 @@ I18n.registerLocale("en", "app", {
     radioOffTip: "Turn on radio. The server keeps queueing tracks for you.",
     radioOnTip: "Turn radio off. Tracks already queued stay in the queue.",
     radioStalledTip: "Radio has no more tracks to queue right now.",
+    radioStalledNarrowTip: "This tier has nothing left. Pick Whole library to continue.",
     radioNeedDevice: "Pick a playback device first",
     radioStartedToast: "Radio on. {count} tracks queued so far.",
     radioStartedArmedToast: "Radio on. It queues more once this queue runs out.",

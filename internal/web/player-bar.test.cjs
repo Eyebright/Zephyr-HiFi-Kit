@@ -4826,6 +4826,32 @@ test("电台面板随开关同灭同亮，跑道读数与当前曲理由一起�
   assert.equal([...h.el("ply-radio-cfg-menu").querySelectorAll("[data-n]")].find(el => el.dataset.n === "5").classList.contains("active"), true, "新曲倾向同样只亮一档");
 });
 
+test("停顿只在候选见底那种情形指路回整个曲库，另两种不劝", async t => {
+  const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
+  const key = deviceKey("a");
+  const tip = () => h.run("appT('radioStalledNarrowTip')");
+  const menu = () => h.el("ply-radio-cfg-menu");
+  const stalled = (scope, stall) => ({
+    tracks: [{ track_id: "song-a" }], position: 0,
+    radio: {
+      active: true,
+      session: {
+        served: 9, novelty: 5, last_error: "候选池已空", stall, scope,
+        anchor: { artist: "歌手", album: "专辑", genres: "Electronic;Ambient", source_id: "srv" }
+      }
+    }
+  });
+  h.queues[key] = stalled({ artist: "歌手" }, "pool"); await h.tick();
+  assert.ok(menu().innerHTML.includes(tip()), "见底且收窄着：这句话落在范围那一节里");
+  assert.equal([...menu().querySelectorAll("[data-scope]")].find(el => el.dataset.scope === "library").disabled, false, "退路那颗键当场可点，不必另造一颗");
+  h.queues[key] = stalled({ artist: "歌手" }, "queue"); await h.tick();
+  assert.ok(!menu().innerHTML.includes(tip()), "队列装满时劝人放宽范围是错的");
+  h.queues[key] = stalled({ artist: "歌手" }, "read"); await h.tick();
+  assert.ok(!menu().innerHTML.includes(tip()), "读取失败也不是范围的问题");
+  h.queues[key] = stalled({}, "pool"); await h.tick();
+  assert.ok(!menu().innerHTML.includes(tip()), "已经在整个曲库上，无处可宽就不指路");
+});
+
 test("范围档位按种子曲的字段给，缺字段就禁用也不写服务端", async t => {
   const h = harness(t); await h.live(); await h.run("openPlayer('a::hw:1')");
   const key = deviceKey("a");

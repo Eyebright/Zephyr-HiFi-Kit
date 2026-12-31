@@ -1225,6 +1225,7 @@ I18n.registerLocale("zh-CN", "app", {
     radioOffTip: "开启随意听，服务端会自动续排曲目",
     radioOnTip: "关闭随意听，已排入的曲目保留",
     radioStalledTip: "随意听暂时补不上曲目",
+    radioStalledNarrowTip: "这一档的曲目排完了，选「整个曲库」继续",
     radioNeedDevice: "先选择播放设备",
     radioStartedToast: "随意听已开启，累计排入 {count} 首",
     radioStartedArmedToast: "随意听已开启，手头队列播完后续排",

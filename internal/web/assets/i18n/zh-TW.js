@@ -1225,6 +1225,7 @@ I18n.registerLocale("zh-TW", "app", {
     radioOffTip: "開啟隨意聽，服務端會自動續排曲目",
     radioOnTip: "關閉隨意聽，已排入的曲目保留",
     radioStalledTip: "隨意聽暫時補不上曲目",
+    radioStalledNarrowTip: "這一檔的曲目排完了，選「整個曲庫」繼續",
     radioNeedDevice: "先選擇播放裝置",
     radioStartedToast: "隨意聽已開啟，累計排入 {count} 首",
     radioStartedArmedToast: "隨意聽已開啟，手頭隊列播完後續排",
