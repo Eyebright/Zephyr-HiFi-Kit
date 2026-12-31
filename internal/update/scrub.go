@@ -35,7 +35,19 @@ const (
 	ScrubItemStage = "stage"
 	ScrubItemFeed  = "feed-cache"
 	ScrubItemDist  = "dist-packages"
+	// The database-side rows. update-nodes removes fleet bookkeeping for terminals
+	// that are gone or long-offline; volume-discoveries removes USB candidates the
+	// operator never confirmed within the staleness window; browse-cache is
+	// report-only because its generations prune themselves.
+	ScrubItemUpdateNodes = "update-nodes"
+	ScrubItemDiscoveries = "volume-discoveries"
+	ScrubItemBrowseCache = "browse-cache"
 )
+
+// scrubRowStaleDays is the shared staleness window for the database rows, aligned
+// with the feed cache's 30 days. Predicates floor it to local midnight so the
+// preview token stays reproducible within one day instead of racing the clock.
+const scrubRowStaleDays = 30
 
 // Staleness windows. 30d for the channel cache mirrors the reasoning behind the
 // database-side retention: anything the poller refreshed recently is an asset, not
@@ -374,15 +386,38 @@ func (s *Service) scrubCands(now time.Time, busy bool) map[string][]scrubCandida
 	}
 }
 
-// scrubToken binds the preview: sorted "id/name/size" lines over every whitelisted
-// item, hashed. Execution re-derives the same all-items digest — an operator who
-// checked one row still aborts if any row moved, because the digest they were
-// shown covered the whole tree.
-func scrubToken(byID map[string][]scrubCandidate) string {
+// The whitelist order: file scans first, then the database row items. scrubAllIDs
+// drives the preview rows and the id validation; the two halves drive the token
+// lines, and only the file half is walked for deletion — row items delete by SQL.
+var (
+	scrubFileIDs = []string{ScrubItemStage, ScrubItemFeed, ScrubItemDist}
+	scrubRowIDs  = []string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemBrowseCache}
+	scrubAllIDs  = append(append([]string{}, scrubFileIDs...), scrubRowIDs...)
+)
+
+func isScrubRowItem(id string) bool {
+	return id == ScrubItemUpdateNodes || id == ScrubItemDiscoveries || id == ScrubItemBrowseCache
+}
+
+// scrubToken binds the preview: sorted "id/name/size" lines over every file
+// candidate plus one aggregate line per deletable row item, hashed. Execution
+// re-derives the same digest — an operator who checked one row still aborts if any
+// row moved, because the digest they were shown covered the whole tree. The
+// report-only browse cache stays out of the binding: it churns with ordinary
+// browsing and nothing here deletes it.
+func scrubToken(byID map[string][]scrubCandidate, rows map[string]scrubRowCount) string {
 	var lines []string
-	for _, id := range scrubAllIDs {
+	for _, id := range scrubFileIDs {
 		for _, c := range byID[id] {
 			lines = append(lines, fmt.Sprintf("%s/%s/%d", id, c.name, c.size))
+		}
+	}
+	for _, id := range scrubRowIDs {
+		if id == ScrubItemBrowseCache {
+			continue
+		}
+		if rc, ok := rows[id]; ok {
+			lines = append(lines, fmt.Sprintf("%s/rows/%d", id, rc.count))
 		}
 	}
 	sort.Strings(lines)
@@ -390,20 +425,33 @@ func scrubToken(byID map[string][]scrubCandidate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// scrubAllIDs fixes both the preview's row order and the token's coverage.
-var scrubAllIDs = []string{ScrubItemStage, ScrubItemFeed, ScrubItemDist}
-
 // ScrubPreview answers the maintenance card. It never deletes and never polls the
 // feed: the dist row's grey-out reads the offline state the machine already holds.
 func (s *Service) ScrubPreview() ScrubPreview {
 	now := time.Now()
 	busy := s.stageBusy()
 	byID := s.scrubCands(now, busy)
+	rows := s.scrubRows(scrubStaleDayFloor(now))
 	roots := map[string]string{ScrubItemStage: s.opt.StageDir, ScrubItemFeed: s.opt.FeedCacheDir, ScrubItemDist: s.opt.DistDir}
 	offline := s.ServerStatus().State == "offline"
 	var items []ScrubItem
 	for _, id := range scrubAllIDs {
 		it := ScrubItem{ID: id, Deletable: true}
+		if isScrubRowItem(id) {
+			rc, ok := rows[id]
+			switch {
+			case !ok:
+				it.Reason = "unwritable"
+				it.Deletable = false
+			case id == ScrubItemBrowseCache:
+				it.Reason = "auto_prune"
+				it.Deletable = false
+			}
+			it.Count = rc.count
+			it.Bytes = rc.bytes
+			items = append(items, it)
+			continue
+		}
 		switch {
 		case roots[id] == "":
 			it.Reason = "not_configured"
@@ -424,35 +472,88 @@ func (s *Service) ScrubPreview() ScrubPreview {
 		}
 		items = append(items, it)
 	}
-	return ScrubPreview{Items: items, PreviewToken: scrubToken(byID)}
+	return ScrubPreview{Items: items, PreviewToken: scrubToken(byID, rows)}
+}
+
+// scrubRowCount is the database rows' preview answer: candidate count and, where
+// cheap to aggregate, bytes. A failed query degrades that item to undeletable with
+// a reason instead of sinking the whole list.
+type scrubRowCount struct {
+	count int
+	bytes int64
+	ok    bool
+}
+
+// scrubStaleDayFloor is the shared cutoff for the row predicates: midnight of the
+// day scrubRowStaleDays ago. Flooring to a day boundary keeps the preview token
+// valid across a whole day instead of letting the clock drift it apart.
+func scrubStaleDayFloor(now time.Time) int64 {
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return day.AddDate(0, 0, -scrubRowStaleDays).Unix()
+}
+
+const (
+	scrubUpdateNodesWhere = `v.node_id IS NULL OR (v.status = 'offline' AND v.last_seen < ?)`
+	scrubDiscoveryWhere   = `state = 'pending' AND last_seen < ?`
+)
+
+func (s *Service) scrubRows(cutoff int64) map[string]scrubRowCount {
+	out := map[string]scrubRowCount{}
+	if s.db == nil {
+		return out
+	}
+	var n int
+	// Convergence bookkeeping for terminals the registry no longer holds, plus
+	// still-listed terminals offline past the window: either way nothing will
+	// retry these rows, and fleetTick reloads the table wholesale each pass.
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM update_nodes u LEFT JOIN nodes v ON v.node_id = u.node_id WHERE `+scrubUpdateNodesWhere, cutoff).Scan(&n); err == nil {
+		out[ScrubItemUpdateNodes] = scrubRowCount{count: n, ok: true}
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM volume_discoveries WHERE `+scrubDiscoveryWhere, cutoff).Scan(&n); err == nil {
+		out[ScrubItemDiscoveries] = scrubRowCount{count: n, ok: true}
+	}
+	var bytes int64
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(LENGTH(body)), 0) FROM browse_cache`).Scan(&n, &bytes); err == nil {
+		out[ScrubItemBrowseCache] = scrubRowCount{count: n, bytes: bytes, ok: true}
+	}
+	return out
 }
 
 // Scrub deletes exactly the whitelisted candidates behind the checked ids. A
 // candidate that vanished or turned unwritable since the preview is skipped and
 // counted nowhere; the rest of the pass continues, and the per-item report says
 // honestly how much was reclaimed. Dist deletions drop their SHA256SUMS line in
-// the same step so /dl/ never advertises bytes it no longer serves.
+// the same step so /dl/ never advertises bytes it no longer serves. Row items
+// delete under the same predicate the preview counted with: the token binds the
+// counts, RowsAffected reports what actually left. The report-only browse cache
+// is never executable.
 func (s *Service) Scrub(ids []string, token string) (ScrubReport, error) {
 	if len(ids) == 0 {
 		return ScrubReport{}, ErrScrubItems
 	}
 	for _, id := range ids {
-		if id != ScrubItemStage && id != ScrubItemFeed && id != ScrubItemDist {
+		if !containsID(scrubAllIDs, id) || id == ScrubItemBrowseCache {
 			return ScrubReport{}, ErrScrubItems
 		}
 	}
 	now := time.Now()
 	busy := s.stageBusy()
 	byID := s.scrubCands(now, busy)
+	rows := s.scrubRows(scrubStaleDayFloor(now))
 	if busy && containsID(ids, ScrubItemStage) {
 		return ScrubReport{}, ErrScrubActive
 	}
-	if scrubToken(byID) != token {
+	if scrubToken(byID, rows) != token {
 		return ScrubReport{}, ErrScrubPreviewMismatch
 	}
 	report := ScrubReport{}
 	for _, id := range ids {
 		out := ScrubOutcome{ID: id}
+		if isScrubRowItem(id) {
+			out.Deleted = s.scrubDeleteRows(id, scrubStaleDayFloor(now))
+			report.Items = append(report.Items, out)
+			continue
+		}
 		for _, c := range byID[id] {
 			var err error
 			if c.dir {
@@ -473,6 +574,36 @@ func (s *Service) Scrub(ids []string, token string) (ScrubReport, error) {
 		report.FreedBytes += out.Bytes
 	}
 	return report, nil
+}
+
+// scrubDeleteRows applies one row item's deletion with the preview's cutoff. A
+// failed statement reports zero rather than a half-truth; the token match already
+// proved the tables were readable, so a failure here means the rows moved under us.
+// SQLite has no multi-table DELETE, hence the id-list subquery for the join case.
+func (s *Service) scrubDeleteRows(id string, cutoff int64) int {
+	if s.db == nil {
+		return 0
+	}
+	var query string
+	switch id {
+	case ScrubItemUpdateNodes:
+		query = `DELETE FROM update_nodes WHERE node_id IN (
+			SELECT u.node_id FROM update_nodes u LEFT JOIN nodes v ON v.node_id = u.node_id
+			WHERE ` + scrubUpdateNodesWhere + `)`
+	case ScrubItemDiscoveries:
+		query = `DELETE FROM volume_discoveries WHERE ` + scrubDiscoveryWhere
+	default:
+		return 0
+	}
+	res, err := s.db.Exec(query, cutoff)
+	if err != nil {
+		return 0
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0
+	}
+	return int(n)
 }
 
 func containsID(ids []string, want string) bool {

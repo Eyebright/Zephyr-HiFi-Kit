@@ -217,4 +217,98 @@ func TestScrubRejectsUnknownItems(t *testing.T) {
 	if _, err := h.sv.Scrub([]string{"secrets"}, "x"); err != ErrScrubItems {
 		t.Fatalf("unknown id = %v", err)
 	}
+	// browse-cache is previewed but never executable, even with a live token.
+	p := h.sv.ScrubPreview()
+	if _, err := h.sv.Scrub([]string{ScrubItemBrowseCache}, p.PreviewToken); err != ErrScrubItems {
+		t.Fatalf("browse-cache scrub = %v", err)
+	}
+}
+
+// The row items count the stale fleet bookkeeping, bind it into the preview token,
+// delete under exactly the counted predicate, and leave fresh or decided rows alone.
+func TestScrubRowItems(t *testing.T) {
+	stage := t.TempDir()
+	scrubPut(t, stage, "hifihub-agent_0.1.0_arm64.deb", "old agent staged")
+
+	h := newHarness(t, stubFeed{}, Options{
+		Current: "0.4.0", FleetEnabled: true, MaxParallel: 2, MaxAttempts: 3, RingPercent: 100,
+		DistDir: t.TempDir(), StageDir: stage, FeedCacheDir: t.TempDir(),
+	})
+	db := h.st.DB
+	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	fresh := time.Now().Unix()
+	mustExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`INSERT INTO nodes (node_id,alias,arch,status,agent_version,authorized,playing,play_protect,registered_at,last_seen)
+		VALUES('n-on','n-on','arm64','online','0.3.0',0,0,0,?,?)`, fresh, fresh)
+	mustExec(`INSERT INTO nodes (node_id,alias,arch,status,agent_version,authorized,playing,play_protect,registered_at,last_seen)
+		VALUES('n-off','n-off','arm64','offline','0.3.0',0,0,0,?,?)`, fresh, old)
+	mustExec(`INSERT INTO nodes (node_id,alias,arch,status,agent_version,authorized,playing,play_protect,registered_at,last_seen)
+		VALUES('n-recent','n-recent','arm64','offline','0.3.0',0,0,0,?,?)`, fresh, fresh)
+	for _, id := range []string{"n-gone", "n-off", "n-on", "n-recent"} {
+		mustExec(`INSERT INTO update_nodes (node_id,target,state,attempts,last_attempt,command_id,detail,stage)
+			VALUES(?,'0.3.0','failed',1,?,?, '', '')`, id, fresh, "cmd-"+id)
+	}
+	mustExec(`INSERT INTO volume_discoveries (uuid,mount_point,label,fs_type,total_bytes,state,first_seen,last_seen)
+		VALUES('d1','/mnt/d1','STALE','vfat',1, 'pending',?,?)`, old, old)
+	mustExec(`INSERT INTO volume_discoveries (uuid,mount_point,label,fs_type,total_bytes,state,first_seen,last_seen)
+		VALUES('d2','/mnt/d2','FRESH','vfat',1, 'pending',?,?)`, fresh, fresh)
+	mustExec(`INSERT INTO volume_discoveries (uuid,mount_point,label,fs_type,total_bytes,state,first_seen,last_seen)
+			VALUES('d3','/mnt/d3','IGNORED','vfat',1, 'ignored',?,?)`, old, old)
+	mustExec(`INSERT INTO browse_cache (key,gen,body,created_at) VALUES('k1',1,'payload-one',?)`, fresh)
+	mustExec(`INSERT INTO browse_cache (key,gen,body,created_at) VALUES('k2',1,'payload-two',?)`, fresh)
+
+	p := h.sv.ScrubPreview()
+	if got := scrubItem(t, p, ScrubItemUpdateNodes); got.Count != 2 || !got.Deletable || got.Reason != "" {
+		t.Fatalf("update-nodes item = %+v", got)
+	}
+	if got := scrubItem(t, p, ScrubItemDiscoveries); got.Count != 1 || !got.Deletable {
+		t.Fatalf("discoveries item = %+v", got)
+	}
+	bc := scrubItem(t, p, ScrubItemBrowseCache)
+	if bc.Count != 2 || bc.Bytes <= 0 || bc.Deletable || bc.Reason != "auto_prune" {
+		t.Fatalf("browse-cache item = %+v", bc)
+	}
+
+	// A row arriving after the preview invalidates the token for every item, files
+	// included: the digest the operator was shown covered the row counts too.
+	mustExec(`INSERT INTO update_nodes (node_id,target,state,attempts,last_attempt,command_id,detail,stage)
+		VALUES('n-late','0.3.0','failed',1,?, '', '', '')`, fresh)
+	if _, err := h.sv.Scrub([]string{ScrubItemStage}, p.PreviewToken); err != ErrScrubPreviewMismatch {
+		t.Fatalf("row drift accepted: %v", err)
+	}
+	mustExec(`DELETE FROM update_nodes WHERE node_id = 'n-late'`)
+
+	p = h.sv.ScrubPreview()
+	rep, err := h.sv.Scrub([]string{ScrubItemUpdateNodes, ScrubItemDiscoveries, ScrubItemStage}, p.PreviewToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]ScrubOutcome{}
+	for _, o := range rep.Items {
+		byID[o.ID] = o
+	}
+	if byID[ScrubItemUpdateNodes].Deleted != 2 || byID[ScrubItemDiscoveries].Deleted != 1 || byID[ScrubItemStage].Deleted != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+	// Survivors: rows for live/recent nodes, the fresh and ignored candidates, the cache.
+	for _, q := range []struct {
+		query string
+		want  int
+	}{
+		{`SELECT COUNT(*) FROM update_nodes`, 2},
+		{`SELECT COUNT(*) FROM update_nodes WHERE node_id IN ('n-on','n-recent')`, 2},
+		{`SELECT COUNT(*) FROM volume_discoveries`, 2},
+		{`SELECT COUNT(*) FROM volume_discoveries WHERE uuid IN ('d2','d3')`, 2},
+		{`SELECT COUNT(*) FROM browse_cache`, 2},
+	} {
+		var n int
+		if err := db.QueryRow(q.query).Scan(&n); err != nil || n != q.want {
+			t.Fatalf("after scrub %q = %d (err %v), want %d", q.query, n, err, q.want)
+		}
+	}
 }

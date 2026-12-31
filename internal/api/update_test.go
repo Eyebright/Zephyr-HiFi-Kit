@@ -376,19 +376,30 @@ func TestSettingsScrubRoute(t *testing.T) {
 			ID        string `json:"id"`
 			Count     int    `json:"count"`
 			Deletable bool   `json:"deletable"`
+			Reason    string `json:"reason"`
 		} `json:"items"`
 		Token string `json:"preview_token"`
 	}
 	if err := json.Unmarshal(b, &pv); err != nil {
 		t.Fatal(err)
 	}
-	if len(pv.Items) != 3 || pv.Token == "" {
+	if len(pv.Items) != 6 || pv.Token == "" {
 		t.Fatalf("preview shape = %s", b)
 	}
 	var stageCount int
+	seen := map[string]bool{}
 	for _, it := range pv.Items {
+		seen[it.ID] = true
 		if it.ID == "stage" {
 			stageCount = it.Count
+		}
+		if it.ID == "browse-cache" && (it.Deletable || it.Reason != "auto_prune") {
+			t.Fatalf("browse-cache row = %+v", it)
+		}
+	}
+	for _, id := range []string{"stage", "feed-cache", "dist-packages", "update-nodes", "volume-discoveries", "browse-cache"} {
+		if !seen[id] {
+			t.Fatalf("preview missing %s: %s", id, b)
 		}
 	}
 	if stageCount != 1 {
@@ -404,6 +415,12 @@ func TestSettingsScrubRoute(t *testing.T) {
 	})
 	if s != http.StatusBadRequest || !strings.Contains(string(b), "scrub_item_invalid") {
 		t.Fatalf("unknown item: %d %s", s, b)
+	}
+	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{
+		"confirm": "SCRUB", "preview_token": pv.Token, "items": []string{"browse-cache"},
+	})
+	if s != http.StatusBadRequest || !strings.Contains(string(b), "scrub_item_invalid") {
+		t.Fatalf("report-only item: %d %s", s, b)
 	}
 	s, b = doJSON(t, "POST", base+"/settings/maintenance/scrub", map[string]any{
 		"confirm": "SCRUB", "preview_token": "deadbeef", "items": []string{"stage"},
