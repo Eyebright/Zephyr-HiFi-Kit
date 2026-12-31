@@ -186,9 +186,14 @@ test('七个分类页签各自切换容器、面包屑与请求口径', async ({
   for (const tab of LIB_TABS) {
     const before = await switchTab(page, tab);
     await expect(currentCrumb(page)).toHaveText(CRUMBS[tab]);
-    const blank = await page.locator('#lb-body .empty').count();
     // 有结果才铺容器；没结果退化成空态，容器一个都不该留下（避免半屏骨架）。
-    await expect(page.locator(GRID[tab])).toHaveCount(blank ? 0 : 1);
+    // 期望形态按播种结果写死，不现读 `.empty` 当前条数：genres 与 composers 是空态，
+    // 紧随其后的 years 与 folders 切过去时，switchTab 等的是「四选一里首个可见」，
+    // 上一屏那个还没撤干净的旧空态就能让它放行，现读到的 1 会把期望误判成「容器该是 0」，
+    // 而新容器随后才铺上——整条用例因此 4 次里红 1 次。两条断言各自重试到落定。
+    const blankTab = tab === 'genres' || tab === 'composers';
+    await expect(page.locator(GRID[tab])).toHaveCount(blankTab ? 0 : 1);
+    await expect(page.locator('#lb-body .empty')).toHaveCount(blankTab ? 1 : 0);
     if (tab === 'albums' || tab === 'tracks' || tab === 'years' || tab === 'folders') {
       const params = await untilBrowse(page, before, p => p.category === tab);
       expect(params.page_size).toBeTruthy();
@@ -206,9 +211,6 @@ test('七个分类页签各自切换容器、面包屑与请求口径', async ({
     if (tab === 'artists') {
       await expect(page.locator('#lb-body .lb-artist-tile')).toHaveCount(1);
       await expect(page.locator('#lb-total')).toHaveText('1 位艺术家 · 匹配 1 位');
-    }
-    if (tab === 'genres' || tab === 'composers') {
-      await expect(page.locator('#lb-body .empty')).toHaveCount(1);
     }
     if (tab === 'genres') await expect(page.locator('#lb-total')).toHaveText('0 个风格 · 匹配 0 个');
     if (tab === 'composers') await expect(page.locator('#lb-total')).toHaveText('0 位作曲家 · 匹配 0 位');
