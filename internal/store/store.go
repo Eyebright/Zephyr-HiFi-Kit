@@ -1116,6 +1116,24 @@ CREATE TABLE IF NOT EXISTS track_keys (
   composer_json TEXT
 );
 
+-- Genre hints: labels a row never had, derived from what its artist / folder / album /
+-- cover neighbours are tagged (library.genreHints, P2 charter §14). Rebuilt in the same
+-- pass as track_keys because a hint describes a row's neighbours, not the row.
+--
+-- This table is the reason the radio can fill a face at all on a library where 45.7% of
+-- rows carry no usable genre, and it is kept out of tracks.genre and genre_logical_json on
+-- purpose: those hold what the tagger wrote, so a rescan can rewrite them without fighting a
+-- derivation. weight is neighbour dominance in hundredths; a reader may name the genre in a
+-- "why this track" line only at >=80, and must name the source instead below that.
+CREATE TABLE IF NOT EXISTS track_genre_hint (
+  track_id   TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  genre      TEXT NOT NULL,
+  weight     INTEGER NOT NULL,
+  source     TEXT NOT NULL,
+  derived_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, genre)
+);
+
 -- Unfiltered library counters for the home page, written by the same rebuild
 -- pass as track_keys so a scan commit updates both together.
 CREATE TABLE IF NOT EXISTS library_stats (

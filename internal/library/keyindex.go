@@ -50,8 +50,8 @@ func libraryDir(s string) string {
 }
 
 type trackKeyRow struct {
-	id, title, artist, album, genre, composer, relPath, groupArtist, sourceID, dupOf string
-	size                                                                             int64
+	id, title, artist, album, genre, composer, relPath, groupArtist, sourceID, dupOf, cover string
+	size                                                                       int64
 }
 
 // RebuildTrackKeys recomputes the materialized browse keys and the library
@@ -169,7 +169,7 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 	// connection, so an open rows iteration and interleaved statements would
 	// wait on each other forever.
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,t.artist,t.album,t.genre,t.composer,t.rel_path,`+albumArtistSQL+
-		`,t.source_id,t.size,t.dup_of FROM tracks t`)
+		`,t.source_id,t.size,t.dup_of,t.cover_hash FROM tracks t`)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 	for rows.Next() {
 		var r trackKeyRow
 		if err := rows.Scan(&r.id, &r.title, &r.artist, &r.album, &r.genre, &r.composer, &r.relPath, &r.groupArtist,
-			&r.sourceID, &r.size, &r.dupOf); err != nil {
+			&r.sourceID, &r.size, &r.dupOf, &r.cover); err != nil {
 			rows.Close()
 			return err
 		}
@@ -241,6 +241,9 @@ func (s *Service) rebuildTrackKeys(ctx context.Context, tx *sql.Tx) error {
 			libraryDir(r.relPath), libraryValues(r.genre), logicalGenreValues(r.genre), libraryValues(r.composer)); err != nil {
 			return err
 		}
+	}
+	if err := s.writeGenreHints(ctx, tx, tracks, marks); err != nil {
+		return err
 	}
 	now := time.Now().Unix()
 	for _, kv := range []struct {

@@ -1,8 +1,11 @@
 package library
 
 import (
+	"context"
+	"database/sql"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Genre hints are the derived labels that let a row the library never tagged enter a radio
@@ -58,10 +61,10 @@ type HintRow struct {
 // (0–100), already discounted for thin groups, so a reader compares it against
 // GenreHintRouteable and GenreHintFloor without recomputing anything.
 type GenreHint struct {
-	TrackID string
-	Genre   string
-	Weight  int
-	Source  string
+	TrackID string `json:"-"`
+	Genre   string `json:"genre"`
+	Weight  int    `json:"weight"`
+	Source  string `json:"source"`
 }
 
 // hintValue is one group's genre before it is attached to a row.
@@ -200,3 +203,48 @@ func genreHints(rows []HintRow) []GenreHint {
 // LOWER; the §14.1 sizing was ASCII-only, so a pair of artist spellings differing only in a
 // non-ASCII case fold groups together here and the measured counts are the conservative side.
 func hintKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+// writeGenreHints refreshes the whole hint table from the rows the keys rebuild already holds
+// in memory. It rides that pass rather than running as its own job because a hint is a
+// statement about a row's *neighbours*: rescoping one artist's tags moves every untagged file
+// beside it, so a per-track update would leave the table describing the library as it was
+// before the edit. Emptying and refilling in the same transaction is what keeps the disclosure
+// honest — a reader either sees the old complete set or the new one.
+//
+// The table is deliberately not the track row: tracks.genre and track_keys.genre_logical_json
+// stay exactly what the tagger wrote, so a scan can rewrite them without fighting a derivation,
+// and a reader that wants to show a hint has to say where it came from.
+func (s *Service) writeGenreHints(ctx context.Context, tx *sql.Tx, rows []trackKeyRow, marks map[string]string) error {
+	hintRows := make([]HintRow, 0, len(rows))
+	for _, r := range rows {
+		dir := libraryDir(r.relPath)
+		if dir != "" {
+			// A folder is only the same folder inside one music source; §14.1 grouped by
+			// (source_id, rel_dir) for exactly that reason.
+			dir = r.sourceID + "\x00" + dir
+		}
+		hintRows = append(hintRows, HintRow{
+			ID: r.id, Artist: r.groupArtist, Album: r.album, Dir: dir, Cover: r.cover,
+			Genre: r.genre, Counted: marks[r.id] == "",
+		})
+	}
+	hints := genreHints(hintRows)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM track_genre_hint`); err != nil {
+		return err
+	}
+	if len(hints) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO track_genre_hint(track_id,genre,weight,source,derived_at) VALUES(?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	now := time.Now().Unix()
+	for _, h := range hints {
+		if _, err := stmt.ExecContext(ctx, h.TrackID, h.Genre, h.Weight, h.Source, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}

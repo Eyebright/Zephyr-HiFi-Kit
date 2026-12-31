@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,10 @@ type RadioCandidate struct {
 	PlaysRecent int   `json:"plays_recent"`
 	PlaysWindow int   `json:"plays_window"`
 	Measured    int   `json:"measured"`
+	// Hints are the derived labels for a row the library never tagged (see GenreHint). Empty
+	// for every row that has a real genre, and for rows the neighbors cannot speak for. A
+	// scorer may use them; a disclosure has to name their source, never the genre.
+	Hints []GenreHint `json:"hints,omitempty"`
 }
 
 // RadioScope narrows the pool. Empty fields are unrestricted; the fields that are
@@ -81,7 +86,9 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 	sb.WriteString(`SELECT t.id,` + albumArtistSQL + `,t.album,t.genre,t.duration_ms,t.play_count,t.added_at,
 		CASE WHEN EXISTS (SELECT 1 FROM favorites f WHERE f.kind='track' AND f.track_id=t.id) THEN 1 ELSE 0 END,
 		COALESCE(p.last_at,0),COALESCE(p.cnt_recent,0),COALESCE(p.cnt_window,0),COALESCE(p.measured,0),
-		COALESCE(t.last_radio_pick_at,0),t.source_id
+		COALESCE(t.last_radio_pick_at,0),t.source_id,
+		(SELECT COALESCE(json_group_array(json_object('genre',genre,'weight',weight,'source',source)),'[]')
+			FROM (SELECT genre,weight,source FROM track_genre_hint WHERE track_id=t.id ORDER BY weight DESC,genre))
 	FROM tracks t
 	LEFT JOIN (
 		SELECT track_id,MAX(started_at) AS last_at,
@@ -127,11 +134,21 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 	for rows.Next() {
 		var c RadioCandidate
 		var fav, dur int
+		var hintJSON string
 		if err := rows.Scan(&c.ID, &c.Artist, &c.Album, &c.Genre, &dur, &c.PlayCount, &c.AddedAt,
-			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked, &c.SourceID); err != nil {
+			&fav, &c.LastPlayed, &c.PlaysRecent, &c.PlaysWindow, &c.Measured, &c.LastPicked, &c.SourceID,
+			&hintJSON); err != nil {
 			return nil, err
 		}
 		c.DurationMS, c.Favorited = dur, fav == 1
+		if hintJSON != "" && hintJSON != "[]" {
+			if err := json.Unmarshal([]byte(hintJSON), &c.Hints); err != nil {
+				return nil, err
+			}
+			for i := range c.Hints {
+				c.Hints[i].TrackID = c.ID
+			}
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
