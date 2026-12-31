@@ -89,6 +89,7 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 			COUNT(*) AS cnt_window,
 			SUM(CASE WHEN measured=1 THEN 1 ELSE 0 END) AS measured
 		FROM play_history WHERE started_at>=` + window + ` GROUP BY track_id) p ON p.track_id=t.id
+	LEFT JOIN track_keys k ON k.id=t.id
 	WHERE t.decodable=1 AND t.dup_of='' AND t.duration_ms>0
 		AND COALESCE((SELECT m.status FROM mounts m WHERE m.id=t.source_id),'')<>'unmounted'`)
 	args := []any{}
@@ -105,7 +106,11 @@ func (s *Service) RadioCandidates(seed string, scope RadioScope, limit int) ([]R
 		args = append(args, scope.Album)
 	}
 	if scope.Genre != "" {
-		sb.WriteString(` AND INSTR(LOWER(t.genre),?)>0`)
+		// Membership in the split genre values, which is what the browse genre filter does
+		// too (same materialized column, same UDF fallback). A substring match reads "Rock"
+		// inside "Progressive Rock" as the same genre, so the tier served rows the library
+		// files under a different one and the panel's reason disagreed with the pool.
+		sb.WriteString(` AND EXISTS(SELECT 1 FROM json_each(COALESCE(k.genre_json,library_values(t.genre))) WHERE LOWER(value)=?)`)
 		args = append(args, strings.ToLower(strings.TrimSpace(scope.Genre)))
 	}
 	// SQLite's LOWER only folds ASCII, so a non-ASCII genre filter matches on the
