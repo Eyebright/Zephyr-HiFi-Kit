@@ -207,7 +207,7 @@ function harness(t) {
         }
         if (pathname.endsWith("/stop")) assert.fail("stop must use POST");
       }
-      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move)|radio\/(start|settings|stop))$/);
+      const write = pathname.match(/^\/nodes\/([^/]+)\/(play|stop|pause|resume|seek|volume|sleep|queue|queue\/(prev|next|mode|jump|enqueue|batch|remove|move)|radio\/(start|draft|commit|settings|stop))$/);
       if (write && ["POST", "PUT", "DELETE"].includes(method)) {
         const action = write[2], key = new URLSearchParams(query).get("device_key") || body?.device_key;
         if (["pause", "resume", "stop", "queue/prev", "queue/next", "queue/jump"].includes(action) || (action === "sleep" && method === "DELETE")) assert.ok(key, action + " must carry device_key");
@@ -253,6 +253,26 @@ function harness(t) {
           sess.scope = radioNarrowScope(body.narrow, sess.anchor);
           sess.novelty = body.novelty;
           return { radio: sess };
+        }
+        if (action === "radio/draft") {
+          // 预览只选人、一字不动队列，服务端还会把上一批连同已在队里的排掉——假端点按同口径答话。
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const seen = new Set([].concat((q.tracks || []).map(t => t.track_id), (((q.radio || {}).draft) || []).map(t => t.track_id)));
+          const rows = [];
+          for (let i = 1; rows.length < 5; i++) {
+            if (seen.has("draft-" + i)) continue;
+            rows.push({ track_id: "draft-" + i, title: "候选 " + i, artist: "歌手", album: "碟 " + i, duration_ms: 200000, reason: "artist" });
+          }
+          h.queues[key] = { ...q, radio: { ...(q.radio || {}), active: false, draft: rows, queue_len: (q.tracks || []).length } };
+          return { draft: rows };
+        }
+        if (action === "radio/commit") {
+          // 确认才落地：这批按原顺序排在既有队列之后，会话随之开台，预览清掉。
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const draft = (((q.radio || {}).draft) || []);
+          const rows = (q.tracks || []).concat(draft.map(t => ({ track_id: t.track_id, title: t.title })));
+          h.queues[key] = { ...q, tracks: rows, radio: { active: true, session: { served: draft.length }, queue_len: rows.length, tail: rows.length - (q.position || 0) - 1 } };
+          return { radio: h.queues[key].radio.session, queue: h.queues[key] };
         }
         if (action === "radio/stop") {
           const q = h.queues[key];
@@ -4915,7 +4935,8 @@ test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", 
   const h = harness(t); await h.live();
   const key = deviceKey("a");
   h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
-  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), false, "开局电台没开");
+  assert.ok(!h.el("ov-radio-toggle"), "一批都没排过，主页这面不给一键开台");
+  assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "开局只递一枚「先排一批」");
   assert.ok(h.el("ov-recent").innerHTML.includes(h.run("appT('ovRadioAppend')")), "跑道还在时先说清电台排在哪儿");
   h.queues[key] = {
     tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "radio-1" }],
@@ -4935,9 +4956,72 @@ test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", 
   const stop = h.calls.find(c => c.route === "/nodes/a/radio/stop");
   assert.ok(stop && stop.method === "POST", "再按一次关的是同一台会话，写的是队列操作条那颗同样的 verb");
   assert.equal(h.run(`!!S.nodeQueue["${key}"].radio`), false, "关掉后已排入的行留在队列里，会话读数跟着撤");
-  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), false);
+  assert.ok(!h.el("ov-radio-toggle"), "停了就回到没排过的样子，不留一枚按下去没反应的开关");
+  assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "回到主页这面还是先排一批");
   assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioServed')")), "—", "没有会话就不编一个计数");
   assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioRunway')")), "2", "队列本身的跑道与电台开没开无关");
+});
+
+// 主页这面把开台拆成两步：先排一批给你看，看清了才确认。用例钉的是这三步各自的边界——预览一字
+// 不动队列、换一批换的是整批人、确认才开台，以及写失败时那批候选不能被默默吞掉。
+test("主页先排一批只出清单不动队列，确认后才开台续排", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.plays[key] = h.play({ track_id: "song-a" });
+  await h.tick();
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  const before = h.run(`JSON.stringify(S.nodeQueue["${key}"].tracks.map(t => t.track_id))`);
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
+  const draft = h.calls.find(c => c.route === "/nodes/a/radio/draft");
+  assert.ok(draft && draft.method === "POST", "先排一批写的是 radio/draft");
+  assert.equal(h.count("/nodes/a/radio/start"), 0, "主页这面没有一键开台，预览更不该开台");
+  assert.deepEqual(draft.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5 }, "锚点用正在放的那首，偏好随预览一起下去");
+  assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id)` + ".join(',')"), JSON.parse(before).join(","), "预览一字不动队列");
+  // 面板重描是写在 #ov-radio 这块壳上的，父卡的 markup 不会跟着变——断言取得是这面自己的 HTML。
+  const draftHtml = () => h.el("ov-radio").innerHTML;
+  assert.equal(draftHtml().includes('data-act="ov-radio-reshuffle"'), true, "清单顶上给换一批");
+  assert.equal(draftHtml().includes('data-act="ov-radio-commit"'), true, "清单顶上给就播这些");
+  assert.ok(!h.el("ov-radio-toggle"), "预览态不给开台键，免得看清单时顺手开掉");
+  assert.ok(!h.el("ov-radio-stats"), "预览态让清单占地方，不摆一排还没有数的读数砖");
+  // 假 DOM 不把子节点的写入回灌进父串：首描的行落在壳的 markup 上，改写后的行落在清单节点上。
+  const listed = () => h.el("ov-radio-draft").innerHTML || draftHtml();
+  const rowCount = () => (listed().match(/ov-radio-drow/g) || []).length;
+  assert.equal(rowCount(), 5, "一批五首，跟服务端那批同数");
+  assert.ok(listed().includes("候选 1") && listed().includes("歌手"), "行上读得到曲名与藝人");
+  assert.ok(listed().includes('class="q-reason"'), "预览就把为什么排这首一起说了");
+  assert.equal(h.el("ov-radio-note").textContent, h.run(`appT('ovRadioDraftNote', { count: 5 })`), "那句实况讲清这批还只是预览");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-reshuffle']({ id: '${key}' }, null)`);
+  assert.equal(h.count("/nodes/a/radio/draft"), 1, "换一批走的是同一颗 verb");
+  const again = h.run(`S.nodeQueue["${key}"].radio.draft.map(t => t.track_id).join(',')`);
+  assert.equal(again, "draft-6,draft-7,draft-8,draft-9,draft-10", "换的是整批新人，服务端把上一批连同队里的排掉了");
+  assert.equal(rowCount(), 5, "换一批之后仍是五首");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
+  const commit = h.calls.find(c => c.route === "/nodes/a/radio/commit");
+  assert.ok(commit && commit.method === "POST" && commit.body.device_key === key, "就播这些写 radio/commit");
+  assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id).join(',')`), "song-a,song-b,song-c," + again, "确认的那批按原顺序落在队尾");
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), true, "确认之后电台就开着，尾巴由服务端续排");
+  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位给读数");
+  assert.equal(ovRadioKpi(h.el("ov-radio-stats").innerHTML, h.run("appT('ovRadioServed')")), "5", "已排入就是刚确认的那几首");
+  assert.ok(h.el("ov-radio-toggle"), "开台之后这面才有开关，再按一次即停");
+  assert.ok(h.actions.some(a => a[1] === "ok"), "确认当场说一句排入了几首");
+});
+
+test("预览写失败当场滚回，不许留下一张空清单", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.override = (_, route) => { if (route === "/nodes/a/radio/draft") throw new Error("电台暂时排不出曲子"); };
+  await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
+  h.override = null;
+  assert.ok(h.actions.some(a => a[1] === "err" && a[0] === "电台暂时排不出曲子"), "服务端原话当场说出口");
+  assert.ok(!h.el("ov-radio-draft"), "没排成就没有清单");
+  assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "顶上仍是那枚先排一批，可以再按");
+  assert.equal(h.run("PB.radioBusy"), null, "写失败也要把电台这把锁还回去");
 });
 
 test("队列空着与没有可用输出时，主页面板说的是接下来会发生什么", async t => {

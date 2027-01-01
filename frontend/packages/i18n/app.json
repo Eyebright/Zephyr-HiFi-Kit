@@ -14120,9 +14120,9 @@
       "key": "ovRadioColdStart",
       "quoted": true,
       "values": [
-        "队列空着，开随意听会直接排一首播起来。",
-        "佇列空著，開隨意聽會直接排一首播起來。",
-        "The queue is empty — turning radio on queues a track and starts it right away."
+        "队列空着，先排一批看看——确认后第一首就会播起来。",
+        "佇列空著，先排一批看看——確認後第一首就會播起來。",
+        "The queue is empty — line up a batch first; once you confirm it, the first track starts playing."
       ],
       "sep": ", "
     },
@@ -14156,6 +14156,61 @@
         "打开队列",
         "打開佇列",
         "Open the queue"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioDraftBtn",
+      "quoted": true,
+      "values": [
+        "先排一批",
+        "先排一批",
+        "Line up a batch"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioDraftTip",
+      "quoted": true,
+      "values": [
+        "先排一批给你看，队列一个字都不动。",
+        "先排一批給你看，佇列一個字都不動。",
+        "Lines up a batch to look at first — the queue stays untouched."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioReshuffle",
+      "quoted": true,
+      "values": [
+        "换一批",
+        "換一批",
+        "Swap the batch"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioCommit",
+      "quoted": true,
+      "values": [
+        "就播这些",
+        "就播這些",
+        "Play these"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioDraftNote",
+      "quoted": true,
+      "values": [
+        "这 {count} 首还只是预览——确认后才会排进队列，之后由服务端接着续排。",
+        "這 {count} 首還只是預覽——確認後才會排進佇列，之後由伺服器接著續排。",
+        "These {count} tracks are still a preview — confirming queues them, and the server keeps filling from there."
       ],
       "sep": ", "
     }

@@ -827,6 +827,12 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-kpis.ov-radio-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; }
 .ov-radio-note { margin: 0; }
 .ov-radio-note[data-shown="0"] { display: none; }
+/* 待确认的候选清单：行形沿用同一张卡的播放记录行，两列在窄屏也不会挤；理由徽标复用队列那枚
+   .q-reason，让「确认前读到的话」和「确认后队列里的话」长得一样。 */
+.ov-radio-draft { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.ov-radio-drow { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); align-items: baseline; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
+.ov-radio-dname { color: var(--text); }
+.ov-radio-dmeta { font-size: 11.5px; min-width: 0; }
 
 .ov-section { padding: 18px 20px; min-width: 0; }
 .ov-album-row { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(126px, calc((100% - 36px) / 4), 190px); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; }

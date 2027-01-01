@@ -1295,8 +1295,13 @@ I18n.register("app", {
   "radioNoveltyHigh": ["偏新", "偏新", "Fresh"],
   "radioAppliedToast": ["电台设定已更新", "電臺設定已更新", "Radio settings updated"],
   "ovRadioAppend": ["随意听接在队列最后那首之后，已经排好的曲目一首都不会被挤掉。", "隨意聽接在佇列最後那首之後，已經排好的曲目一首都不會被擠掉。", "Radio queues its picks after the last track already in the queue — nothing you lined up gets bumped."],
-  "ovRadioColdStart": ["队列空着，开随意听会直接排一首播起来。", "佇列空著，開隨意聽會直接排一首播起來。", "The queue is empty — turning radio on queues a track and starts it right away."],
+  "ovRadioColdStart": ["队列空着，先排一批看看——确认后第一首就会播起来。", "佇列空著，先排一批看看——確認後第一首就會播起來。", "The queue is empty — line up a batch first; once you confirm it, the first track starts playing."],
   "ovRadioServed": ["已排入", "已排入", "Queued by radio"],
   "ovRadioRunway": ["剩余未播", "剩餘未播", "Still to play"],
-  "ovRadioOpenQueue": ["打开队列", "打開佇列", "Open the queue"]
+  "ovRadioOpenQueue": ["打开队列", "打開佇列", "Open the queue"],
+  "ovRadioDraftBtn": ["先排一批", "先排一批", "Line up a batch"],
+  "ovRadioDraftTip": ["先排一批给你看，队列一个字都不动。", "先排一批給你看，佇列一個字都不動。", "Lines up a batch to look at first — the queue stays untouched."],
+  "ovRadioReshuffle": ["换一批", "換一批", "Swap the batch"],
+  "ovRadioCommit": ["就播这些", "就播這些", "Play these"],
+  "ovRadioDraftNote": ["这 {count} 首还只是预览——确认后才会排进队列，之后由服务端接着续排。", "這 {count} 首還只是預覽——確認後才會排進佇列，之後由伺服器接著續排。", "These {count} tracks are still a preview — confirming queues them, and the server keeps filling from there."]
 });

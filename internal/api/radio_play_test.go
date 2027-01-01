@@ -390,6 +390,8 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 	nodeID := registerNode(t, base, "radio-tier")
 	for _, call := range []struct{ method, path string }{
 		{"POST", "/nodes/" + nodeID + "/radio/start"},
+		{"POST", "/nodes/" + nodeID + "/radio/draft"},
+		{"POST", "/nodes/" + nodeID + "/radio/commit"},
 		{"GET", "/nodes/" + nodeID + "/radio/status"},
 		{"POST", "/nodes/" + nodeID + "/radio/settings"},
 		{"POST", "/nodes/" + nodeID + "/radio/stop"},
@@ -405,6 +407,8 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 		h    http.HandlerFunc
 	}{
 		{"start", noZat.startRadio},
+		{"draft", noZat.draftRadio},
+		{"commit", noZat.commitRadio},
 		{"status", noZat.radioStatus},
 		{"settings", noZat.setRadioPrefs},
 		{"stop", noZat.stopRadio},
@@ -505,8 +509,8 @@ func TestRadioSettingsRetuneInPlace(t *testing.T) {
 	nodeID := registerNode(t, base, "radio-retune")
 	seedRadioLibrary(t, dir, 20)
 	type session struct {
-		Served  int    `json:"served"`
-		Novelty int    `json:"novelty"`
+		Served  int `json:"served"`
+		Novelty int `json:"novelty"`
 		Scope   struct {
 			Artist string `json:"artist"`
 			Genre  string `json:"genre"`
@@ -638,5 +642,119 @@ func TestRadioAdoptedAnchorCarriesSource(t *testing.T) {
 	}
 	if sess.Anchor.SourceID != "rsrc" {
 		t.Fatalf("the adopted anchor lost its source: %+v", sess.Anchor)
+	}
+}
+
+// The home card lets the listener look at a batch before agreeing to hear it: preview it, swap it
+// if it is not to their taste, confirm it. Pinned here is what makes that honest over HTTP — the
+// preview queues nothing, it rides the queue poll the console already runs so a reload shows the
+// same rows, a swap repeats nothing the listener already refused, and the confirm serves exactly
+// the batch that was shown.
+func TestRadioDraftPreviewThenCommit(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-draft")
+	seedRadioLibrary(t, dir, 40)
+
+	readDraft := func(step string) []zatserver.QueueTrack {
+		t.Helper()
+		s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{"track_id": radioTrackID(0)})
+		if s != http.StatusOK {
+			t.Fatalf("%s draft: %d %s", step, s, b)
+		}
+		var reply struct {
+			Draft []zatserver.QueueTrack `json:"draft"`
+		}
+		if err := json.Unmarshal(b, &reply); err != nil {
+			t.Fatal(err)
+		}
+		if len(reply.Draft) != 5 {
+			t.Fatalf("%s drafted %d rows, want a batch of 5: %s", step, len(reply.Draft), b)
+		}
+		for _, row := range reply.Draft {
+			if row.TrackID == "" || row.Title == "" {
+				t.Fatalf("%s drafted an unnamed row: %+v", step, row)
+			}
+		}
+		return reply.Draft
+	}
+
+	first := readDraft("first")
+	if s, b := doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); s != http.StatusOK {
+		t.Fatalf("queue after draft: %d %s", s, b)
+	} else {
+		var view struct {
+			Tracks []zatserver.QueueTrack `json:"tracks"`
+			Radio  *zatserver.RadioStatus `json:"radio"`
+		}
+		if err := json.Unmarshal(b, &view); err != nil {
+			t.Fatal(err)
+		}
+		// Nothing was queued, yet the poll carries the preview: the panel reads its state from
+		// this response and must not need a request of its own.
+		if len(view.Tracks) != 0 {
+			t.Fatalf("a draft queued %d rows: %s", len(view.Tracks), b)
+		}
+		if view.Radio == nil || view.Radio.Active || len(view.Radio.Draft) != len(first) {
+			t.Fatalf("the queue poll lost the preview: %s", b)
+		}
+	}
+
+	second := readDraft("swapped")
+	seen := map[string]bool{}
+	for _, row := range first {
+		seen[row.TrackID] = true
+	}
+	for _, row := range second {
+		if seen[row.TrackID] {
+			t.Fatalf("the swapped batch repeated %s", row.TrackID)
+		}
+	}
+
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/commit", map[string]any{})
+	if s != http.StatusOK {
+		t.Fatalf("commit: %d %s", s, b)
+	}
+	var committed struct {
+		Radio struct {
+			Served int `json:"served"`
+		} `json:"radio"`
+		Queue struct {
+			Tracks []zatserver.QueueTrack `json:"tracks"`
+		} `json:"queue"`
+	}
+	if err := json.Unmarshal(b, &committed); err != nil {
+		t.Fatal(err)
+	}
+	if committed.Radio.Served != len(second) {
+		t.Fatalf("commit served %d rows, want the %d that were shown", committed.Radio.Served, len(second))
+	}
+	queued := map[string]bool{}
+	for _, row := range committed.Queue.Tracks {
+		queued[row.TrackID] = true
+	}
+	for _, row := range second {
+		if !queued[row.TrackID] {
+			t.Fatalf("confirmed row %s never reached the queue", row.TrackID)
+		}
+	}
+
+	// The batch is spent, and a session now fills the tail by itself: both answers are refusals
+	// with their own dictionary code rather than a silent no-op.
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/commit", map[string]any{}); s != http.StatusConflict ||
+		!strings.Contains(string(b), "radio_no_draft") {
+		t.Fatalf("repeat commit: %d %s", s, b)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{}); s != http.StatusConflict ||
+		!strings.Contains(string(b), "radio_already_on") {
+		t.Fatalf("draft while on: %d %s", s, b)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("stop: %d %s", s, b)
+	}
+	// Stopping leaves the served rows in the queue but clears the radio field entirely, which is
+	// what every other reader of this endpoint has always seen.
+	if s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); s != http.StatusOK ||
+		strings.Contains(string(b), `"radio"`) {
+		t.Fatalf("queue after stop: %d %s", s, b)
 	}
 }

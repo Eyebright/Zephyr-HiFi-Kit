@@ -501,6 +501,8 @@ func (a *API) routes() {
 	// 随意听 rides the queue tier rather than becoming a mode of its own: it appends
 	// ordinary entries, so terminals, handoff and the four modes mean what they did.
 	a.playScope("POST /api/v1/nodes/{id}/radio/start", a.startRadio)
+	a.playScope("POST /api/v1/nodes/{id}/radio/draft", a.draftRadio)
+	a.playScope("POST /api/v1/nodes/{id}/radio/commit", a.commitRadio)
 	a.playScope("GET /api/v1/nodes/{id}/radio/status", a.radioStatus)
 	a.playScope("POST /api/v1/nodes/{id}/radio/settings", a.setRadioPrefs)
 	a.playScope("POST /api/v1/nodes/{id}/radio/stop", a.stopRadio)

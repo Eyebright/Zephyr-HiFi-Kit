@@ -82,6 +82,55 @@ func (a *API) setRadioPrefs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"radio": sess})
 }
 
+// draftRadio previews one batch without touching the queue, which is what the home card's
+// 随意听 tab asks for before the listener agrees to hear it. It answers with the rows alone;
+// the panel also picks them up from the queue poll it already runs, so a reload or a second
+// tab shows the same batch.
+func (a *API) draftRadio(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
+		return
+	}
+	var body radioStartBody
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
+		return
+	}
+	novelty := 5
+	if body.Novelty != nil {
+		novelty = *body.Novelty
+	}
+	rows, err := a.zat.RadioDraft(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
+		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
+	}, novelty)
+	if err != nil {
+		radioFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"draft": rows})
+}
+
+// commitRadio queues the drafted batch and opens the session behind it, so the tail keeps
+// filling after the confirmed rows. It answers exactly like radio/start, because from here the
+// two are the same thing: a live session and a queue the console re-reads.
+func (a *API) commitRadio(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
+		return
+	}
+	var body radioStartBody
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
+		return
+	}
+	sess, q, err := a.zat.RadioCommit(r.Context(), r.PathValue("id"), body.DeviceKey)
+	if err != nil {
+		radioFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"radio": sess, "queue": a.radioQueueView(q)})
+}
+
 // radioStatus is a poll target, so it stays read-only and cheap: one queue row and a
 // copy of the session, no library read.
 func (a *API) radioStatus(w http.ResponseWriter, r *http.Request) {
@@ -126,10 +175,21 @@ type radioQueueView struct {
 
 func (a *API) radioQueueView(q zatserver.QueueState) any {
 	sess := a.zat.RadioSnapshot(q.DeviceKey)
-	if sess == nil {
+	draft := a.zat.RadioDraftRows(q.DeviceKey)
+	if sess == nil && len(draft) == 0 {
 		return q
 	}
 	view := radioQueueView{QueueState: q}
+	view.Radio = &zatserver.RadioStatus{
+		Active:   sess != nil,
+		QueueLen: len(q.Tracks),
+		Tail:     max(len(q.Tracks)-q.Position-1, 0),
+		Draft:    draft,
+	}
+	if sess == nil {
+		return view
+	}
+	view.Radio.Session = sess
 	if reasons := a.zat.RadioReasons(q.DeviceKey); len(reasons) > 0 {
 		// A copy: the queue state belongs to the service layer and the handler has no
 		// business writing presentation fields onto it.
@@ -139,21 +199,21 @@ func (a *API) radioQueueView(q zatserver.QueueState) any {
 		}
 		view.QueueState.Tracks = tracks
 	}
-	view.Radio = &zatserver.RadioStatus{
-		Active:   true,
-		Session:  sess,
-		QueueLen: len(q.Tracks),
-		Tail:     max(len(q.Tracks)-q.Position-1, 0),
-	}
 	return view
 }
 
 // radioFail keeps the queue-control mapping shared with the other playback verbs and
-// adds the one case only radio has: a pool with nothing left to serve.
+// adds the cases only radio has: a pool with nothing left to serve, and a preview that is
+// either gone or pointless because the device is already being served.
 func radioFail(w http.ResponseWriter, err error) {
-	if errors.Is(err, zatserver.ErrRadioEmpty) {
+	switch {
+	case errors.Is(err, zatserver.ErrRadioEmpty):
 		writeServiceError(w, http.StatusConflict, err, "radio_no_candidate")
-		return
+	case errors.Is(err, zatserver.ErrRadioNoDraft):
+		writeServiceError(w, http.StatusConflict, err, "radio_no_draft")
+	case errors.Is(err, zatserver.ErrRadioActive):
+		writeServiceError(w, http.StatusConflict, err, "radio_already_on")
+	default:
+		zatControlFail(w, err)
 	}
-	zatControlFail(w, err)
 }
