@@ -160,6 +160,7 @@ I18n.register("errors", {
   zat_unavailable: ["ZAT 服务未启用。", "ZAT 服務未啟用。", "The ZAT service is not enabled."],
   radio_no_candidate: ["没有可排进随意听的曲目：当前范围可能已播完，或范围内没有可解码的曲目。", "沒有可排進隨意聽的曲目：目前範圍可能已播完，或範圍內沒有可解碼的曲目。", "No track is available for shuffle listening: the current scope may be exhausted, or holds nothing decodable."],
   radio_no_draft: ["要确认的随意听曲目已不在：预览已过期或早被排走，重新排一批即可。", "要確認的隨意聽曲目已不在：預覽已過期或早被排走，重新排一批即可。", "The shuffle batch to confirm is gone: the preview expired or was queued already. Draft a new batch."],
+  bad_tracks: ["要处理的曲目清单为空或一次送得太多，重新排一批再试。", "要處理的曲目清單為空或一次送得太多，重新排一批再試。", "The track list to process is empty or too large for one request. Line up a new batch and try again."],
   dsp_preset_invalid: ["预设名称需为 1-40 个字符，且不含控制字符。", "預設名稱需為 1-40 個字元，且不含控制字元。", "A preset name must be 1-40 characters with no control characters."],
   dsp_preset_limit: ["保存的预设已达上限，请先删除不再使用的曲线。", "儲存的預設已達上限，請先刪除不再使用的曲線。", "The saved preset limit is reached. Delete a curve you no longer use first."],
   dsp_preset_save_failed: ["保存 EQ 预设失败，曲线未更改。", "儲存 EQ 預設失敗，曲線未變更。", "Failed to save the EQ preset. No curve was changed."],
