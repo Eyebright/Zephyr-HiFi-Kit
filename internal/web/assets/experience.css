@@ -2,6 +2,8 @@
 .xp-top-label { min-width: 0; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #xp-settings, #xp-settings > .ic { flex: none; }
 .xp-settings-group { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--soft); }
+/* 播放设备组被 .nav-bottom 包住时，外层的分隔线已经在头上，内层再画一条就叠成双线：就地撤掉内层的线与间距。 */
+.nav-bottom .xp-settings-group { margin-top: 0; padding-top: 0; border-top: 0; }
 .xp-settings-toggle { width: 100%; }
 .xp-settings-toggle .xp-chevron { margin-left: auto; transition: transform .18s; }
 .xp-settings-toggle[aria-expanded="true"] .xp-chevron { transform: rotate(90deg); }

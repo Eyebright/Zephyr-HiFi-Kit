@@ -123,7 +123,6 @@ const SETTINGS_I18N_ENTRIES = {
   "服务端自升级": ["伺服器自我更新", "Server updates"],
   "曲目": ["曲目", "Tracks"],
   "音乐源": ["音樂來源", "Music sources"],
-  "播放列表": ["播放清單", "Playlists"],
   "封面": ["封面", "Covers"],
   "操作日志": ["操作記錄", "Audit logs"],
   "消息中心": ["訊息中心", "Message center"],
