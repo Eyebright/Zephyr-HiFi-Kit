@@ -6464,10 +6464,10 @@
     },
     {
       "indent": "  ",
-      "key": "只删服务端保存的记录与缓存，不改原音频；播放中拒绝执行。",
+      "key": "只删服务端保存的记录与缓存，不改原音频；涉及整张曲库表的两项在播放中拒绝执行。",
       "values": [
-        "只刪除服務端儲存的記錄與快取，不改原音訊；播放中拒絕執行。",
-        "Deletes only records and caches held by the server and leaves the audio untouched; refused while anything is playing."
+        "只刪除服務端儲存的記錄與快取，不改原音訊；涉及整張曲庫表的兩項在播放中拒絕執行。",
+        "Deletes only records and caches held by the server and leaves the audio untouched; the two library-wide items are refused while anything is playing."
       ]
     },
     {
@@ -6480,10 +6480,10 @@
     },
     {
       "indent": "  ",
-      "key": "删除所有音乐源的曲目索引；清空后每个源都要重新扫描才能恢复浏览与播放，播放历史与播放列表保留。",
+      "key": "只删所有音乐源的曲目索引行；音乐源、凭据与忽略目录全部保留，重扫后曲目 ID、播放历史与歌单照常对应。与「音乐文件夹」里连源带凭据一起删的「删除该源及其索引」不同。",
       "values": [
-        "刪除所有音樂來源的曲目索引；清空後每個來源都要重新掃描才能恢復瀏覽與播放，播放歷史與播放清單保留。",
-        "Deletes the track index of every music source. After the reset each source must be scanned again before browsing and playback work; history and playlists are kept."
+        "只刪所有音樂來源的曲目索引行；音樂來源、憑證與忽略目錄全部保留，重掃後曲目 ID、播放歷史與歌單照常對應。與「音樂資料夾」裡連來源帶憑證一併刪除的「刪除該來源及其索引」不同。",
+        "Clears only the indexed track rows of every music source. Sources, credentials and ignored directories all survive; track IDs, play history and playlists line up again after a rescan. This differs from “Delete this source and its index” in Music folders, which removes the source and its credentials with it."
       ]
     },
     {
@@ -6504,10 +6504,10 @@
     },
     {
       "indent": "  ",
-      "key": "将删除所有音乐源的曲目索引{count}。原音频、播放历史与播放列表保留；重新扫描之前，列表中的曲目显示缺失。",
+      "key": "将删除所有音乐源的曲目索引{count}。原音频、播放历史与播放列表保留；重新扫描之前，列表中的曲目显示缺失。音乐源、凭据与忽略目录不受影响，无需重新配置。",
       "values": [
-        "將刪除所有音樂來源的曲目索引{count}。原音訊、播放歷史與播放清單保留；重新掃描之前，清單中的曲目顯示缺失。",
-        "This deletes the track index of every music source{count}. Audio files, history and playlists remain; listed tracks show as missing until each source is scanned again."
+        "將刪除所有音樂來源的曲目索引{count}。原音訊、播放歷史與播放清單保留；重新掃描之前，清單中的曲目顯示缺失。音樂來源、憑證與忽略目錄不受影響，無需重新配置。",
+        "This deletes the track index of every music source{count}. Audio files, history and playlists remain; listed tracks show as missing until each source is scanned again. Sources, credentials and ignored directories are untouched — no reconfiguration needed."
       ]
     },
     {
