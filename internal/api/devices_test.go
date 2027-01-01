@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"hifihub/server/internal/localaudio"
 	"hifihub/server/internal/node"
+	"hifihub/server/internal/store"
 )
 
 func readDeviceEvent(t *testing.T, reader *bufio.Reader) string {
@@ -387,5 +389,83 @@ func TestNodeDeviceListHidesNetworkOutputs(t *testing.T) {
 	// And the 播放设备管理 page, which reads the same rows, still lists both.
 	if !networkHas(t, base, sp.ID) || !networkHas(t, base, node.DLNADeviceHW) {
 		t.Fatal("the network devices page lost a filtered output")
+	}
+}
+
+// TestDeviceEventsPlaybackHint proves the transport hint rides the inventory trunk:
+// a queue write bumps the playback watch and the open stream emits an "event: playback"
+// frame (payload-less, un-idenced), and a reconnect into the same generation resyncs
+// once with that hint instead of sitting on keepalives — while the untouched-reconnect
+// keepalive contract stays pinned by TestDeviceEventsRevisionAndReconnect.
+func TestDeviceEventsPlaybackHint(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "pb-ep")
+	st, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.DB.Exec(`INSERT INTO mounts(id,host,share,target,created_at,kind) VALUES('pbsrc','localhost','PB','/pb',1,'local')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"pa", "pb"} {
+		if _, err := st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album,year,scanned_at,decodable)
+			VALUES(?,'pbsrc',?,?,?,?,?,2000,1,1)`, id, "/pb/"+id+".wav", id+".wav", id, "Band", "Album"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(last string) (*http.Response, *bufio.Reader) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		t.Cleanup(cancel)
+		req, err := http.NewRequestWithContext(ctx, "GET", base+"/devices/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Last-Event-ID", last)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if resp.StatusCode != 200 {
+			t.Fatalf("stream status: %d", resp.StatusCode)
+		}
+		return resp, bufio.NewReader(resp.Body)
+	}
+	_, reader := open("")
+	first := readDeviceEvent(t, reader)
+	if !strings.Contains(first, "event: devices") {
+		t.Fatalf("unexpected initial event: %q", first)
+	}
+	lastDev := strings.TrimPrefix(strings.Split(first, "\n")[0], "id: ")
+	if s, b := doJSON(t, "PUT", base+"/nodes/"+nodeID+"/queue", map[string]any{"track_ids": []string{"pa", "pb"}, "position": 1}); s != http.StatusOK {
+		t.Fatalf("queue write: %d %s", s, b)
+	}
+	// The queue write may ride the inventory revision too, and devices frames
+	// outrank hints in the same pass: read until the first id-less playback hint.
+	var hint string
+	for i := 0; i < 4; i++ {
+		hint = readDeviceEvent(t, reader)
+		if strings.Contains(hint, "event: playback") {
+			break
+		}
+		if !strings.Contains(hint, "event: devices") {
+			t.Fatalf("neither hint nor expected resync: %q", hint)
+		}
+		lastDev = strings.TrimPrefix(strings.Split(hint, "\n")[0], "id: ")
+	}
+	if !strings.Contains(hint, "event: playback") {
+		t.Fatalf("queue write did not surface a playback hint: %q", hint)
+	}
+	if strings.Contains(hint, "id: ") {
+		t.Fatalf("transport hint must not carry a resumable id: %q", hint)
+	}
+	// Resuming at the current revision skips the devices resync and opens straight on
+	// the catch-up hint: the console's bar re-reads once the trunk reopens, instead of
+	// waiting out the fallback poll.
+	_, resumed := open(lastDev)
+	if frame := readDeviceEvent(t, resumed); !strings.Contains(frame, "event: playback") {
+		t.Fatalf("reconnect after real transport movement must resync: %q", frame)
 	}
 }

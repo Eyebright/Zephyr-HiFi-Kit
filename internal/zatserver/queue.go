@@ -207,6 +207,11 @@ func (s *Server) saveQueueFull(deviceKey string, ids []string, pos int, mode str
 		ON CONFLICT(device_key) DO UPDATE SET track_ids=excluded.track_ids,position=excluded.position,
 		updated_at=excluded.updated_at,mode=excluded.mode,shuffle_order=excluded.shuffle_order,sequence_order=excluded.sequence_order`,
 		deviceKey, string(b), pos, time.Now().Unix(), mode, string(ob), string(sb))
+	if err == nil {
+		// The queue panel shares the bar's read: a reorder, a cursor move or a mode
+		// switch should show up without waiting out the next poll.
+		s.notePlayChanged()
+	}
 	return err
 }
 

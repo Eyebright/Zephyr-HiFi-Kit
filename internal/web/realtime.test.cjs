@@ -227,6 +227,24 @@ test("the access topic hands the socket to the consumer before the server ends i
   assert.equal(h.timeouts.size, 0, "stop() cancels the pending redial, no hot loop");
 });
 
+test("the playback topic hands transient transport hints to its subscribers", () => {
+  const h = setup();
+  let seen = 0;
+  const off = h.R.on("playback", "trunk:playback", () => { seen++; });
+  h.R.start("/x");
+  h.sources[0].emit("playback", { data: "{}" });
+  assert.equal(seen, 1, "hint dispatched to the topic");
+  assert.equal(h.R.listenerCount("devices"), 0, "playback is its own topic");
+  h.R.restart("/x");
+  h.sources[0].emit("playback", {});
+  assert.equal(seen, 1, "a retired socket never feeds the trunk");
+  h.sources[1].emit("playback", {});
+  assert.equal(seen, 2, "the live socket keeps dispatching");
+  off();
+  h.sources[1].emit("playback", {});
+  assert.equal(seen, 2, "unsubscribe detaches the hint consumer");
+});
+
 test("pipeline and wiring guards: one trunk in production, module shipped as-is", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "..", "frontend", "packages", "core", "realtime.js"), "utf8");
   assert.equal(moduleSource, source, "the served realtime.js is the byte-identical core copy");

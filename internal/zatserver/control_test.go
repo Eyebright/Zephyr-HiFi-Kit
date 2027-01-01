@@ -1926,3 +1926,123 @@ func TestActiveDevicesCarryLiveSessionState(t *testing.T) {
 		t.Fatalf("badge survived the session: %+v", m)
 	}
 }
+
+// A paused session resumes without consulting the library, so it must not queue behind a
+// maintenance write lock (organize / restore / cleanup / mount-delete). The pause twin never
+// took the gate; this pins the asymmetry away for good.
+func TestResumeBypassesLibraryMaintenance(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-resume-gate", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpoint(t, h.srv.Addr(), nodeID, secret, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if err := h.srv.Pause(nodeID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	waitEvent(t, events, zat.TypePause, 3*time.Second)
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+	go func() { h.srv.WithLibraryMaintenance(func() { close(held); <-release }) }()
+	<-held
+	t.Cleanup(func() { close(release) })
+
+	done := make(chan error, 1)
+	go func() { done <- h.srv.ResumeDevice(nodeID, "") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("resume under maintenance lock: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("resume queued behind library maintenance")
+	}
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
+}
+
+// TestPlayChangesWatch pins the hub contract the console SSE loop rides: snapshots
+// are stable until a change, a change closes every held channel exactly once, and the
+// next snapshot re-arms a fresh one. The setStateLocked leg proves the change test —
+// without it the ~100ms STATUS loop would bump the watch per report and the event
+// hint would degrade into a heartbeat.
+func TestPlayChangesWatch(t *testing.T) {
+	h := setup(t)
+	rev0, ch0 := h.srv.PlayChanges()
+	if _, again := h.srv.PlayChanges(); again != ch0 {
+		t.Fatal("snapshot must be stable until a change")
+	}
+	e := &endpoint{srv: h.srv, state: zat.StatePlaying}
+	e.mu.Lock()
+	e.setStateLocked(zat.StatePlaying)
+	e.mu.Unlock()
+	select {
+	case <-ch0:
+		t.Fatal("an unchanged state flip must not bump the watch")
+	default:
+	}
+	e.mu.Lock()
+	e.setStateLocked(zat.StatePaused)
+	e.mu.Unlock()
+	select {
+	case <-ch0:
+	case <-time.After(2 * time.Second):
+		t.Fatal("state change did not bump the playback watch")
+	}
+	rev1, ch1 := h.srv.PlayChanges()
+	if rev1 <= rev0 {
+		t.Fatalf("revision did not move: %d -> %d", rev0, rev1)
+	}
+	if ch1 == ch0 {
+		t.Fatal("watch must re-arm a fresh channel")
+	}
+	select {
+	case <-ch1:
+		t.Fatal("fresh channel arrives already closed")
+	default:
+	}
+}
+
+// TestTransportWritesBumpPlaybackWatch proves the pause/resume choke sections feed the
+// watch end to end: the console's icon convergence depends on the hint arriving the
+// moment the write lands, not on the next status poll.
+func TestTransportWritesBumpPlaybackWatch(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-play-watch", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpoint(t, h.srv.Addr(), nodeID, secret, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
+
+	_, ch := h.srv.PlayChanges()
+	if err := h.srv.PauseDevice(nodeID, ""); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatal("pause did not bump the playback watch")
+	}
+	_, ch = h.srv.PlayChanges()
+	if err := h.srv.ResumeDevice(nodeID, ""); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatal("resume did not bump the playback watch")
+	}
+}
