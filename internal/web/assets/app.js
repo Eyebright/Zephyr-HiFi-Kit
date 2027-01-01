@@ -1764,6 +1764,7 @@ function radioPanelState() {
     key: availablePlaybackDevice(key) ? key : "",
     radio,
     sess: (radio && radio.session) || null,
+    draft: radio && Array.isArray(radio.draft) ? radio.draft : [],
     served: Number(radio && radio.session && radio.session.served) || 0,
     runway: Math.max(rows.length - (Number(q.position) || 0) - 1, 0)
   };
@@ -1780,32 +1781,71 @@ function ovRadioStats(st) {
 }
 // 面板那句实况只播两件必须说出口的事：没开时电台会把曲目排在哪儿（已经排好的一首都不动），以及
 // 见底时该去哪儿放宽。见底与放宽的判定和队列操作条那句同源，两处不会说着不同的话。
+// 面板分三种样子：没排过（只给一枚「先排一批」）、排好一批等确认（清单加换一批/就播这些）、
+// 已经开台（读数与实况）。判定只按服务端带回的那份 radio 快照，界面不自己记状态。
+function ovRadioMode(st) { return !st.key ? "none" : st.sess ? "on" : st.draft.length ? "draft" : "idle"; }
+// 面板那句实况只播两件必须说出口的事：预览的一批还没进队列，以及见底了该去哪儿放宽。见底与放宽的
+// 判定和队列操作条那句同源，两处不会说着不同的话。
 function ovRadioNote(st) {
+  if (ovRadioMode(st) === "draft") {
+    return { text: appT("ovRadioDraftNote", { count: st.draft.length }), stall: false };
+  }
   if (!st.radio) return { text: st.runway ? appT("ovRadioAppend") : appT("ovRadioColdStart"), stall: false };
   const sess = st.sess || {};
   const widen = sess.stall === "pool" && radioScopeKey(sess.scope) !== "library";
   return { text: widen ? appT("radioStalledNarrowTip") : sess.hints ? appT("radioHintsTip") : "", stall: widen };
 }
+// 预览清单的行跟队列行同一口径：曲名、藝人 · 專輯 · 時長，再加那枚电台理由徽标。确认前读到的
+// 理由和确认后队列里的理由是同一份服务端字段，所以这话不会在两处之间变。
+function ovRadioDraftRows(rows) {
+  return rows.map(t => {
+    const name = t.title || appT("m128");
+    const meta = [artistLabel(t.artist) || appT("m117"), t.album || ""].filter(Boolean).join(" · ");
+    return `<div class="ov-radio-drow"><span class="ov-radio-dname truncate" title="${esc(name)}">${esc(name)}</span>`
+      + `<span class="ov-radio-dmeta truncate txt-faint">${esc(meta)}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${radioReasonSuffix(t.reason)}</span></div>`;
+  }).join("");
+}
+function ovRadioNoteShell(note) {
+  return `<p class="ov-note ov-radio-note${note.stall ? " ply-radio-stall" : ""}" id="ov-radio-note" data-shown="${note.text ? "1" : "0"}" role="status">${esc(note.text)}</p>`;
+}
 function ovRadioInner(st) {
   if (!st.key) return empty("radio", appT("radioNeedDevice"), "", true);
-  const note = ovRadioNote(st);
-  return `<div class="ov-radio-top"><button class="btn xs ghost ply-radio" id="ov-radio-toggle" data-act="ov-radio-toggle" data-id="${esc(st.key)}" aria-pressed="false">${icon("radio", 12)} ${appH("radioTitle")}</button>`
-    + `<button class="btn xs ghost" data-act="ov-radio-queue" data-id="${esc(st.key)}">${appH("ovRadioOpenQueue")} ${icon("chevR", 12)}</button></div>`
+  const mode = ovRadioMode(st), note = ovRadioNote(st);
+  const queueBtn = `<button class="btn xs ghost" data-act="ov-radio-queue" data-id="${esc(st.key)}">${appH("ovRadioOpenQueue")} ${icon("chevR", 12)}</button>`;
+  if (mode === "draft") {
+    return `<div class="ov-radio-top"><button class="btn xs ghost" data-act="ov-radio-reshuffle" data-id="${esc(st.key)}">${icon("refresh", 12)} ${appH("ovRadioReshuffle")}</button>`
+      + `<button class="btn xs primary" data-act="ov-radio-commit" data-id="${esc(st.key)}">${icon("play", 12)} ${appH("ovRadioCommit")}</button>` + queueBtn + `</div>`
+      + `<div class="ov-radio-draft" id="ov-radio-draft" data-ids="${esc(st.draft.map(t => t.track_id).join(","))}">${ovRadioDraftRows(st.draft)}</div>`
+      + ovRadioNoteShell(note);
+  }
+  const lead = mode === "idle"
+    ? `<button class="btn xs ghost" data-act="ov-radio-draft" data-id="${esc(st.key)}" title="${appH("ovRadioDraftTip")}" aria-label="${appH("ovRadioDraftTip")}">${icon("radio", 12)} ${appH("ovRadioDraftBtn")}</button>`
+    : `<button class="btn xs ghost ply-radio" id="ov-radio-toggle" data-act="ov-radio-toggle" data-id="${esc(st.key)}" aria-pressed="false">${icon("radio", 12)} ${appH("radioTitle")}</button>`;
+  return `<div class="ov-radio-top">${lead}${queueBtn}</div>`
     + `<div class="kpis ov-kpis ov-radio-stats" id="ov-radio-stats">${ovRadioStats(st)}</div>`
-    + `<p class="ov-note ov-radio-note${note.stall ? " ply-radio-stall" : ""}" id="ov-radio-note" data-shown="${note.text ? "1" : "0"}" role="status">${esc(note.text)}</p>`;
+    + ovRadioNoteShell(note);
 }
 function ovRadioShell(st) {
-  return `<div class="ov-radio" id="ov-radio" data-key="${esc(st.key)}">${ovRadioInner(st)}</div>`;
+  return `<div class="ov-radio" id="ov-radio" data-key="${esc(st.key)}" data-mode="${ovRadioMode(st)}">${ovRadioInner(st)}</div>`;
 }
 function paintOvRadio() {
   const box = $("#ov-radio");
   if (!box) return;
   const st = radioPanelState();
-  // 换了焦点输出就整块重建：读数、开关键与那句说明都跟着那一台走，不能留着上一台的实况。
-  if (box.dataset.key !== st.key) { box.dataset.key = st.key; box.innerHTML = ovRadioInner(st); return; }
+  const mode = ovRadioMode(st);
+  // 换了焦点输出、或从预览跳到实况，整块重建：键位、读数和那句说明都跟着那一台走，不能留着上一份。
+  if (box.dataset.key !== st.key || box.dataset.mode !== mode) {
+    box.dataset.key = st.key; box.dataset.mode = mode; box.innerHTML = ovRadioInner(st);
+  }
   paintRadioSwitch($("#ov-radio-toggle"), st.key, playerBarConnected());
   const stats = $("#ov-radio-stats");
   if (stats) stats.innerHTML = ovRadioStats(st);
+  const list = $("#ov-radio-draft");
+  // 清单只在服务端那批真的换了时重写：每趟轮询重排一次会让行在手指底下跳动。
+  if (list) {
+    const ids = st.draft.map(t => t.track_id).join(",");
+    if (list.dataset.ids !== ids) { list.dataset.ids = ids; list.innerHTML = ovRadioDraftRows(st.draft); }
+  }
   const note = ovRadioNote(st), el = $("#ov-radio-note");
   if (el) {
     el.dataset.shown = note.text ? "1" : "0";
@@ -1821,6 +1861,57 @@ async function ovRadioOpenQueue(deviceKey) {
   const q = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(target.key)}`).catch(() => null);
   if (q && Array.isArray(q.tracks)) S.nodeQueue[target.key] = q;
   await openPlayerLazy(target.key);
+}
+// 先排一批 / 换一批走同一个动词：服务端选人，队列一个字都不动。锚点跟开台同一口径——正在放（或暂停
+// 里等续播）的那首才算锚。换一批不用客户端报排除表：服务端记得上一批预览，自己把它们连同已在队列的
+// 一起排掉，界面这边只管乐观回显、写失败滚回。
+async function radioDraftBatch(deviceKey) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const q = S.nodeQueue[deviceKey] || null;
+  const prev = q ? q.radio : undefined;
+  const p = S.play[deviceKey] || {};
+  const pref = radioPref();
+  PB.radioBusy = deviceKey;
+  paintTransit(deviceKey);
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/radio/draft`, {
+      device_key: deviceKey,
+      track_id: p.playing || p.state === "paused" ? p.track_id || "" : "",
+      narrow: pref.scope, novelty: pref.novelty
+    });
+    const rows = r && Array.isArray(r.draft) ? r.draft : [];
+    if (q) q.radio = Object.assign({}, prev, { active: false, draft: rows });
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    if (q) q.radio = prev;
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
+}
+// 就播这些：确认过的那批才进队列，同时开台，之后的尾巴由服务端自己续排。回执跟 radio/start 同形，
+// 所以这里照抄开台的处理——整份队列落进缓存，弹层与播放条下一趟描图就说得上新状态。
+async function radioCommitDraft(deviceKey) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const q = S.nodeQueue[deviceKey] || null;
+  const prev = q ? q.radio : undefined;
+  PB.radioBusy = deviceKey;
+  paintTransit(deviceKey);
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/radio/commit`, { device_key: deviceKey });
+    if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
+    toast(appT("radioStartedToast", { count: Number(r && r.radio && r.radio.served) || 0 }), "ok");
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    if (q) q.radio = prev;
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
 }
 // 服务端给的理由是打分时顺手产出的闭集 token，不是自由文案：认得的翻成词条，认不出的整段
 // 丢掉——宁可不显示，也不把内部字段名播报给用户。
@@ -5619,6 +5710,9 @@ Object.assign(ACT, {
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
   "ov-recent-tab": ds => { OV.recentTab = ovRecentTab(ds.tab); OV.recentMore = false; OV.addedMore = false; HIST.open = false; paintOvRecent(); },
   "ov-radio-toggle": (ds, el) => busyAct(el, () => radioToggle(ds.id || PB.deviceKey)),
+  "ov-radio-draft": (ds, el) => busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey)),
+  "ov-radio-reshuffle": (ds, el) => busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey)),
+  "ov-radio-commit": (ds, el) => busyAct(el, () => radioCommitDraft(ds.id || PB.deviceKey)),
   "ov-radio-queue": (ds, el) => busyAct(el, () => ovRadioOpenQueue(ds.id || PB.deviceKey)),
   "ov-resume": () => ovResumePlay(),
   "ov-history-open": () => { HIST.open = true; histLoad(true); },

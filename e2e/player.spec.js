@@ -26,7 +26,7 @@ function makeState(node, key) {
     rate: 44100, pts: 0, volume: 60, buffer_ms: 1200, buffer_known: true,
     source_rate: 44100, source_bits: 24, output_rate: 44100, output_fallback: '',
     underruns: 0, seeking: false, mqa: false, dop: false, converted: false, bit_perfect: true,
-    sleep_stop_at: 0, play_error: '', radio: null,
+    sleep_stop_at: 0, play_error: '', radio: null, draft: null, draftSeq: 0,
     queue: { node_id: node.node_id, device_key: key, position: 0, mode: 'sequence', tracks: [] },
     writes: [],
   };
@@ -76,10 +76,24 @@ async function mockHardware(page, node) {
       st.radio.served += 1;
     }
   };
+  // 预览与服务端同口径（radio.RadioDraft）：只选人不动队列，换一批时把上一批连同已在队里的一起排掉，
+  // 种子曲库用尽后同样拿合成行占位，好让一批真的能凑满五首。
+  const radioDraft = st => {
+    const taken = new Set(st.queue.tracks.map(t => t.track_id).concat((st.draft || []).map(t => t.track_id)));
+    const rows = [];
+    for (let i = 0; i < 5; i++) {
+      const fresh = TRACK_POOL.find(t => !taken.has(t.track_id));
+      if (fresh) { taken.add(fresh.track_id); rows.push({ ...fresh, reason: 'artist' }); continue; }
+      rows.push({ track_id: `draft-${++st.draftSeq}`, title: `候选 ${st.draftSeq}`, artist: 'Vela Ensemble', album: 'Drafting', duration_ms: 45000, reason: 'loose' });
+    }
+    st.draft = rows;
+    return rows;
+  };
   const queueView = st => {
     const rows = st.queue.tracks.map(t => (st.radio && radioReasons.has(t.track_id)) ? { ...t, reason: radioReasons.get(t.track_id) } : t);
     const view = { ...st.queue, tracks: rows };
-    if (!st.radio) return view;
+    // 只有预览、会话还没开：队列字段照旧，radio 块带 active:false 与那批待确认的行。
+    if (!st.radio) return st.draft ? { ...view, radio: { active: false, draft: st.draft, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } } : view;
     // last_error 与真服务端同形：候选见底时会话带中文原句，前端只据此转停顿态、不把原句上屏。
     // stall 是同形的另一半——见底、读错、队列装满是三种停顿，界面只在第一种上指路。
     return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error, stall: st.radio.stall || 'pool' } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
@@ -211,6 +225,23 @@ async function mockHardware(page, node) {
       radioTopUp(st);
       return route.fulfill({ json: { radio: st.radio, queue: queueView(st) } });
     }
+    if (action === 'radio/draft') {
+      if (st.radio) return route.fulfill({ status: 409, json: { error: { code: 'radio_already_on' } } });
+      return route.fulfill({ json: { draft: radioDraft(st), queue: queueView(st) } });
+    }
+    if (action === 'radio/commit') {
+      // 确认才落地：这批按原顺序接到队尾，会话随之开台，预览清掉——与 radio.RadioCommit 同形。
+      if (!st.radio && !(st.draft || []).length) return route.fulfill({ status: 409, json: { error: { code: 'radio_no_draft' } } });
+      if (!st.radio) {
+        const seedRow = TRACK_POOL.find(r => r.track_id === st.draft[0].track_id) || TRACK_POOL[0];
+        const anchor = { artist: seedRow.artist || '', album: seedRow.album || '', genres: 'Classical;Ambient', source_id: 'local' };
+        st.radio = { served: 0, seq: 0, novelty: 5, scope: radioScope('library', anchor), anchor };
+      }
+      st.queue.tracks.push(...st.draft.map(t => ({ track_id: t.track_id, title: t.title, artist: t.artist, album: t.album, duration_ms: t.duration_ms })));
+      st.radio.served += st.draft.length;
+      st.draft = null;
+      return route.fulfill({ json: { radio: st.radio, queue: queueView(st) } });
+    }
     if (action === 'radio/settings') {
       // 与会端同口径：只认轴名与新曲倾向，取值由这份假端对着会话里的种子曲现读，
       // 就地编辑会话，已排计数与队列行一概不动。
@@ -220,6 +251,7 @@ async function mockHardware(page, node) {
     }
     if (action === 'radio/stop') {
       st.radio = null;
+      st.draft = null;
       return route.fulfill({ json: { stopped: true, queue: queueView(st) } });
     }
     return route.fallback();
@@ -1228,10 +1260,11 @@ test('候选见底补不上曲目时开关转停顿态，服务端的中文原�
 
 // 批二：主页那张卡把随意听与刚听过、常听、新添加的专辑收进同一排页签。这里量的是页签排的换行与
 // 就地开台，队列行的理由与补排由上面几案守着，不重复。
-test('主页的随意听页签与另外三面同行，窄屏靠换行不出血，就地开台写同一颗 verb', async ({ page, request }) => {
+test('主页的随意听页签先排一批再确认，窄屏靠换行不出血', async ({ page, request }) => {
   const seed = await seedContext(request);
   const hw = await playQueue(page, seed, 1);
   const key = hw.primary();
+  const nodePath = action => `/api/v1/nodes/${seed.node.node_id}/${action}`;
   await closePlayerConsole(page);
   await gotoOverview(page);
   const chips = page.locator('#ov-recent [data-act="ov-recent-tab"]');
@@ -1250,28 +1283,52 @@ test('主页的随意听页签与另外三面同行，窄屏靠换行不出血�
   await expect(page.locator('#ov-radio')).toBeVisible();
   await expect(page.locator('#ov-recent .ov-album'), "电台面不铺专辑砖").toHaveCount(0);
   await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioColdStart')),
-    "队列里只有正在播的那一首，面板说的是开起来会直接排一首");
-  const sw = page.locator('#ov-radio-toggle');
-  expect(await sw.getAttribute('title'), "开关的提示与队列操作条同一份").toBe(await page.evaluate(() => appT('radioOffTip')));
-  const started = page.waitForRequest(r => r.method() === 'POST' &&
-    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/start`);
-  await sw.click();
-  expect((await started).postDataJSON(), "主页这颗写的是同一颗 verb 与同一份本机偏好")
+    "队列里只有正在播的那一首，面板说的是先排一批、确认后第一首就播起来");
+  await expect(page.locator('#ov-radio-toggle'), "主页这面不再有一键开台").toHaveCount(0);
+  const queueIDs = () => page.evaluate(k => (S.nodeQueue[k] || {}).tracks.map(t => t.track_id), key);
+  const before = await queueIDs();
+  const drafted = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/draft'));
+  await page.locator('[data-act="ov-radio-draft"]').click();
+  expect((await drafted).postDataJSON(), "先排一批写的是 radio/draft，锚点与本机偏好一起下去")
     .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5 });
-  await expect(sw).toHaveClass(/active/);
-  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).served, key),
-    { timeout: 15_000 }).toBe(5);
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "预览铺开一批").toHaveCount(5);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow').first(), "预览行在窄屏在场").toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    "320px 下预览清单靠截断不靠出血").toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioDraftNote', { count: 5 })),
+    "那句实况讲清这批还只是预览");
+  expect(await queueIDs(), "预览一字不动队列").toEqual(before);
+  await expect(page.locator('#ply-qlist'), "预览不进队列，队列里也就没有这些行").toHaveCount(0);
+
+  const draftIDs = () => page.evaluate(k => ((((S.nodeQueue[k] || {}).radio || {}).draft) || []).map(t => t.track_id), key);
+  const shown = await draftIDs();
+  const swapped = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/draft'));
+  await page.locator('[data-act="ov-radio-reshuffle"]').click();
+  await swapped;
+  await expect.poll(draftIDs, { timeout: 15_000 }).not.toEqual(shown);
+  const next = await draftIDs();
+  expect(next.filter(id => shown.includes(id)), "换一批不许重复上一批里任何一首").toEqual([]);
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "换完仍是五首").toHaveCount(5);
+
+  const committed = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/commit'));
+  await page.locator('[data-act="ov-radio-commit"]').click();
+  await committed;
+  await expect.poll(queueIDs, { timeout: 15_000 }).toEqual([...before, ...next]);
+  await expect(page.locator('#ov-radio-draft'), "确认后清单让位给读数").toHaveCount(0);
+  const sw = page.locator('#ov-radio-toggle');
+  await expect(sw, "确认之后电台就是开着的").toHaveClass(/active/);
   const tile = label => page.evaluate(text => {
     const box = [...document.querySelectorAll('#ov-radio-stats .kpi')]
       .find(k => k.querySelector('.k-lbl').textContent === text);
     return box ? box.querySelector('.k-num').textContent.trim() : '';
   }, label);
   expect(await tile(await page.evaluate(() => appT('ovRadioServed')))).toBe('5 首');
-  expect(await tile(await page.evaluate(() => appT('ovRadioRunway')))).toBe('5 首', "跑道从游标之后数，含电台刚排入的那几首");
+  expect(await tile(await page.evaluate(() => appT('ovRadioRunway')))).toBe('5 首', "跑道从游标之后数，含刚确认的那几首");
   expect(await tile(await page.evaluate(() => appT('radioScopeTitle')))).toBe(await page.evaluate(() => appT('radioScopeLibrary')));
   await expect(page.locator('#ov-radio-note'), "开着又没见底时无话可播，这一行不占位").toBeHidden();
-  const stopped = page.waitForRequest(r => r.method() === 'POST' &&
-    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/stop`);
+  const stopped = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/stop'));
   await sw.click();
   await stopped;
   await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioAppend')),
