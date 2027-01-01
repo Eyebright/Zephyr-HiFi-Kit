@@ -136,7 +136,7 @@ I18n.register("errors", {
   source_not_mounted: ["音乐源尚未挂载，请先挂载。", "音樂來源尚未掛載，請先掛載。", "The music source is not mounted. Mount it first."],
   library_busy: ["曲库正在扫描或更新来源，请稍后再试。", "曲庫正在掃描或更新來源，請稍後再試。", "The library is scanning or updating sources. Please try again later."],
   backup_invalid: ["备份格式、版本或关联数据无效。", "備份格式、版本或關聯資料無效。", "The backup format, version or related data is invalid."],
-  cleanup_invalid: ["清理类型无效，或审计截止时间必须大于0且严格早于今天。", "清理類型無效，或稽核截止時間必須大於0且嚴格早於今天。", "The cleanup type is invalid, or the audit cutoff must be greater than zero and strictly before today."],
+  cleanup_invalid: ["清理类型无效，或截止时间必须大于0且严格早于今天。", "清理類型無效，或截止時間必須大於0且嚴格早於今天。", "The cleanup type is invalid, or the cutoff must be greater than zero and strictly before today."],
   maintenance_failed: ["曲库维护失败，请查看诊断信息。", "曲庫維護失敗，請查看診斷資訊。", "Library maintenance failed. See the diagnostic information."],
   metadata_confirmation_required: ["需要有效预览和 ORGANIZE 确认才能补齐缺失标签。", "需要有效預覽和 ORGANIZE 確認才能補齊遺漏標籤。", "A valid preview and ORGANIZE confirmation are required to fill missing tags."],
   text_repair_confirmation_required: ["需要 REPAIR 确认才能修复乱码标签。", "需要 REPAIR 確認才能修復亂碼標籤。", "A REPAIR confirmation is required to repair damaged tags."],

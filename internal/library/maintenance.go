@@ -1045,18 +1045,27 @@ func (s *Service) CleanLibrary(ctx context.Context, kind string, before int64) (
 		query = `DELETE FROM covers WHERE ` + orphanCoverPredicate
 	case "catalog":
 		query = `DELETE FROM tracks`
-	case "audit":
+	case "audit", "alerts":
 		now := time.Now()
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
 		if before <= 0 || before >= today {
 			return 0, ErrInvalidLibraryCleanup
 		}
-		query = `DELETE FROM audit WHERE at<?`
+		// Message-center rows are deduplicated per rule+node, so the cutoff compares
+		// against when an alert was last seen; a rule still firing simply re-opens on
+		// the next scan pass.
+		if kind == "alerts" {
+			query = `DELETE FROM alerts WHERE last_at<?`
+		} else {
+			query = `DELETE FROM audit WHERE at<?`
+		}
 		args = []any{before}
 	default:
 		return 0, ErrInvalidLibraryCleanup
 	}
-	if kind != "audit" {
+	// audit and alerts prune record tables no scan or playback path reads back, so
+	// they proceed while a scan holds sourceMu.
+	if kind != "audit" && kind != "alerts" {
 		if !s.sourceMu.TryLock() {
 			return 0, ErrLibraryBusy
 		}

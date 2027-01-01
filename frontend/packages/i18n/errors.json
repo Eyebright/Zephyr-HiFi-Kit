@@ -1207,9 +1207,9 @@
       "indent": "  ",
       "key": "cleanup_invalid",
       "values": [
-        "清理类型无效，或审计截止时间必须大于0且严格早于今天。",
-        "清理類型無效，或稽核截止時間必須大於0且嚴格早於今天。",
-        "The cleanup type is invalid, or the audit cutoff must be greater than zero and strictly before today."
+        "清理类型无效，或截止时间必须大于0且严格早于今天。",
+        "清理類型無效，或截止時間必須大於0且嚴格早於今天。",
+        "The cleanup type is invalid, or the cutoff must be greater than zero and strictly before today."
       ]
     },
     {

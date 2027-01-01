@@ -2082,7 +2082,7 @@ I18n.registerLocale("en", "errors", {
     source_not_mounted: "The music source is not mounted. Mount it first.",
     library_busy: "The library is scanning or updating sources. Please try again later.",
     backup_invalid: "The backup format, version or related data is invalid.",
-    cleanup_invalid: "The cleanup type is invalid, or the audit cutoff must be greater than zero and strictly before today.",
+    cleanup_invalid: "The cleanup type is invalid, or the cutoff must be greater than zero and strictly before today.",
     maintenance_failed: "Library maintenance failed. See the diagnostic information.",
     metadata_confirmation_required: "A valid preview and ORGANIZE confirmation are required to fill missing tags.",
     text_repair_confirmation_required: "A REPAIR confirmation is required to repair damaged tags.",

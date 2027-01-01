@@ -531,6 +531,22 @@ func TestLibraryCleanupPreservesHistoryAndPlaylists(t *testing.T) {
 	if err != nil || stats.Audit != 2 || stats.History != 1 {
 		t.Fatalf("audit cleanup boundary: %+v %v", stats, err)
 	}
+	// The message center ages the same way: last-seen decides the doomed rows and the
+	// cutoff rules are identical to the audit log.
+	maintenanceExec(t, s.db, `INSERT INTO alerts(id,rule,severity,node_id,message,first_at,last_at) VALUES('al1','r1','info','n1','gone',1,1),('al2','r2','info','n1','kept',1,2),('al3','r3','info','n1','today',1,?)`, today)
+	for _, cutoff := range []int64{-1, 0, today, today + 1} {
+		if _, err := s.CleanLibrary(context.Background(), "alerts", cutoff); !errors.Is(err, ErrInvalidLibraryCleanup) {
+			t.Fatalf("alerts accepted cutoff %d", cutoff)
+		}
+	}
+	n, err = s.CleanLibrary(context.Background(), "alerts", 2)
+	if err != nil || n != 1 {
+		t.Fatalf("alerts: %d %v", n, err)
+	}
+	var alertsLeft int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM alerts`).Scan(&alertsLeft); err != nil || alertsLeft != 2 {
+		t.Fatalf("alerts cleanup boundary: %d %v", alertsLeft, err)
+	}
 	if _, err := s.CleanLibrary(context.Background(), "/arbitrary/log/path", 0); !errors.Is(err, ErrInvalidLibraryCleanup) {
 		t.Fatal("arbitrary cleanup accepted")
 	}
@@ -584,6 +600,12 @@ func TestLibraryMaintenanceRejectsConcurrentScan(t *testing.T) {
 	}
 	for _, kind := range []string{"catalog", "orphan-covers"} {
 		if _, err := s.CleanLibrary(context.Background(), kind, 0); !errors.Is(err, ErrLibraryBusy) {
+			t.Fatalf("%s during scan: %v", kind, err)
+		}
+	}
+	// The date-pruned record tables never wait on the scan lock.
+	for _, kind := range []string{"audit", "alerts"} {
+		if _, err := s.CleanLibrary(context.Background(), kind, 2); err != nil {
 			t.Fatalf("%s during scan: %v", kind, err)
 		}
 	}

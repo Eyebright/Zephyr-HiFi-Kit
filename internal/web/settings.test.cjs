@@ -2677,6 +2677,22 @@ test("each maintenance cleanup confirms with its own numbers and posts its own k
   const orphanBody = orphan.run("POSTS[0]");
   assert.equal(orphanBody.kind, "orphan-covers");
   assert.equal(orphanBody.confirm, "CLEAN");
+
+  // The message center ages by its own input and shares the audit's refusal of the idle gate.
+  const alerts = harness(); alerts.open("maintenance");
+  alerts.run(stubs);
+  alerts.elements.get("#settings-msg-before").value = "2026-12-01";
+  alerts.fetchHandler = cleanupHandler(alerts, 13);
+  await alerts.run("ACT['settings-cleanup']({ kind: 'alerts' })");
+  assert.equal(alerts.run("PREVIEWS"), 0, "cleaning the message center never reads the orphan preview");
+  assert.equal(alerts.run("IDLE"), 0, "pruning old notices is safe while something plays");
+  const alertBody = alerts.run("POSTS[0]");
+  assert.equal(alertBody.kind, "alerts");
+  assert.equal(alertBody.confirm, "CLEAN");
+  assert.equal(alertBody.before, Math.floor(new Date("2026-12-01T00:00:00").getTime() / 1000), "the message cutoff travels as local epoch seconds too");
+  assert.match(alerts.run("CONFIRM.title"), /清理消息中心/, "the dialog speaks of the message center");
+  assert.match(alerts.run("CONFIRM.message"), /2026-12-01/, "and repeats the chosen date");
+  assert.ok(alerts.run("TOASTS.some(t => t.includes('删除 13 条记录') && t.endsWith('|ok'))"), "the toast reports the deleted notices");
 });
 
 // An invalid cutoff never sends a request, a cancelled dialog never writes, and a receipt the
@@ -2688,6 +2704,10 @@ test("the cleanup guard refuses invalid dates, cancelled dialogs and untrusted r
   await h.run("ACT['settings-cleanup']({ kind: 'audit' })");
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请选择早于今天的有效操作日志截止日期/);
   assert.equal(h.calls.filter(c => c.route.includes("cleanup") || c.route.includes("orphan-covers-preview")).length, 0, "an invalid cutoff sends no request at all");
+
+  await h.run("ACT['settings-cleanup']({ kind: 'alerts' })");
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请选择早于今天的有效消息截止日期/, "the message row refuses with its own sentence");
+  assert.equal(h.calls.filter(c => c.route.includes("cleanup") || c.route.includes("orphan-covers-preview")).length, 0, "and it sends no request either");
 
   h.elements.get("#settings-audit-before").value = "2026-12-01";
   h.run("confirmDlg=async()=>false");

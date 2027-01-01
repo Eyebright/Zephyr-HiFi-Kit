@@ -126,6 +126,7 @@ const SETTINGS_I18N_ENTRIES = {
   "播放列表": ["播放清單", "Playlists"],
   "封面": ["封面", "Covers"],
   "操作日志": ["操作記錄", "Audit logs"],
+  "消息中心": ["訊息中心", "Message center"],
   "管理员与安全": ["管理員與安全", "Administrator & security"],
   "连接播放终端": ["連接播放終端", "Connect playback endpoints"],
   "主导航": ["主導覽", "Main navigation"],

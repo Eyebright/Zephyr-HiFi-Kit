@@ -2082,7 +2082,7 @@ I18n.registerLocale("zh-CN", "errors", {
     source_not_mounted: "音乐源尚未挂载，请先挂载。",
     library_busy: "曲库正在扫描或更新来源，请稍后再试。",
     backup_invalid: "备份格式、版本或关联数据无效。",
-    cleanup_invalid: "清理类型无效，或审计截止时间必须大于0且严格早于今天。",
+    cleanup_invalid: "清理类型无效，或截止时间必须大于0且严格早于今天。",
     maintenance_failed: "曲库维护失败，请查看诊断信息。",
     metadata_confirmation_required: "需要有效预览和 ORGANIZE 确认才能补齐缺失标签。",
     text_repair_confirmation_required: "需要 REPAIR 确认才能修复乱码标签。",
