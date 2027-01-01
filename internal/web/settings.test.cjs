@@ -447,6 +447,9 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /口味统计[^<]*不受影响/, "the clear card repeats the cosmetic-only promise");
   // S5: the restore preamble folds behind one conclusion line, full text intact inside.
   assert.match(shell, /<details class="settings-advanced settings-restore-note"><summary>会用备份覆盖当前曲库；恢复前请先读注意事项。<\/summary><p>会用备份覆盖当前曲库。先下载现有备份/);
+  // 日期框定宽必须落在块级盒上：label 默认 inline，纯 width 会被浏览器整个无视（线上实测两框仍随按钮文案撑宽）。
+  const maintCss = fs.readFileSync(path.join(assets, "settings.css"), "utf8");
+  assert.match(maintCss, /\.settings-date-field \{ display: block; width: 220px; max-width: 100%; \}/, "the maintenance date fields sit on a block box so the pinned width actually applies");
 });
 
 test("clearing play history confirms first and only ever hides rows", async () => {

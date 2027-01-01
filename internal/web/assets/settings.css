@@ -181,7 +181,8 @@
 .settings-maintenance-row > div { flex: 1; min-width: 0; }
 .settings-maintenance-row strong { font-size: 13px; }
 .settings-maintenance-row p { margin-bottom: 0; }
-.settings-date-field { width: 220px; max-width: 100%; }
+/* label 默认 inline，宽度对它无效——上一版钉了 220px 也没拦住两框随按钮文案撑宽，先转块级让定宽真正生效。 */
+.settings-date-field { display: block; width: 220px; max-width: 100%; }
 #settings-maintenance-error:not(:empty) { margin-top: 16px; }
 .settings-page input[type="file"] { font-size: 12px; padding: 10px; }
 .settings-page input[type="file"]::file-selector-button { margin-right: 12px; padding: 5px 10px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font-family: var(--sans); cursor: pointer; }
