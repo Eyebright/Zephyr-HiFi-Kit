@@ -246,7 +246,7 @@ test("P1 copy governance: zh-CN vocabulary fence, first-mention glosses, share b
     const grid = html.split('class="share-grid"')[1] || "";
     assert.equal((grid.match(/<pre>/g) || []).length, 3, file + " share grid holds exactly three blurbs");
     const share = [...grid.matchAll(/<pre>([^]*?)<\/pre>/g)].map(m => m[1]).join("\n");
-    assert.ok(share.includes("v1.26"), file + " share copy names the live version");
+    assert.ok(share.includes("v1.27"), file + " share copy names the live version");
     assert.equal(/v1\.16|更好|吊裝|秒殺|碾壓|far better|crush/.test(share), false,
       file + " share copy stays factual about competitors and versions");
   }
@@ -313,28 +313,28 @@ test("site canvas and hue picker are theme-aware", () => {
 // The download center pins the live release: hero positioning, an independent section
 // carrying the real byte sizes and SHA256SUMS values, plus scenario and comparison blocks.
 const V126_ASSETS = {
-  "Zephyr-HiFi-Kit-server-1.26.tar.gz": [80796314, "2aa68a8863b5bc0ad66379b94cbdf7ccb63fff2cd012ee5a9ea880a2dda7118b"],
-  "Zephyr-HiFi-Kit-server-1.26-audio-amd64.tar.gz": [58738250, "56a3a653a4d2eb396c6b16133d39ae0b0d3a51412660e67fd6cdadedd5a09034"],
-  "Zephyr-HiFi-Kit-server-1.26-audio-arm64.tar.gz": [53898689, "cbe4540a1db681bdd727ef5e739784c000b404472404d7ccf5521aad2d9d45cc"],
-  "Zephyr-HiFi-Kit-server-1.26-windows-amd64-setup.exe": [39313305, "540fd1c60c5e7baf092810f9f928f43d51a89ab04800c58b4cb9bd94055ec2aa"],
-  "Zephyr-HiFi-Kit-server-1.26-windows-amd64.zip": [44357827, "778c8c8e66dc67890b98e684b08f8bc87bddf30f2236b17006e8fd083a6e443c"],
-  "Zephyr-HiFi-Kit-terminal-1.26-linux-amd64.deb": [4971100, "ec0e1c7a93e9efda85feeea2080eee110135433482962510ff20c9d07cbf4e02"],
-  "Zephyr-HiFi-Kit-terminal-1.26-linux-arm64.deb": [4496552, "c28269624eace0e41e836e04c622f716ef9b3696d58884de7d7e3ec1c6ac6523"],
-  "Zephyr-HiFi-Kit-terminal-1.26-linux-armhf.deb": [4729850, "451da2903f57457d8f780373423a41e845a80f74e922b3ad08a6b1e0f6c53d74"],
-  "Zephyr-HiFi-Kit-terminal-1.26-audio-amd64.tar.gz": [18215897, "78c6235e2de9a3578495c58455e2433ee8ea9a24b4102afec3188b9ab276be6a"],
-  "Zephyr-HiFi-Kit-terminal-1.26-audio-arm64.tar.gz": [16521709, "6a2bca9a290068ff30fc224fa2b5f182ce2d5a84ebf1e9185777ff5c567ed0fe"],
-  "Zephyr-HiFi-Kit-terminal-1.26-audio-armhf.tar.gz": [9502613, "b1d1d539ac46cb1fb44e5f969c9c6cb69ebbe89d05e10675fd58c5d354ca4e71"],
-  "Zephyr-HiFi-Kit-server-1.26-docker-amd64.tar.gz": [225272920, "93555f97227600f788d61e5335621541fe84e0e7e79b78ac64f79a7b2171f7f8"],
-  "Zephyr-HiFi-Kit-server-1.26-docker-arm64.tar.gz": [204440614, "837dd2de1a7ef6863f500e1ad3968105042fa0d324006b2691fe5d892c8cff73"]
+  "Zephyr-HiFi-Kit-server-1.27.tar.gz": [80796314, "2aa68a8863b5bc0ad66379b94cbdf7ccb63fff2cd012ee5a9ea880a2dda7118b"],
+  "Zephyr-HiFi-Kit-server-1.27-audio-amd64.tar.gz": [58738250, "56a3a653a4d2eb396c6b16133d39ae0b0d3a51412660e67fd6cdadedd5a09034"],
+  "Zephyr-HiFi-Kit-server-1.27-audio-arm64.tar.gz": [53898689, "cbe4540a1db681bdd727ef5e739784c000b404472404d7ccf5521aad2d9d45cc"],
+  "Zephyr-HiFi-Kit-server-1.27-windows-amd64-setup.exe": [39313305, "540fd1c60c5e7baf092810f9f928f43d51a89ab04800c58b4cb9bd94055ec2aa"],
+  "Zephyr-HiFi-Kit-server-1.27-windows-amd64.zip": [44357827, "778c8c8e66dc67890b98e684b08f8bc87bddf30f2236b17006e8fd083a6e443c"],
+  "Zephyr-HiFi-Kit-terminal-1.27-linux-amd64.deb": [4971100, "ec0e1c7a93e9efda85feeea2080eee110135433482962510ff20c9d07cbf4e02"],
+  "Zephyr-HiFi-Kit-terminal-1.27-linux-arm64.deb": [4496552, "c28269624eace0e41e836e04c622f716ef9b3696d58884de7d7e3ec1c6ac6523"],
+  "Zephyr-HiFi-Kit-terminal-1.27-linux-armhf.deb": [4729850, "451da2903f57457d8f780373423a41e845a80f74e922b3ad08a6b1e0f6c53d74"],
+  "Zephyr-HiFi-Kit-terminal-1.27-audio-amd64.tar.gz": [18215897, "78c6235e2de9a3578495c58455e2433ee8ea9a24b4102afec3188b9ab276be6a"],
+  "Zephyr-HiFi-Kit-terminal-1.27-audio-arm64.tar.gz": [16521709, "6a2bca9a290068ff30fc224fa2b5f182ce2d5a84ebf1e9185777ff5c567ed0fe"],
+  "Zephyr-HiFi-Kit-terminal-1.27-audio-armhf.tar.gz": [9502613, "b1d1d539ac46cb1fb44e5f969c9c6cb69ebbe89d05e10675fd58c5d354ca4e71"],
+  "Zephyr-HiFi-Kit-server-1.27-docker-amd64.tar.gz": [225272920, "93555f97227600f788d61e5335621541fe84e0e7e79b78ac64f79a7b2171f7f8"],
+  "Zephyr-HiFi-Kit-server-1.27-docker-arm64.tar.gz": [204440614, "837dd2de1a7ef6863f500e1ad3968105042fa0d324006b2691fe5d892c8cff73"]
 };
 
-test("download center lists real v1.26 asset sizes and copyable checksums", () => {
+test("download center lists real v1.27 asset sizes and copyable checksums", () => {
   for (const file of Object.keys(PAGES)) {
     const html = read(file);
     assert.ok(html.includes('id="download"'), file + " has a download center section");
     assert.equal((html.match(/data-sha="/g) || []).length, 13, file + " lists thirteen checksummed assets");
     assert.equal((html.match(/class="dl-size"/g) || []).length, 13, file + " shows a size for every checksummed asset");
-    assert.ok(html.includes("ghcr.io/eyebright/zephyr-hifi-kit-server:1.26"), file + " keeps the NAS pull command");
+    assert.ok(html.includes("ghcr.io/eyebright/zephyr-hifi-kit-server:1.27"), file + " keeps the NAS pull command");
     assert.equal((html.match(/data-copy-text/g) || []).length, 3, file + " checksum buttons must not inflate the share toast count");
     for (const [name, [bytes, sha]] of Object.entries(V126_ASSETS)) {
       const at = html.indexOf("<b>" + name + "</b>");

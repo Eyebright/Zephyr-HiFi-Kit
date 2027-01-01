@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.26 · Release tag `v1.26`**
+**和风HiFi音乐播放套件 · Version 1.27 · Release tag `v1.27`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,16 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.26
+## What is new in 1.27
+
+1.27 takes weight off the console's first paint and gives the address bar something to hold: the player bar, favorites and library engines leave the synchronous bundle for on-demand "islands", and views finally become URLs you can bookmark and reload into:
+
+- Islands for the boot surface: the three engines split into dedicated chunks (island-player/favorites/library), and the library island is fetched only when the library is first opened; the synchronous island bundle shrinks from 40.4 KB to 25.8 KB gz and the total synchronous boot payload is back to 299.6 KB gz. An end-to-end case caught — and fixed — the mobile bottom bar's dead first tap on Library (a bare call into a not-yet-loaded island).
+- View URL routing: views and library tabs are addressable via `?view=…&tab=…`; bookmarks and reloads land on the same screen, pairing deep links keep precedence (`?pair=`), and browser back closes drawers and layers first — once the stack empties it exits the console. Offline reloads still get the cached shell (the navigation query allowlist covers only view/tab/pair; foreign keys like ?token= are never intercepted).
+- Build & guard chain: the i18n-before-vite step coupling is fixed — one build reaches its fixed point instead of `--idempotent` hiding a second-pass correction; plus a boot-budget ratchet (down-only, refreshing the baseline is itself a review), four island-bridge invariant tests, island-glue unit tests, and a coverage matrix pinning four artifacts across four assertion layers.
+- Old ledger settled: the player bar's favorite-album menu (`#pb-favorite-album/menu`), which had no production generator left, is retired — three dead engine branches, two test stubs and four orphan i18n keys, with a reverse pin keeping it from creeping back.
+- Regression: 1,070 frontend guard tests pass, the Go suite is fully green, the version-code audit reports all five sites on the same number, the build is idempotent across 20 byte-identical outputs, and the Playwright e2e run finishes 125 passed + 1 pre-existing skip.
+## What is new in 1.26 (past release)
 
 1.26 hands the upgrade chain's long tail to the administrator: the Maintenance section gains a version-iteration health card and an upgrade-leftover scrub card, so redundant records that were never reclaimed before finally have a surface that reports them — and deletes them on request:
 
