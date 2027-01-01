@@ -2,7 +2,7 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v1537971383";
+const CACHE_VERSION = "v1754448131";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([

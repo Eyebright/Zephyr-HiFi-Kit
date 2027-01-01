@@ -531,16 +531,14 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
       paintTerminalFilters=(force)=>{ filterPaints.push(force); return filtersForLanguageTest(force); };`);
     const parts = new Map();
     const part = (selector, innerHTML) => ({ innerHTML, replaceWith(next) { assert.ok(next); parts.set(selector, part(selector, next.innerHTML)); } });
-    for (const selector of [".page-head", ".tc-tabs"]) parts.set(selector, part(selector, "old labels"));
+    parts.set(".tc-tabs", part(".tc-tabs", "old labels"));
     const add = { innerHTML: "old add label" };
     root.querySelector = selector => selector === "[data-act='wz-open']" ? tab === "nodes" ? add : null : parts.get(selector) || null;
-    // Only extract the two replaceable shell fragments, not a simulated browser DOM.
+    // Only extract the replaceable shell fragment, not a simulated browser DOM.
     h.context.document.createElement = tag => {
       assert.equal(tag, "div");
-      return { innerHTML: "", querySelector(selector) {
-        const html = selector === ".page-head" ? this.innerHTML.match(/<div class="page-head">([\s\S]*?)<nav class="tc-tabs"/)[1]
-          : this.innerHTML.match(/<nav class="tc-tabs"[\s\S]*?<\/nav>/)[0];
-        return { innerHTML: html };
+      return { innerHTML: "", querySelector() {
+        return { innerHTML: this.innerHTML.match(/<nav class="tc-tabs"[\s\S]*?<\/nav>/)[0] };
       } };
     };
     for (const node of [root, workspace]) Object.defineProperty(node, "innerHTML", { get: () => "retained workspace", set() { assert.fail("translation must not replace terminal roots"); } });
@@ -556,8 +554,7 @@ test("terminal language changes retain the workspace and repaint cached tabs wit
       ["zh-CN", "SSH 添加终端", "任务记录"]
     ]) {
       h.run(`filterPaints.length=0; I18n.setPreference(${JSON.stringify(locale)}); terminalCenterLanguageChanged()`);
-      assert.doesNotMatch(parts.get(".page-head").innerHTML, /<h1>/);
-      assert.ok(parts.get(".page-head").innerHTML.includes("data-act=\"tc-advanced\""));
+      assert.ok(parts.get(".tc-tabs").innerHTML.includes("data-act=\"tc-advanced\""), "the advanced button rides the tab row through re-translation");
       assert.ok(parts.get(".tc-tabs").innerHTML.includes(taskLabel));
       assert.ok(parts.get(".tc-tabs").innerHTML.includes(`data-tab="${tab}" aria-pressed="true"`));
       assert.equal(h.elements.get("#terminal-center"), root); assert.equal(h.elements.get("#tc-workspace"), workspace);
@@ -761,6 +758,8 @@ test("audio devices live on the devices page, with no standalone terminal nav or
   const shell = h.run("shellNodes()");
   assert.doesNotMatch(shell, /<h1>音频设备<\/h1>|管理播放终端与每台设备/);
   assert.match(shell, /data-act="tc-advanced"/);
+  assert.doesNotMatch(shell, /page-head/, "the shell lost its own head row");
+  assert.match(shell, /<nav class="tc-tabs"[\s\S]*?<span class="tc-tabs-actions"><button class="btn ghost sm" data-act="tc-advanced"/, "高级维护 rides the tab row, right-aligned");
   assert.match(shell, /音频设备工作区/);
   assert.doesNotMatch(shell, /dl-bom|dl-nodes|nd-stats/);
   assert.equal(h.run("'jobSel' in S || 'aptCmds' in S"), false);
