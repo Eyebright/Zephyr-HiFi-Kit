@@ -46,6 +46,15 @@ const dlnaMissesTolerated = 4
 // than one that never advances.
 const dlnaEndGrace = 30 * time.Second
 
+// dlnaControlBudget is the wall a single dlnaControl turn runs under — one SOAP for
+// pause/stop/volume, or Seek+Play stacked for a resume. The HTTP client already caps each
+// request at 5s, but a transport key must not sit on a dead renderer that long, and a
+// resume's two actions would otherwise stack toward 10s. 3s keeps a healthy renderer (its
+// actions land in tens of milliseconds) far inside budget while a stalled one answers in
+// time; a device that beats it surfaces as a control error the console reports. It is a
+// var so a test can shrink the wall instead of waiting out the real one.
+var dlnaControlBudget = 3 * time.Second
+
 // dlnaStartGrace is how long a freshly pushed renderer is allowed to answer STOPPED while it
 // buffers. Ending the session there would drop the track the user just asked for.
 const dlnaStartGrace = 15 * time.Second
@@ -760,7 +769,11 @@ func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 func (e *endpoint) dlnaControl(t zat.Type, v any) error {
 	o := e.dlna
 	r := o.renderer()
-	ctx := context.Background()
+	// The budget covers the whole turn, not each request: a resume that spent 2.5s on
+	// Seek gets 500ms for Play, so the transport POST behind it stays a key-press-sized
+	// wait even when the renderer is dragging.
+	ctx, cancel := context.WithTimeout(context.Background(), dlnaControlBudget)
+	defer cancel()
 	switch msg := v.(type) {
 	case zat.Play:
 		if msg.StartPTS > 0 {

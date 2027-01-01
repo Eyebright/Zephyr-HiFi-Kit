@@ -46,6 +46,10 @@ type fakeRenderer struct {
 	calls      map[string]int
 	// failOn makes one action answer a UPnP fault, for the refusal paths.
 	failOn string
+	// delayOn makes one action hang for delay before answering, standing in for a
+	// renderer that went slow or deaf after playback started.
+	delayOn string
+	delay   time.Duration
 }
 
 func newFakeRenderer(t *testing.T) (*fakeRenderer, *httptest.Server) {
@@ -60,6 +64,10 @@ func newFakeRenderer(t *testing.T) (*fakeRenderer, *httptest.Server) {
 		}
 		d.call(action)
 		d.mu.Lock()
+		hang := time.Duration(0)
+		if d.delayOn == action {
+			hang = d.delay
+		}
 		if d.failOn == action {
 			d.mu.Unlock()
 			w.WriteHeader(http.StatusInternalServerError)
@@ -67,6 +75,12 @@ func newFakeRenderer(t *testing.T) (*fakeRenderer, *httptest.Server) {
 			return
 		}
 		d.mu.Unlock()
+		if hang > 0 {
+			select {
+			case <-time.After(hang):
+			case <-r.Context().Done():
+			}
+		}
 		w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
 		out := d.apply(action, bodyArguments(body))
 		_, _ = io.WriteString(w, soapReply(action, serviceOf(r.URL.Path), out))
@@ -629,4 +643,26 @@ func waitFor(t *testing.T, limit time.Duration, ok func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("condition not reached")
+}
+
+// A renderer that goes deaf after playback started must not park the transport POST on the
+// client's full 5s ceiling: dlnaControl wraps the whole turn in its budget, and the budget is
+// what the POST answers on.
+func TestDLNAControlBudgetCapsSlowRenderer(t *testing.T) {
+	h, dev, reg, trackID, _ := rendererHarness(t, 44100*30)
+	playRenderer(t, h, reg, trackID)
+	defer func() { _ = h.srv.StopDevice(reg.NodeID, reg.DeviceKey) }()
+	original := dlnaControlBudget
+	dlnaControlBudget = 150 * time.Millisecond
+	t.Cleanup(func() { dlnaControlBudget = original })
+	dev.mu.Lock()
+	dev.delayOn, dev.delay = "Pause", 10*time.Second
+	dev.mu.Unlock()
+	start := time.Now()
+	if err := h.srv.PauseDevice(reg.NodeID, reg.DeviceKey); err == nil {
+		t.Fatal("slow renderer answered without error")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("pause waited %v; the budget did not cap the dead renderer", d)
+	}
 }
