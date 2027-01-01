@@ -61,15 +61,14 @@ function terminalCenterSessionChanged() {
 }
 function shellNodes() {
   return `<section id="terminal-center">
-    <div class="page-head"><div class="ph-actions"><button class="btn ghost sm" data-act="tc-advanced">${icon("sliders", 15)} ${esc(tcT("tcAdvanced"))}</button></div></div>
-    <nav class="tc-tabs" aria-label="${esc(tcT("tcWorkspace"))}">${[["nodes", tcT("node")], ["tasks", tcT("taskRecords")]].map(([tab, name]) => `<button class="btn ghost ${TC.tab === tab ? "active" : ""}" data-act="tc-tab" data-tab="${tab}" aria-pressed="${TC.tab === tab}">${esc(name)}</button>`).join("")}</nav>
+    <nav class="tc-tabs" aria-label="${esc(tcT("tcWorkspace"))}">${[["nodes", tcT("node")], ["tasks", tcT("taskRecords")]].map(([tab, name]) => `<button class="btn ghost ${TC.tab === tab ? "active" : ""}" data-act="tc-tab" data-tab="${tab}" aria-pressed="${TC.tab === tab}">${esc(name)}</button>`).join("")}<span class="tc-tabs-actions"><button class="btn ghost sm" data-act="tc-advanced">${icon("sliders", 15)} ${esc(tcT("tcAdvanced"))}</button></span></nav>
     <div id="tc-access"></div><div id="tc-errors" role="status"></div><div id="tc-discovery" aria-live="polite"></div><div id="tc-workspace">${tcWorkspace()}</div>
   </section>`;
 }
 function terminalCenterLanguageChanged() {
   const root = $("#terminal-center"); if (!root) return;
   const next = document.createElement("div"); next.innerHTML = shellNodes();
-  for (const selector of [".page-head", ".tc-tabs"]) root.querySelector(selector)?.replaceWith(next.querySelector(selector));
+  root.querySelector(".tc-tabs")?.replaceWith(next.querySelector(".tc-tabs"));
   const add = root.querySelector("[data-act='wz-open']");
   if (add) add.innerHTML = icon("plus", 14) + " " + esc(tcT("tcAdd"));
   paintTerminalFilters(true);
