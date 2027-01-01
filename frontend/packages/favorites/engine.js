@@ -50,10 +50,8 @@ function favoritePlayerShell(prefix = "pb") {
 function paintPlayerFavorite(trackID) {
   if (trackID !== FV.current) {
     FV.current = trackID; FV.state = null; FV.stateAt = 0; FV.stateBusy = false; FV.stateError = ""; FV.stateSeq++;
-    const menu = $("#pb-favorite-menu"); if (menu) menu.open = false;
   }
   const buttons = [$("#pb-favorite"), $("#ply-favorite")].filter(Boolean);
-  const album = $("#pb-favorite-album");
   if (!buttons.length) return;
   const state = FV.state, ready = !!(trackID && state);
   const trackBusy = FV.pending.has(favoriteKey({ kind: "track", track_id: trackID }));
@@ -66,16 +64,9 @@ function paintPlayerFavorite(trackID) {
     button.setAttribute("aria-label", label);
     button.title = trackBusy ? fvT("favSaving") : !trackID ? fvT("favStartPlayback") : FV.stateError ? fvT(FV.stateError) : !state ? fvT("favReadingState") : label;
   }
-  if (album) {
-    const identity = { kind: "album", artist: state?.artist || "", album: state?.album_name || "" };
-    album.disabled = !ready || FV.pending.has(favoriteKey(identity));
-    album.dataset.id = trackID; album.dataset.artist = identity.artist; album.dataset.album = identity.album;
-    album.dataset.saved = String(!!state?.album);
-    album.textContent = fvT(state?.album ? "favRemoveAlbumCurrent" : "favSaveAlbumCurrent");
-  }
-  const summary = $("#pb-favorite-menu summary"), view = $("#pb-favorite-menu [data-act=favorites-open]");
-  if (summary) { summary.setAttribute("aria-label", fvT("favAlbumOptions")); summary.title = fvT("favAlbumOptions"); }
-  if (view) view.textContent = fvT("favView");
+  // 阶段 island-library 后清退（P2-3，计划第三批-3）：#pb-favorite-album 与
+  // #pb-favorite-menu 两族元素自「收藏弹层改直心标」改版后已无生产生成点，
+  // 绘制分支只剩空守卫——整段删除，harness 桩与断言同步退役。
   if (trackID && !FV.stateBusy && Date.now() - FV.stateAt > 10000) refreshPlayerFavorite(trackID);
 }
 async function refreshPlayerFavorite(trackID) {
@@ -109,7 +100,7 @@ async function changeFavorite(identity, saved) {
     toast(fvT(saved ? (identity.kind === "track" ? "favTrackSaved" : "favAlbumSaved") : "favRemoved"), "ok",
       saved ? undefined : { undo: () => changeFavorite(identity, true), undoText: fvT("favUndo") });
     if (S.view === "overview") refreshFavoritePreview();
-    if (S.view === "library" && S.libTab === "favorites") refreshLibraryBrowser();
+    if (S.view === "library" && S.libTab === "favorites" && typeof refreshLibraryBrowser === "function") refreshLibraryBrowser();
   } catch (e) { toast(e.message || fvT("favSaveFailed"), "err"); }
   finally { FV.pending.delete(key); paintPlayerFavorite(FV.current); }
 }
@@ -300,7 +291,7 @@ Object.assign(ACT, {
     // records the favorites tab as its origin, so 返回 lands back on the list.
     openAlbumPage(item.artist || "", item.album || "");
   },
-  "favorites-open": ds => { FV.kind = ds.kind === "album" ? "album" : "track"; S.libTab = "favorites"; lbFrame().query.page = 1; setView("library"); },
+  "favorites-open": ds => { FV.kind = ds.kind === "album" ? "album" : "track"; S.libTab = "favorites"; if (typeof lbFrame === "function") lbFrame().query.page = 1; setView("library"); },
   "favorite-preview-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.previewKind = ds.kind; FV.preview = null; FV.previewError = ""; paintFavoritePreview(); return refreshFavoritePreview(); },
   "favorite-preview-refresh": refreshFavoritePreview,
   "favorite-library-kind": ds => { if (!["track", "album"].includes(ds.kind)) return; FV.kind = ds.kind; FV.sel.clear(); lbFrame().query.page = 1; return refreshLibraryBrowser(); },

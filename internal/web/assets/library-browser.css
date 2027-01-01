@@ -1,3 +1,8 @@
+/* 阶段 island-library 切块：宿主接缝规则原先写在 LibraryBrowser.svelte 的 :global 块里，
+   随岛编译会多出一份 island-library.css 产物；它本就属于页面样式，迁进这份 classic
+   资产（与岛壳尾注同一取舍）。宿主刻意只做挂载点、不参与布局：#view 的排布、.card 的
+   外边距、≤640px 下 .lb-browser 的内边距全部照常命中 .card.lb-browser，元素本身不生成盒子。 */
+zephyr-library-browser { display: contents; }
 .lb-browser { padding-bottom: 0; }
 .lb-crumbs { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:14px 0; color:var(--muted); }
 /* The breadcrumb doubles as the page title: earlier segments stay path-sized,

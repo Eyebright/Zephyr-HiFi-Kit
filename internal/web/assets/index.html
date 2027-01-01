@@ -179,19 +179,30 @@ globalThis.ZEPHYR_CONFIG = { serverBase: "" };</script>
      别名 + plyFxHostBind()」：岛模块求值完引擎后立刻调用它补上宿主注入，而 openPlayer 要
      等用户点播放条才碰到 plyFxStart，依旧落在 defer 时序（全部 classic 之后、boot 之前）
      的安全窗口里。引擎只有一个实例：岛包是唯一携带者，构建端 steps-core 已把它列为豁免。 -->
-<!-- 阶段 D2c（方案 §5）：曲库浏览屏（library-browser.js）住在 zephyr-library-browser 岛里
-     （frontend/packages/library/{browse.js,LibraryBrowser.svelte}）—— 无 classic 资产。
-     岛包是 defer 的 module，求值晚于下面全部 classic 脚本、早于 boot()，
-     所以主干在渲染时按老名字取到的 shellLibraryBrowser/ACT 键都已经就位。 -->
+<!-- 阶段 island-player 切块先行件（2027-01-01，计划第二批）：播放器控制台引擎（原随 /dist/islands.js
+     侧挂的 packages/control/player.js）再切一刀，由 steps-vite 第二趟构建单独产出
+     /dist/island-player.js —— islands.js 模块体求值即动态导入它，boot 同步面因此不再包含
+     播放器引擎的下载与解析。它不进本页任何 script 标签（静态引用会把切片请回关键路径），
+     由 sw.js STATIC_PATHS 直列预缓存；主干 boot 可达的调用点都有 typeof 守卫，开屏入口统一
+     走 app.js 的 openPlayerLazy 先等引擎就位。 -->
+<!-- 阶段 D2c（方案 §5）+ island-library 切块推广轮二（2027-01-01）：曲库浏览屏
+     （frontend/packages/library/{browse.js,LibraryBrowser.svelte}，无 classic 资产）不再随
+     /dist/islands.js 出 boot——由 shells/web/library.js 单独打成 /dist/island-library.js，
+     zephyr-library-browser 自定义元素也随这座岛注册。boot 不上屏所以不做 boot-kick：
+     islands.js 只登记 islandLibraryReady()，主干首次进曲库视图（app.js paintViewShell 门控）
+     或从播放器/收藏/搜索直达时才开始抓取，等待期视图铺「正在加载曲库界面…」占位；
+     由 sw.js STATIC_PATHS 直列预缓存兜离线。 -->
 <!-- 阶段 D2b-2 (方案 §6): the settings console (settings.js) moved into the lazy admin
      bundle; only its boot-facing kernel — session probe, copy translator, auth plumbing
      — stays eager here. The submit router for console forms lives in the kernel too. -->
 <script src="/settings-kernel.js"></script>
 <script src="/experience.js"></script>
-<!-- 阶段 D2c（方案 §5）：收藏屏引擎（favorites.js）搬进 frontend/packages/favorites/engine.js，
-     由 /dist/islands.js 岛包以纯副作用导入并入 —— 无 classic 资产。这块屏幕没有新的自定义元素：
-     它只画主干铺好的 #ov-favorites 卡片与「我喜欢的」页签区域，符号靠引擎尾部的
-     Object.assign(globalThis, …) 挂回，岛包 defer 的求值时机见上面 D2c 曲库浏览屏那段说明。 -->
+<!-- 阶段 D2c（方案 §5）+ island-player 切块推广：收藏屏引擎（favorites.js）住在
+     frontend/packages/favorites/engine.js，自 2027-01-01 起由 shells/web/favorites.js 单独打成
+     /dist/island-favorites.js —— islands.js 求值即动态导入，不进本页任何静态标签，由 sw.js
+     直列预缓存。这块屏幕没有新的自定义元素：它只画主干铺好的 #ov-favorites 卡片与「我喜欢的」
+     页签区域，符号靠引擎尾部的 Object.assign(globalThis, …) 挂回；主干与曲库引擎对它的调用
+     本就全是 typeof 守卫，岛落地后由 islands.js 的 onReady 补画占位的概览卡与播放条心标。 -->
 <!-- 阶段 D2c: Web Speech dictation lives in the zephyr-voice-field island
      (frontend/packages/control/VoiceField.svelte) — no classic asset. -->
 <!-- 阶段 D2b: terminal-center.js / topology.js / terminal-install.js load lazily

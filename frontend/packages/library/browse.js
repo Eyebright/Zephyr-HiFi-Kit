@@ -9,9 +9,10 @@
 //     album-selection、album-sources、favorites、folder-drill、grid-alignment、
 //     live-browse、player-bar、experience 九个 .test.cjs，经 vm-assets.cjs 的
 //     ISLAND_SOURCES 映射）仍把源码整段 vm.runInContext 进假 DOM 里跑真引擎，
-//     模块语法会让它们全部退化成桩。岛包一侧由 shells/web/islands.js 以
-//     `import "./browse.js"` 的副作用形式并入：Rollup 只把它平铺进岛包自己的模块
-//     作用域，不会额外套一层函数，但也正因如此它不再是全局作用域（见下）。
+//     模块语法会让它们全部退化成桩。岛包一侧自阶段 island-library 切块起由
+//     shells/web/library.js 以 `import "./browse.js"` 的副作用形式单独打成
+//     /dist/island-library.js（此前随 islands.js 出 boot）：Rollup 只把它平铺进岛包
+//     自己的模块作用域，不会额外套一层函数，但也正因如此它不再是全局作用域（见下）。
 //  2. 主干符号（$、esc、enc、featT、I18n、S、ACT、CHG、ALB、PB 与 api/toast/
 //     icon/albumPage* 等）继续按自由标识符调用：classic 脚本的顶层 const 是全局
 //     词法绑定，defer 的岛模块在同一个全局词法环境里解析得到；function 声明本来
@@ -372,7 +373,16 @@ async function refreshLibraryBrowser() {
   $("#lb-body").innerHTML = empty("refresh", lbT("loading"), "", true);
   $("#lb-pages").innerHTML = "";
   if ((tab === "artists" || tab === "composers" || tab === "genres") && lbFrame().query.category === tab) return refreshArtistIndex(seq);
-  if (tab === "favorites") return refreshFavoriteLibrary(seq);
+  if (tab === "favorites") {
+    if (typeof refreshFavoriteLibrary === "function") return refreshFavoriteLibrary(seq);
+    // favorites 切块后的 boot-kick 窗口：铺加载占位，收藏岛就位后重进本函数。
+    // islandFavoritesReady 缺席属异常环境（岛包没加载成功），占位留着即可。
+    $("#lb-body").innerHTML = empty("refresh", lbT("loading"), "", true);
+    if (typeof islandFavoritesReady === "function") {
+      islandFavoritesReady().then(() => { if (typeof refreshFavoriteLibrary === "function") return refreshFavoriteLibrary(seq); }, () => {});
+    }
+    return;
+  }
   try {
     let result;
     if (tab === "playlists") result = await api("GET", "/playlists");
@@ -445,7 +455,13 @@ function paintLibraryBrowserItems() {
     body.innerHTML = `<div class="acts mb8"><button class="btn primary sm" data-act="pl-new">${esc(lbT("libNewPlaylist"))}</button></div>` + (list.length ? `<div class="q-list">${list.map(plRow).join("")}</div>` : empty("layers", lbT("libNoPlaylists"), "", true));
     return;
   }
-  if (S.libTab === "favorites") { paintFavoriteLibrary(); return; }
+  if (S.libTab === "favorites") {
+    if (typeof paintFavoriteLibrary === "function") paintFavoriteLibrary();
+    else if (typeof islandFavoritesReady === "function") {
+      islandFavoritesReady().then(() => { if (S.libTab === "favorites" && typeof paintFavoriteLibrary === "function") paintFavoriteLibrary(); }, () => {});
+    }
+    return;
+  }
   if ((S.libTab === "artists" || S.libTab === "composers" || S.libTab === "genres") && lbFrame().query.category === S.libTab) { paintArtistIndex(); return; }
   if (!LB.page) return;
   const p = LB.page;

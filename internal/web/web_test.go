@@ -318,6 +318,9 @@ func TestControllerAssets(t *testing.T) {
 		{"/sw.js", "javascript"},
 		{"/pwa.js", "javascript"},
 		{"/dist/islands.js", "javascript"}, // 阶段 D3：手机底栏随岛包出屏，不再有 /controller.js
+		{"/dist/island-player.js", "javascript"}, // 阶段 island-player 切块：播放器引擎第二岛，仅经 islands.js 动态导入出网
+		{"/dist/island-favorites.js", "javascript"}, // favorites 推广轮：收藏引擎第三岛，同款动态导入
+		{"/dist/island-library.js", "javascript"},  // library 推广轮：曲库引擎+壳第四岛，首次进曲库视图才抓
 		{"/controller.css", "text/css"},
 	} {
 		rec := get(t, h, asset.path)
