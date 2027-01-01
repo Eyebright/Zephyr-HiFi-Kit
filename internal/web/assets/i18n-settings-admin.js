@@ -250,7 +250,6 @@ const SETTINGS_I18N_ADMIN_ENTRIES = {
   "若当前版本的下载页尚无该资产，可用 sh scripts/build-plugin.sh 从源码构建。": ["若目前版本的下載頁尚無此資產，可用 sh scripts/build-plugin.sh 自原始碼建立。", "If the current release does not list the asset yet, build it from source with sh scripts/build-plugin.sh."],
   "下载与校验和": ["下載與校驗和", "Downloads & checksums"],
   "插件说明与源码": ["插件說明與原始碼", "Plugin guide & source"],
-  "免责声明": ["免責聲明", "Disclaimer"],
   "许可与归属：": ["授權與歸屬：", "Licensing and ownership: "],
   "本项目采用 ": ["本專案採用 ", "This project uses the "],
   "GNU AGPL-3.0 许可": ["GNU AGPL-3.0 授權", "GNU AGPL-3.0 license"],

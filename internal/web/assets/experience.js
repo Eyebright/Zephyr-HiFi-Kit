@@ -760,7 +760,8 @@ Object.assign(ACT, {
   "xp-summary-refresh": () => experienceRefreshSummary(),
   "xp-folders": () => { if (settingsHere("folders")) return refreshSettings(); openSettings("folders"); },
   "xp-nodes": () => { if (S.view === "devices") return refreshCurrent(); setView("devices"); },
-  "xp-authorization": () => openSettings("authorization"),
+  // 授权信息分区已并入「关于我们」，旧 act 名原样保留只换落点。
+  "xp-authorization": () => openSettings("about"),
   // 阶段 D2c: the wizard ships in the terminal bundle; setView opens the same bundle
   // for the view, so this only waits for it before firing the modal — and calls straight
   // through when the cluster is already on the page.

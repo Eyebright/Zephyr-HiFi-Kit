@@ -196,8 +196,9 @@ test("settings left the sidebar for a direct topbar entry and still renders ever
   assert.doesNotMatch(after, /sidebar-settings/);
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-anchors/);
-  for (const id of ["profile", "folders", "packages", "maintenance", "about", "authorization"]) assert.ok(shell.includes("settings-block-" + id), id);
-  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "authorization");
+  for (const id of ["profile", "folders", "packages", "maintenance", "about"]) assert.ok(shell.includes("settings-block-" + id), id);
+  assert.equal(h.run("SETTINGS_SECTIONS.at(-1)[0]"), "about");
+  assert.doesNotMatch(shell, /settings-block-authorization/, "the merged licensing section leaves no anchor behind");
   assert.doesNotMatch(after, /data-section="(?:accounts|protocols)"|音乐服务账号|协议说明/);
   h.run("openSettings('about')");
   assert.equal(h.run("SETTINGS.section"), "about");
@@ -376,7 +377,7 @@ test("refresh offers resume to saved step and step 2 embeds actual folders shell
   assert.equal(restored.run("S.view"), "devices");
   restored.run("ACT['xp-add-node']()"); assert.ok(restored.actions.some(a => a[0] === "wizard"));
   assert.ok(!restored.calls.some(c => c.method !== "GET"));
-  restored.run("ACT['xp-authorization']()"); assert.equal(restored.run("SETTINGS.section"), "authorization");
+  restored.run("ACT['xp-authorization']()"); assert.equal(restored.run("SETTINGS.section"), "about", "the retired section entry now lands inside 关于我们");
   await restored.run("ACT['xp-resume']()"); assert.equal(restored.run("S.view"), "devices");
 });
 
@@ -1734,12 +1735,12 @@ test("language changes repaint cached library and audit views without remounting
 
 test("experience delegates settings translation inside the existing view/onboarding preservation boundary", () => {
   const h = harness(), view = h.elements.get("#view"), root = onboarding(h);
-  h.run(`setView('settings'); SETTINGS.section='authorization'; S.search='unsaved filter'; S.sel.add('keep');
+  h.run(`setView('settings'); SETTINGS.section='about'; S.search='unsaved filter'; S.sel.add('keep');
     window.languagePaints=[];
     const preserveForLanguageTest=experiencePreserveForms;
     experiencePreserveForms=(roots,paint)=>{ window.languageRoots=roots; languagePaints.push('preserve'); preserveForLanguageTest(roots,paint); languagePaints.push('restored'); };
     const settingsForLanguageTest=settingsLanguageChanged;
-    settingsLanguageChanged=()=>{ languagePaints.push('settings'); if (SETTINGS.section==='authorization') terminalCenterLanguageChanged(); };
+    settingsLanguageChanged=()=>{ languagePaints.push('settings'); if (SETTINGS.section==='about') terminalCenterLanguageChanged(); };
     function terminalCenterLanguageChanged() { languagePaints.push('terminal'); }
     const onboardingForLanguageTest=experiencePaintOnboarding;
     experiencePaintOnboarding=()=>{ languagePaints.push('onboarding'); onboardingForLanguageTest(); };`);
@@ -1748,7 +1749,7 @@ test("experience delegates settings translation inside the existing view/onboard
   h.run("I18n.setPreference('en')");
   assert.deepEqual(Array.from(h.run("languageRoots")), [view, root]);
   assert.deepEqual(Array.from(h.run("languagePaints")), ["preserve", "settings", "terminal", "onboarding", "restored"]);
-  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("SETTINGS.section"), "authorization");
+  assert.equal(h.run("S.view"), "settings"); assert.equal(h.run("SETTINGS.section"), "about");
   assert.equal(h.run("S.search"), "unsaved filter");
   assert.equal(h.run("S.sel.has('keep')"), true);
   assert.equal(h.elements.get("#sidebar").getAttribute("aria-label"), h.run("settingsT('主导航')"));
@@ -1831,8 +1832,8 @@ function languageTree(selector, children = []) {
   node.replaceChildren(...children); return node;
 }
 
-test("settings translation retains embedded async roots and repaints cached authorization, maintenance and about", async t => {
-  for (const section of ["profile", "authorization", "maintenance", "about"]) await t.test(section, async () => {
+test("settings translation retains embedded async roots and repaints cached maintenance and about", async t => {
+  for (const section of ["profile", "maintenance", "about"]) await t.test(section, async () => {
     const h = harness();
     h.run(`S.view='settings'; SETTINGS.section=${JSON.stringify(section)}; SETTINGS.epoch=11; SETTINGS.refreshSeq=4;
       SETTINGS.session={authenticated:true}; SETTINGS.busy.add('maintenance');
@@ -1841,16 +1842,17 @@ test("settings translation retains embedded async roots and repaints cached auth
       SETTINGS.maintenance={counts:{tracks:17,mounts:2,playlists:3,history:4,covers:5,audit:6}};`);
     const fixture = () => {
       const content = section === "profile" ? [languageTree("#settings-profile-content")]
-        : section === "authorization" ? [languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner")]
-          : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
-            : [languageTree("#connect-card", [languageTree("#connect-body")]), languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])])];
+        : section === "maintenance" ? [languageTree("#settings-maintenance-counts")]
+          // 关于我们按真实拼装顺序摆六个子节点：介绍、连接、验签说明、许可证网格、横幅、免责声明，
+          // 语言切换按 children[3] 保留许可证网格，夹具若错位就会漏掉这条保留路径。
+          : [languageTree("product", [languageTree("update", [languageTree("#upd-body", [languageTree("#upd-server")])])]), languageTree("#connect-card", [languageTree("#connect-body")]), languageTree("note"), languageTree("grid", [languageTree("#lic-card"), languageTree("#gpg-card")]), languageTree("banner"), languageTree("disclaimer")];
       return languageTree("#settings-page", [languageTree(".page-head"), languageTree("#settings-admin"), languageTree(".settings-anchors"), languageTree(".settings-section-heading"), languageTree("#settings-content-" + section, content)]);
     };
     const page = fixture(), query = h.document.querySelector, queryAll = h.document.querySelectorAll;
     const strip = selector => selector.startsWith("#settings-page ") ? selector.slice("#settings-page ".length) : null;
     h.document.querySelector = selector => { if (selector === "#settings-page") return page; return page.querySelector(selector.replace(/^#settings-page /, "")) || query(selector); };
     h.document.querySelectorAll = selector => { const inner = strip(selector); if (inner === null) return queryAll(selector); const node = page.querySelector(inner); return node ? [node] : []; };
-    const retainedIDs = section === "authorization" ? ["#lic-card", "#gpg-card"] : section === "about" ? ["#upd-body", "#upd-server"] : [];
+    const retainedIDs = section === "maintenance" ? [] : section === "about" ? ["#lic-card", "#gpg-card", "#upd-body", "#upd-server"] : [];
     const retained = retainedIDs.map(id => page.querySelector(id));
     const admin = page.querySelector("#settings-admin"), content = page.querySelector("#settings-content-" + section);
     const snapshot = h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])");
@@ -1867,7 +1869,7 @@ test("settings translation retains embedded async roots and repaints cached auth
       assert.equal(admin["aria-label"], h.run("settingsT('管理员解锁')"));
       for (const [index, id] of retainedIDs.entries()) assert.equal(page.querySelector(id), retained[index], id + " must survive a language repaint");
       const painted = section === "maintenance" ? page.querySelector("#settings-maintenance-counts").innerHTML : section === "about" ? page.querySelector("#upd-server").innerHTML : section === "profile" ? page.querySelector("#settings-profile-content").innerHTML : retained[0].innerHTML;
-      const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run(section === "authorization" ? "appT('m430')" : "appT('m375')");
+      const label = section === "maintenance" ? h.run("settingsT('音乐源')") : section === "about" ? "1.2.3" : h.run("appT('m375')");
       if (section !== "profile") assert.ok(painted.includes(label), "cached content must be painted, not just the headings");
       if (section === "profile") {
         assert.equal(page.querySelector("#connect-card"), null, "the connect card is not part of the profile section");
@@ -1878,6 +1880,7 @@ test("settings translation retains embedded async roots and repaints cached auth
         assert.ok(page.querySelector("#connect-card"), "the connect card stays in the about section after a language repaint");
         assert.ok(page.querySelector("#connect-body").innerHTML.includes(h.run("settingsT('重新读取接入地址')")), "cached connect content must be painted in the new language");
         assert.match(page.querySelector("#upd-server").innerHTML, /1\.2\.3/);
+        assert.ok(page.querySelector("#lic-card").innerHTML.includes(h.run("appT('m430')")), "the merged licensing card repaints from cache inside about");
       }
       assert.equal(h.run("JSON.stringify([S,SETTINGS.epoch,SETTINGS.refreshSeq,SETTINGS.session,Array.from(SETTINGS.busy),SETTINGS.maintenance])"), snapshot);
       assert.deepEqual(h.calls, []); assert.deepEqual(h.actions, []);

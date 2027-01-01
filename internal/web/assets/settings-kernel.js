@@ -73,14 +73,13 @@ const SETTINGS = {
 // console port and sans carries every name and IP the certificate already answers
 // for, so no server-side route is needed to list the reachable addresses.
 const CONNECT = { tls: null, busy: false, error: "", accessError: "" };
-// 授权信息排在最后：许可证与公钥是装机时才看的内容，日常运维到「关于我们」为止。
+// 授权信息不再单列分区：许可证与验签材料并入「关于我们」的免责声明之前，分区表以「关于我们」收尾。
 const SETTINGS_SECTIONS = settingsTranslatedList([
   ["profile", "管理员与偏好", "user"],
   ["folders", "音乐文件夹", "folder"],
   ["packages", "组件与软件包", "box"],
   ["maintenance", "备份与维护", "database"],
-  ["about", "关于我们", "info"],
-  ["authorization", "授权信息", "shield"]
+  ["about", "关于我们", "info"]
 ], [1]);
 const SETTINGS_LEGACY_MANAGE = new Set([
   "lic-open", "lic-submit", "key-import", "key-import-submit", "key-trust", "node-auth", "node-revoke", "goto-add-node",

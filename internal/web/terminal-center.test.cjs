@@ -1152,7 +1152,7 @@ test("audio devices load even after a settings section change before refresh sta
 test("late center response survives a settings section change mid-flight", async () => {
   const h = harness(), pending = deferred();
   h.nodes = [h.node("a", "online")];
-  h.run("SETTINGS={section:'authorization'}; S.view='devices'");
+  h.run("SETTINGS={section:'about'}; S.view='devices'");
   h.override = (_, route) => route === "/nodes" ? pending.promise : undefined;
   const work = h.run("refreshTerminalCenter()");
   h.run("SETTINGS.section='folders'");
@@ -1868,12 +1868,12 @@ test("the seat line is a read-only summary with a jump to settings and no licens
   const shell = h.run("tcWorkspace()");
   assert.match(shell, /data-act="tc-license-settings"/, "management lives behind one jump");
   for (const act of ["lic-open", "lic-receipt", "lic-submit", "key-import"]) {
-    assert.doesNotMatch(shell, new RegExp(`data-act="${act}"`), act + " stays on the settings authorization section");
+    assert.doesNotMatch(shell, new RegExp(`data-act="${act}"`), act + " stays on the licensing cards inside settings about");
   }
   const jumps = [];
   h.context.openSettings = section => { jumps.push(section); };
   await h.run("ACT['tc-license-settings']()");
-  assert.deepEqual(jumps, ["authorization"], "the jump lands on the license card");
+  assert.deepEqual(jumps, ["about"], "the jump lands on the license card inside 关于我们");
 });
 
 test("a guest keeps seeing only the unread license notice beside the settings jump", async () => {

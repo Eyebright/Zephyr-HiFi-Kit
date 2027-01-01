@@ -477,7 +477,7 @@ test("the remote controller list left the settings block for the device list", (
   assert.doesNotMatch(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"), /"playback"/);
   h.session(localHost);
   h.run('S.view="settings"');
-  const shell = h.run("settingsSectionShell('authorization')");
+  const shell = h.run("settingsSectionShell('about')");
   assert.doesNotMatch(shell, /play-auth-host|remote-auth-host|play-auth-card|remote-auth-card/, "no second entry survives in settings");
   assert.match(shell, /id="lic-card"/, "the license cards keep the block to themselves");
   h.run('S.view="devices"');

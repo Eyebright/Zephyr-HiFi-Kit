@@ -68,12 +68,11 @@ function settingsSyncSpy() {
 function settingsSectionShell(id = SETTINGS.section) {
   switch (id) {
     case "profile": return typeof experienceProfileShell === "function" ? experienceProfileShell() : settingsNote("管理员资料界面尚未加载，请刷新页面。", "warn");
-    // 授权信息只保留签发与验签材料；手机与平板接入卡已移到「关于我们」顶部。
-    case "authorization": return settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys();
     case "packages": return settingsComponentsShell();
     case "maintenance": return settingsMaintenanceShell();
     // 怎么连接卡排在「关于我们」的产品介绍之后（见 settingsAboutIntroShell 注释）。
-    case "about": return settingsAboutIntroShell() + settingsConnectShell() + settingsAboutDisclaimerShell();
+    // 原「授权信息」分区并入此处：签发与验签材料垫在免责声明之前。
+    case "about": return settingsAboutIntroShell() + settingsConnectShell() + settingsNote("公钥仅用于验签；签发私钥不生成、上传或导出。") + shellKeys() + settingsAboutDisclaimerShell();
     default: return settingsFoldersShell();
   }
 }
@@ -81,7 +80,8 @@ function settingsSectionShell(id = SETTINGS.section) {
 // is what the operator sees first; the music-source block, the maintenance card and the
 // update card used to all fire on open, and the source alone cost seconds of whole-library
 // aggregation. Data now arrives with the block it paints.
-// 授权信息只在管理员会话下读取：许可证密钥、座位数与验签公钥都是管理员才需要看的内容，
+// 许可证与验签公钥只在管理员会话下读取（现随「关于我们」分区加载）：许可证密钥、座位数与
+// 验签公钥都是管理员才需要看的内容，
 // 锁定状态下卡片保留原位，只换成一句说明，避免「未激活」之类的误读。
 function settingsPaintKeysLocked() {
   const note = settingsNote("解锁管理员后查看许可证与验签公钥。", "info");
@@ -265,9 +265,6 @@ const SETTINGS_SECTION_LOADERS = {
     // settings-admin only and a 401 would paint an error where there is nothing wrong.
     () => settingsAdmin() ? settingsDupRead() : (SETTINGS.dupReview = null, settingsPaintDupDirs())
   ],
-  authorization: [
-    () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked()
-  ],
   packages: [
     () => refreshCatalog(),
     () => settingsRefreshAptSources()
@@ -276,6 +273,7 @@ const SETTINGS_SECTION_LOADERS = {
   about: [
     current => settingsAdmin() ? settingsRefreshConnect(current) : null,
     () => $("#settings-content-about") ? settingsMcpTokensRefresh() : null,
+    () => settingsAdmin() ? refreshKeys() : settingsPaintKeysLocked(),
     current => {
       if (!$("#settings-content-about")) return null;
       // The four-second status tick only matters while the card that shows it exists, so it
@@ -2676,12 +2674,6 @@ function settingsLanguageChanged() {
     if (id === "profile") {
       old.replaceChildren(...fresh.childNodes);
       if (typeof experienceApplyAccess === "function") experienceApplyAccess();
-    } else if (id === "authorization") {
-      // 保留许可证与验签公钥卡片节点，等待中的响应仍能画到当前页面上。
-      const grid = old.children[1], freshGrid = fresh.children[1];
-      if (grid && freshGrid) freshGrid.replaceWith(grid);
-      old.replaceChildren(...Array.from(fresh.children));
-      if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
     } else if (id === "maintenance") {
       old.replaceChildren(...fresh.childNodes);
       settingsPaintMaintenance(); settingsPaintMetadataOrganization(); settingsSyncCoverFillPoll(); settingsPaintVersions(); settingsPaintScrub();
@@ -2694,11 +2686,15 @@ function settingsLanguageChanged() {
       if (countNote) $("#settings-count-note")?.replaceWith(countNote);
     } else if (id === "about") {
       const update = $("#upd-body");
-      old.replaceChildren(...fresh.childNodes);
+      // 许可证与验签公钥网格（介绍、连接、说明之后的第四个子节点）整体保留，等待中的响应仍能画到当前页面上。
+      const grid = old.children[3], freshGrid = fresh.children[3];
+      if (grid && freshGrid) freshGrid.replaceWith(grid);
+      old.replaceChildren(...Array.from(fresh.children));
       if (update) {
         $("#upd-body")?.replaceWith(update);
         update.setAttribute("aria-label", settingsT("服务端自升级"));
       }
+      if (settingsAdmin()) { paintLicense(); paintKeys(); } else settingsPaintKeysLocked();
       // 重绘只换文案：接入地址卡用缓存状态重画，不重新发请求。
       if ($("#connect-card")) settingsPaintConnect();
       paintUpdateServer();

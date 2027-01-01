@@ -973,7 +973,7 @@ function restoreViewFromURL() {
   return true;
 }
 function setView(v) {
-  if (v === "keys") { openSettings("authorization"); return; }
+  if (v === "keys") { openSettings("about"); return; }
   if (v === "catalog") { openSettings("packages"); return; }
   if (v === "nodes") v = "devices";
   viewToken++;
