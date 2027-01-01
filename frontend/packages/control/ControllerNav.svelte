@@ -87,14 +87,18 @@
 	// ACT 键沿用 app.js 既有点击派发契约。这里的 ACT 就是 actRegistry() 取到的主干派发表
 	// 本身（不是岛自己的表），变量名与下面这种「批量合并进派发表」的写法一起保持
 	// internal/web/act-consistency.test.cjs 能静态识别的注册点形状。
-	// 处理器里三个主干符号都是顶层 function 声明（真挂在 globalThis 上），经 global
+	// 处理器里主干符号都是顶层 function 声明（真挂在 globalThis 上），经 global
 	// 取用，绕开打包器对自由标识符的遮蔽。
 	const ACT = actRegistry();
 	if (ACT) Object.assign(ACT, {
 		"controller-nav": ds => {
 			globalThis.toggleExperienceNav?.(false);
-			if (ds.target === "library") return globalThis.openLibraryTab("albums");
-			if (ds.target === "playlists") return globalThis.openLibraryTab("playlists");
+			// 阶段 island-library 切块：openLibraryTab 住在 island-library，底栏首点时
+			// 直接裸调会 ReferenceError 空转；统一走 experience.js 的门控入口，岛落地后重入。
+			if (ds.target === "library" || ds.target === "playlists") {
+				const open = globalThis.xpLibraryTab || globalThis.openLibraryTab;
+				return open?.(ds.target === "playlists" ? "playlists" : "albums");
+			}
 			globalThis.setView(ds.target === "devices" ? "devices" : "overview");
 		}
 	});

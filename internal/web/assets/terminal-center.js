@@ -1342,7 +1342,7 @@ async function tcOpenTerminalPlayer(id, preferredKey = "") {
   device = availablePlaybackDevice(preferredKey);
   if (!device || device.node_id !== id) { toast(tcT("tcNoPlayableDevices"), "warn"); return; }
   closeDrawer();
-  await openPlayer(preferredKey);
+  await openPlayerLazy(preferredKey);
 }
 // V9/T22: the agent-logs drawer tails the terminal systemd journal through the
 // existing command channel. It follows the OS drawer pattern: POST a command,

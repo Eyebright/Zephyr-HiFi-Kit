@@ -2,7 +2,7 @@
 
 // Increment for every bundled shell release to keep each snapshot immutable.
 const CACHE_PREFIX = "zephyr-controller-shell-";
-const CACHE_VERSION = "v3883780038";
+const CACHE_VERSION = "v3749793304";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const SHELL = "/index.html";
 const STATIC_PATHS = Object.freeze([
@@ -12,13 +12,18 @@ const STATIC_PATHS = Object.freeze([
   // 阶段 D2a: only the locale chunk the shell actually loads ships trilingual-free;
   // all three chunks are precached because the server default can change offline.
   "/i18n.js", "/i18n/zh-CN.js", "/i18n/zh-TW.js", "/i18n/en.js", "/i18n-settings.js", "/qrcode.js",
-  "/realtime.js", "/api.js", "/theme.js", "/app.js", "/dist/islands.js", "/dist/islands.css", "/settings-kernel.js", "/settings.js", "/i18n-settings-admin.js", "/admin-views.js", "/experience.js",
+  "/realtime.js", "/api.js", "/theme.js", "/app.js", "/dist/islands.js", "/dist/islands.css", "/dist/island-player.js", "/dist/island-favorites.js", "/dist/island-library.js", "/settings-kernel.js", "/settings.js", "/i18n-settings-admin.js", "/admin-views.js", "/experience.js",
   "/terminal-center.js", "/topology.js", "/terminal-install.js", "/terminal-ops.js", "/play-access.js",
   // 阶段 D3：/controller.js 随手机底栏迁入 /dist/islands.js 岛包；阶段 D2c：/library-browser.js
   // 随曲库浏览屏、/favorites.js 随收藏屏引擎迁入同一个岛包（后者的岛无自有壳，只带引擎）；
   // 子轮二再带走 /spectrum.js —— 播放器背景板的画布引擎改由 shells/web/islands.js 侧挂
   // 携带（主干的 SpectrumFx.init 已惰性成 plyFxHostBind()，不再要求引擎在 classic 链里先到位）。
   // 四者都不再单独预缓存，离线壳只抓岛包本身；/favorites.css 仍是独立样式资产，照旧预缓存。
+  // 阶段 island-player 切块先行件：播放器控制台引擎退出岛包同步面，单独成 /dist/island-player.js
+  // （islands.js 求值即动态导入）；离线壳要连它一起装，否则断网开屏必挂。favorites 推广轮同理，
+  // 收藏引擎单独成 /dist/island-favorites.js。library 推广轮再带走曲库引擎与壳（/dist/
+  // island-library.js，boot 不上屏、首次进曲库视图才抓）——四座岛都要在预缓存里，
+  // 断网时按需路径才走得通。
   "/pwa.js", "/manifest.webmanifest",
   "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/pwa-icon-192.png", "/pwa-icon-512.png"
 ]);
@@ -107,10 +112,17 @@ function shellPath(request) {
   if (request.method !== "GET" || request.headers.has("Authorization") || request.headers.has("Range")) return null;
   const url = new URL(request.url);
   // Browser navigations use credentials:include; only anonymous allowlisted responses are served.
-  if (url.origin !== self.location.origin || url.search || url.username || url.password) return null;
+  if (url.origin !== self.location.origin || url.username || url.password) return null;
   if (request.mode === "navigate") {
-    return request.destination === "document" && ["/", SHELL].includes(url.pathname) ? SHELL : null;
+    // P2-2 视图路由让根导航带上 ?view=/?tab=（pair 深链同走壳，boot 自读 location.search）。
+    // 查询键白名单只放行这几个：?token= 之类的陌生查询仍旧不拦截——壳与查询无关，
+    // 缓存条目永远是裸壳，离线重载拿到的仍是同一份 promises 里的字节。
+    if (request.destination !== "document" || !["/", SHELL].includes(url.pathname)) return null;
+    const viewKeys = ["view", "tab", "pair"];
+    const keys = url.search ? url.search.slice(1).split("&").map(kv => kv.split("=")[0]) : [];
+    return keys.every(k => viewKeys.includes(k)) ? SHELL : null;
   }
+  if (url.search) return null; // 带查询的静态请求一律走网络，不冒充无参缓存条目
   if (!STATIC_SET.has(url.pathname) || url.pathname === SHELL) return null;
   if (!["script", "style", "image", "manifest"].includes(request.destination)) return null;
   return url.pathname;

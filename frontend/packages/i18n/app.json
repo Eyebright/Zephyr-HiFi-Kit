@@ -1001,6 +1001,16 @@
     },
     {
       "indent": "  ",
+      "key": "loadLibrary",
+      "values": [
+        "正在加载曲库界面…",
+        "正在載入曲庫介面…",
+        "Loading the library workspace…"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
       "key": "m001",
       "quoted": true,
       "values": [

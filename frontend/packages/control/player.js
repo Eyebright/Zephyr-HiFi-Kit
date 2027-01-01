@@ -10,9 +10,10 @@
 //  1. 本文件不得出现 import / export。internal/web 的 vm harness（player-bar、
 //     connection-banner、topology、terminal-center、favorites、album-bulk 等 .test.cjs，
 //     经 vm-assets.cjs 的 ISLAND_SOURCES 以 "control-player.js" 之名）仍旧把源码整段
-//     vm.runInContext 进假 DOM 里跑真引擎，模块语法会让它们全部退化成桩。岛包一侧由
-//     shells/web/islands.js 以 `import "./player.js"` 的纯副作用形式并入（无壳岛，
-//     不进 ISLANDS 注册表），Rollup 只把它平铺进岛包自己的模块作用域。
+//     vm.runInContext 进假 DOM 里跑真引擎，模块语法会让它们全部退化成桩。岛包一侧自
+//     island-player 切块先行件起由 shells/web/player.js 以 `import "../../packages/control/player.js"`
+//     的纯副作用形式单独成岛（无壳岛，不进 ISLANDS 注册表），打成 /dist/island-player.js，
+//     islands.js 求值即动态导入它；Rollup 只把它平铺进该岛自己的模块作用域。
 //  2. 主干符号继续按自由标识符调用，绝不快照成本地绑定：$、$$、esc、enc、api、toast、
 //     S、PB、PLY、QD、ACT、CHG 与 openModal/empty/icon/meter/badge/codecMark/fmtDur/
 //     clamp/p2/appT/appH/appN/appFixed/trackIndex/genreNames/coverArt/trackGroupArtist/
@@ -1202,14 +1203,28 @@ document.addEventListener("pointercancel", onQueuePointerCancel);
    （调用曲库岛发布的 openLibrary*）；ply-add 系、ply-handoff 系与 ply-save 是加轨与交接面板。
    pb-seek、pb-volume、pb-device-pick、pb-mode-set、play 系、queue-prev/next/jump/remove、
    queue-clear 系、ply-clear 与全部 ply-eq / ply-peq 系键按范围划分留在主干。 */
+/* 阶段 island-library 切块：下钻目标 openLibrary* 住在曲库引擎里，而它不再随
+   islands.js 出 boot——从控制台字段点下去时那座岛可能还没抓。引擎已在位直接调，
+   时序与切块前逐拍一致；不在位则经主干登记的 islandLibraryReady() 等岛落地再调，
+   失败与 openPlayerLazy 同口径报错。假 DOM harness 直接装载 browse 源码，走的
+   就是第一行的同步路径。 */
+function libraryIslandCall(name, args) {
+  if (typeof globalThis[name] === "function") return globalThis[name].apply(null, args);
+  const p = globalThis.islandLibraryReady && globalThis.islandLibraryReady();
+  if (!p || typeof p.then !== "function") return undefined;
+  return p.then(
+    () => { if (typeof globalThis[name] === "function") return globalThis[name].apply(null, args); },
+    () => { if (typeof toast === "function" && typeof appT === "function") toast(appT("m896"), "err"); }
+  );
+}
 Object.assign(ACT, {
   "ply-device-pick": ds => { closeSleepPopovers(); return selectPlayerBar(ds.deviceKey || ""); },
   "sleep-set": ds => sleepSet(ds.id, Number(ds.min) || 0),
   "sleep-cancel": ds => sleepCancel(ds.id),
-  "ply-artist-open": ds => openLibraryArtist(ds.name || ""),
-  "ply-album-open": ds => openLibraryAlbum(ds.artist || "", ds.album || ""),
-  "ply-genre-open": ds => openLibraryGenre(ds.name || ""),
-  "ply-year-open": ds => openLibraryYear(ds.name || ""),
+  "ply-artist-open": ds => libraryIslandCall("openLibraryArtist", [ds.name || ""]),
+  "ply-album-open": ds => libraryIslandCall("openLibraryAlbum", [ds.artist || "", ds.album || ""]),
+  "ply-genre-open": ds => libraryIslandCall("openLibraryGenre", [ds.name || ""]),
+  "ply-year-open": ds => libraryIslandCall("openLibraryYear", [ds.name || ""]),
   "ply-add-toggle": () => plyAddToggle(),
   "ply-q-fullscreen": () => plyQueueFullToggle(),
   "ply-add-retry": async ds => {

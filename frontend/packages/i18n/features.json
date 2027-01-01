@@ -1562,42 +1562,6 @@
     },
     {
       "indent": "  ",
-      "key": "favAlbumOptions",
-      "values": [
-        "专辑收藏选项",
-        "專輯收藏選項",
-        "Album favorite options"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "favSaveAlbumCurrent",
-      "values": [
-        "收藏当前专辑",
-        "收藏目前專輯",
-        "Save current album"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "favRemoveAlbumCurrent",
-      "values": [
-        "取消收藏当前专辑",
-        "取消收藏目前專輯",
-        "Unsave current album"
-      ]
-    },
-    {
-      "indent": "  ",
-      "key": "favView",
-      "values": [
-        "查看我喜欢的音乐",
-        "查看我的最愛音樂",
-        "View my favorite music"
-      ]
-    },
-    {
-      "indent": "  ",
       "key": "favSaving",
       "values": [
         "正在保存…",

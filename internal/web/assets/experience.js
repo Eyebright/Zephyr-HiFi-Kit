@@ -686,11 +686,21 @@ function experiencePreserveForms(roots, paint) {
   }
   if (typeof window.scrollTo === "function" && (window.scrollX !== scrollX || window.scrollY !== scrollY)) window.scrollTo(scrollX, scrollY);
 }
+// 阶段 island-library 切块：openLibraryTab 住在曲库岛里，岛未位时侧栏点曲库不许空转——
+// 走主干 libraryGated 等岛落地照常开屏（引擎在位即同步，时序与切块前逐拍一致）。
+// 主干缺席的极端 harness 形态退回老式 typeof 直调，最次也只是保持原地。
+function xpLibraryTab(tab) {
+  if (typeof libraryGated === "function") return libraryGated(() => openLibraryTab(tab));
+  if (typeof openLibraryTab === "function") return openLibraryTab(tab);
+  return undefined;
+}
 // Keep form nodes and playback state intact during language changes.
 function experienceLanguageChanged() {
   experiencePreserveForms([$("#view"), $("#onboarding-root")], () => {
     if (settingsHere()) settingsLanguageChanged();
-    else if (S.view === "library") libraryBrowserLanguageChanged();
+    else if (S.view === "library" && typeof libraryBrowserLanguageChanged === "function") libraryBrowserLanguageChanged();
+    // 阶段 island-library 切块：曲库岛未位时视图还是等待占位，没有东西可补画；
+    // 岛落地后的重画天然带上当前语言（同 audit 分支的口径）。
     // 阶段 D2c: paintAudit lives in the lazy admin bundle; a language switch before it
     // lands has nothing to repaint (the view itself is still a placeholder).
     else if (S.view === "audit" && typeof paintAudit === "function") {
@@ -719,17 +729,17 @@ Object.assign(ACT, {
   "xp-language-refresh": () => experienceRefreshLanguage(),
   "xp-library-toggle": () => {
     XP.libraryOpen = !XP.libraryOpen;
-    if (XP.libraryOpen && S.view !== "library" && typeof openLibraryTab === "function") return openLibraryTab(S.libTab || "albums");
+    if (XP.libraryOpen && S.view !== "library") return xpLibraryTab(S.libTab || "albums");
     renderSidebarNav();
   },
   "xp-playlists-toggle": () => {
     XP.playlistsOpen = !XP.playlistsOpen;
-    if (XP.playlistsOpen && !(S.view === "library" && S.libTab === "playlists")) { if (typeof openLibraryTab === "function") return openLibraryTab("playlists"); }
+    if (XP.playlistsOpen && !(S.view === "library" && S.libTab === "playlists")) return xpLibraryTab("playlists");
     renderSidebarNav();
   },
   "xp-open-playlist": ds => { toggleExperienceNav(false); if (typeof openPlaylistPage === "function") return openPlaylistPage(ds.id); },
   "xp-new-playlist": () => { toggleExperienceNav(false); if (typeof openPlNew === "function") openPlNew([]); },
-  "xp-lib-tab": ds => { toggleExperienceNav(false); if (typeof openLibraryTab === "function") return openLibraryTab(ds.tab || "albums"); },
+  "xp-lib-tab": ds => { toggleExperienceNav(false); return xpLibraryTab(ds.tab || "albums"); },
   "xp-devices-toggle": () => {
     XP.devicesOpen = !XP.devicesOpen;
     if (XP.devicesOpen && S.view !== "devices") return openDevicesTab("map");

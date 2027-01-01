@@ -14,13 +14,17 @@ const path = require("node:path");
 
 const assets = path.join(__dirname, "assets");
 const ISLAND_SOURCES = {
-  // 曲库浏览屏引擎：packages/library/browse.js（zephyr-library-browser 岛）。
+  // 曲库浏览屏引擎：packages/library/browse.js（zephyr-library-browser 岛；阶段
+  // island-library 切块推广轮二起随 shells/web/library.js 单独打成 /dist/island-library.js，
+  // boot 不上屏、主干门控按需抓取；harness 仍按此映射装载源码走同步直调形态）。
   "library-browser.js": path.join(__dirname, "..", "..", "frontend", "packages", "library", "browse.js"),
   // 收藏屏引擎：packages/favorites/engine.js（无壳岛，只画主干铺好的 #ov-favorites
-  // 与「我喜欢的」页签区域，随 islands.js 一起发布，classic 资产已退役）。
+  // 与「我喜欢的」页签区域；island-favorites 切块推广起随 shells/web/favorites.js 单独
+  // 打成 /dist/island-favorites.js，classic 资产已退役）。
   "favorites.js": path.join(__dirname, "..", "..", "frontend", "packages", "favorites", "engine.js"),
-  // 播放器控制台屏幕簇引擎：packages/control/player.js（无壳岛，阶段 D2c 子轮一）。
-  // 开屏/绘制/睡眠/队列视口与拖排/加轨/交接簇随 islands.js 发布，主干调用与 harness
+  // 播放器控制台屏幕簇引擎：packages/control/player.js（无壳岛，阶段 D2c 子轮一；
+  // island-player 切块先行件起随 shells/web/player.js 单独打成 /dist/island-player.js）。
+  // 开屏/绘制/睡眠/队列视口与拖排/加轨/交接簇随第二岛发布，主干调用与 harness
   // 里的老名字（openPlayer、paintPlayerLive、onQueueRowTap 等）都由它尾部
   // Object.assign(globalThis, …) 交还；PLY、QD 与频谱/EQ 段留在 app.js 主干。
   "control-player.js": path.join(__dirname, "..", "..", "frontend", "packages", "control", "player.js"),

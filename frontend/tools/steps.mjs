@@ -23,10 +23,16 @@ import { runSwStep } from "./steps-sw.mjs";
 /** @type {Array<{name: string, run(root: string): string[] | Promise<string[]>, check?(root: string): void}>} */
 export const steps = [
   { name: "tokens", run: runTokensStep },
-  { name: "i18n", run: runI18nStep },
   { name: "core", run: runCoreStep },
   // vite runs before sw so the dist bundle is on disk when the precache hash
   // is derived, and STATIC_PATHS can enumerate its two fixed names (阶段 D).
   { name: "vite", run: runViteStep },
+  // i18n runs AFTER vite (2027-01-01): its settings boot/admin partition scans
+  // internal/web/assets as corpus, and dist/islands.js is part of that corpus.
+  // With the old i18n→vite order a single build classified island-carried keys
+  // against the PREVIOUS committed bundle, so the split only reached its fixed
+  // point on the second run — --idempotent hid the coupling instead of proving
+  // it absent. One build must now be correct from a clean checkout.
+  { name: "i18n", run: runI18nStep },
   { name: "sw", run: runSwStep },
 ];

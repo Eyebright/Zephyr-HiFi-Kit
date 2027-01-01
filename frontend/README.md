@@ -29,15 +29,24 @@ therefore be boring and provable:
 ## Layout
 
 - `tools/build.mjs` — runner; `--idempotent` double-run check.
-- `tools/steps.mjs` — step registry (contracts documented in-file).
+- `tools/steps.mjs` — step registry (contracts documented in-file). Execution
+  order is contractual: `vite` must run before `i18n` (the settings split scans
+  `dist/islands.js` as corpus, so one build must classify against the current
+  bundle, not the previously committed one) and `sw` must run last; pinned by
+  `test/steps-order.test.cjs`.
 - `packages/tokens/` — design token single source (step "tokens", A3+).
 - `packages/i18n/` — dictionary JSON sources (step "i18n", A6).
 - `packages/core/` — trunk engines published verbatim into `assets/` (step "core", C).
-- `packages/ui|control|library/`, `shells/web/islands.js` — Svelte 5 islands (Phase D):
+- `packages/ui|control|library/`, `shells/web/*.js` — Svelte 5 islands (Phase D):
   `ui` the theme toggle, `control` the phone bottom bar + dictation field (阶段 D3/D2c),
   `library` the whole browse screen (阶段 D2c: `browse.js` engine + `LibraryBrowser.svelte`
-  shell). Everything under `shells/web` is bundled into `assets/dist/islands.js|css` by the
-  "vite" step; those sources are served from the bundle, never as extra classic assets.
+  shell). `shells/web` is a multi-entry build (阶段 island-player 切块 + favorites/library
+  推广轮): `islands.js` → `assets/dist/islands.js|css` (the boot synchronous surface),
+  while `player.js` → `island-player.js`, `favorites.js` → `island-favorites.js` and
+  `library.js` → `island-library.js` hold the shell-less engines islands.js pulls at
+  runtime — player/favorites via a boot-kick, library lazily on the first library-view
+  wait (its engine is not on screen at boot). Those sources are served from the bundles,
+  never as extra classic assets.
 
 ## Node policy
 
