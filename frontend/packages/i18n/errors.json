@@ -1412,6 +1412,24 @@
     },
     {
       "indent": "  ",
+      "key": "radio_no_draft",
+      "values": [
+        "要确认的随意听曲目已不在：预览已过期或早被排走，重新排一批即可。",
+        "要確認的隨意聽曲目已不在：預覽已過期或早被排走，重新排一批即可。",
+        "The shuffle batch to confirm is gone: the preview expired or was queued already. Draft a new batch."
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "radio_already_on",
+      "values": [
+        "这台播放装置已经在随意听中，队尾会自己续排，不必再确认一批。",
+        "這台播放裝置已經在隨意聽中，佇列尾會自己續排，不必再確認一批。",
+        "This playback device is already on radio and its queue tail keeps filling, so there is no batch to confirm."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "dsp_preset_invalid",
       "values": [
         "预设名称需为 1-40 个字符，且不含控制字符。",

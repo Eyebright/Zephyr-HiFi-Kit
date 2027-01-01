@@ -2154,6 +2154,8 @@ I18n.registerLocale("zh-CN", "errors", {
     metrics_unavailable: "指标服务不可用。",
     zat_unavailable: "ZAT 服务未启用。",
     radio_no_candidate: "没有可排进随意听的曲目：当前范围可能已播完，或范围内没有可解码的曲目。",
+    radio_no_draft: "要确认的随意听曲目已不在：预览已过期或早被排走，重新排一批即可。",
+    radio_already_on: "这台播放装置已经在随意听中，队尾会自己续排，不必再确认一批。",
     dsp_preset_invalid: "预设名称需为 1-40 个字符，且不含控制字符。",
     dsp_preset_limit: "保存的预设已达上限，请先删除不再使用的曲线。",
     dsp_preset_save_failed: "保存 EQ 预设失败，曲线未更改。",
