@@ -838,6 +838,33 @@ func TestSetQueueEchoCarriesRadioAndClearStopsIt(t *testing.T) {
 		t.Fatalf("the overwrite rewrote the rows: %v -> %v", ids, again)
 	}
 
+	// 抽屉里的单项动词必须回同一张带电台块的队列：删一行、拖一下、批量或单曲入队，
+	// 回执缺了 radio 就等于把控制台缓存里的电台态抹掉一次（「随意听没了」的旧坑）。
+	echo := func(label, method, route string, body any) {
+		t.Helper()
+		s, b := doJSON(t, method, base+"/nodes/"+nodeID+"/queue/"+route, body)
+		if s != http.StatusOK {
+			t.Fatalf("%s: %d %s", label, s, b)
+		}
+		var wrap struct {
+			Queue struct {
+				Radio *struct {
+					Active bool `json:"active"`
+				} `json:"radio"`
+			} `json:"queue"`
+		}
+		if err := json.Unmarshal(b, &wrap); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if wrap.Queue.Radio == nil || !wrap.Queue.Radio.Active {
+			t.Fatalf("%s reply dropped the radio block: %s", label, b)
+		}
+	}
+	echo("remove", "POST", "remove", map[string]any{"index": 0})
+	echo("move", "POST", "move", map[string]any{"from": 0, "to": 2})
+	echo("batch", "POST", "batch", map[string]any{"track_ids": []string{radioTrackID(15)}, "next": false})
+	echo("enqueue", "POST", "enqueue", map[string]any{"track_id": radioTrackID(16)})
+
 	on, cleared := queue("PUT", map[string]any{"track_ids": []string{}, "position": 0})
 	if on {
 		t.Fatal("the clear-all reply still reports an active session")

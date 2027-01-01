@@ -11,7 +11,9 @@ import (
 // playScope tier as the whole-table PUT: a paired phone may tidy its own queue,
 // but these are console verbs and are not public like next/prev/jump (terminals
 // drive those from their local UI). Both return the stored queue so the caller
-// can repaint without a poll round-trip.
+// can repaint without a poll round-trip — wrapped in the poll's radio view, since
+// a reply without the radio block wipes it from the console cache the same way
+// the bare PUT once did (「随意听没了」).
 
 // queueItemFail maps the queue invariants onto the shared wire codes: an empty
 // queue and an out-of-range index are the caller's mistake, a device that is not
@@ -52,7 +54,7 @@ func (a *API) removeQueueItem(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queue": q, "session_id": sessionID})
+	writeJSON(w, http.StatusOK, map[string]any{"queue": a.radioQueueView(q), "session_id": sessionID})
 }
 
 // moveQueueItem relocates one queue entry: {"from":N,"to":M,"device_key":"..."}.
@@ -80,5 +82,5 @@ func (a *API) moveQueueItem(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queue": q})
+	writeJSON(w, http.StatusOK, map[string]any{"queue": a.radioQueueView(q)})
 }

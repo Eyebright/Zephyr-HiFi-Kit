@@ -582,7 +582,7 @@ func (a *API) enqueueTrack(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queue": q, "session_id": sessionID})
+	writeJSON(w, http.StatusOK, map[string]any{"queue": a.radioQueueView(q), "session_id": sessionID})
 }
 
 func (a *API) enqueueTracks(w http.ResponseWriter, r *http.Request) {
@@ -608,7 +608,7 @@ func (a *API) enqueueTracks(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queue": q, "session_id": sessionID})
+	writeJSON(w, http.StatusOK, map[string]any{"queue": a.radioQueueView(q), "session_id": sessionID})
 }
 
 func (a *API) queueMove(w http.ResponseWriter, r *http.Request, move func(context.Context, string, string) (string, error)) {

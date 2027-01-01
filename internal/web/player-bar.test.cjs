@@ -5045,6 +5045,7 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   assert.equal(ovRadioKpi(h.el("ov-radio-stats").innerHTML, h.run("appT('ovRadioServed')")), "5", "已排入就是刚确认的那几首");
   assert.ok(h.el("ov-radio-toggle"), "开台之后这面才有开关，再按一次即停");
   assert.ok(h.actions.some(a => a[1] === "ok"), "确认当场说一句排入了几首");
+  assert.equal(h.run("PLY.deviceKey"), key, "推送成功当场掀开队列，不用再回主页点打开");
 });
 
 // 开箱即排：页签一落定就代排一批，闸门每台每档只放一次。专辑档换的是整碟卡，勾选一张碟推的是
@@ -5079,6 +5080,9 @@ test("猜你喜欢开箱自动排一批，切专辑档换整碟，勾选只落�
   assert.deepEqual(batch.body.track_ids, ["alb-1-1", "alb-1-2", "alb-1-3"], "勾一张碟推的是整碟");
   assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), undefined, "推送选中不开台");
   assert.equal(h.el("ov-radio-push-sel").disabled, true, "推完即清勾");
+  assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id).join(',')`),
+    "song-a,song-b,song-c,alb-1-1,alb-1-2,alb-1-3", "批量入队回执与轮询同形，直接落缓存");
+  assert.equal(h.run("PLY.deviceKey"), key, "推送选中成功也当场掀开队列");
   h.calls.length = 0;
   await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
   assert.equal(h.run(`S.nodeQueue["${key}"].tracks.length`), 18, "台没开时全部推送整碟开台：三首原队加五张碟十五首");
@@ -5110,6 +5114,7 @@ test("台开着时预览照旧可换，全部推送落队尾不开二台", async
   assert.ok(h.actions.some(a => a[1] === "ok" && a[0] === h.run("appT('ovRadioPushedToast', { count: 5 })")),
     "弹语说的是排进队尾，不是电台开始");
   assert.ok(!h.el("ov-radio-draft"), "推送完清单收起，读数与开关留下");
+  assert.equal(h.run("PLY.deviceKey"), key, "尾推成功也直接进队列核对尾巴");
 });
 
 test("预览写失败当场滚回，不许留下一张空清单", async t => {

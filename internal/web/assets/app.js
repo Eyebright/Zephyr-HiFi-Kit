@@ -2062,6 +2062,8 @@ async function radioCommitDraft(deviceKey) {
     if (prev && prev.active) toast(appT("ovRadioPushedToast", { count: pushed }), "ok");
     else toast(appT("radioStartedToast", { count: Number(r && r.radio && r.radio.served) || 0 }), "ok");
     RADIOUI.sel.clear();
+    // 推送落地直接掀开队列：这批曲目就排在里面，停下来对一眼比回主页再点「打开队列」少一步。
+    await openPlayerLazy(deviceKey);
     await refreshPlayerBar();
   } catch (e) {
     toast(e.message, "err");
@@ -2071,8 +2073,9 @@ async function radioCommitDraft(deviceKey) {
     paintTransit(deviceKey);
   }
 }
-// 推送选中：只把勾上的曲目（专辑模式算整碟）排到队列末尾，电台开关与播放状态都不碰。跟曲库批量
-// 推送同一口径：回执不写回队列缓存，免得那份半截 radio 字段盖掉轮询带回来的正主。
+// 推送选中：只把勾上的曲目（专辑模式算整碟）排到队列末尾，电台开关与播放状态都不碰。批量入队
+// 的回执与队列轮询同形（服务端把电台块一并带回），所以直接落缓存再开队列，不再有半截 radio
+// 盖掉轮询正主的问题。
 async function radioPushSelected(deviceKey) {
   const target = requirePlaybackDevice(deviceKey);
   if (!target || PB.radioBusy) return;
@@ -2081,9 +2084,11 @@ async function radioPushSelected(deviceKey) {
   PB.radioBusy = deviceKey;
   paintTransit(deviceKey);
   try {
-    await api("POST", `/nodes/${enc(target.id)}/queue/batch`, { track_ids: ids, next: false, device_key: deviceKey });
+    const r = await api("POST", `/nodes/${enc(target.id)}/queue/batch`, { track_ids: ids, next: false, device_key: deviceKey });
+    if (r && r.queue && Array.isArray(r.queue.tracks)) S.nodeQueue[deviceKey] = r.queue;
     RADIOUI.sel.clear();
     toast(appT("ovRadioPushedToast", { count: ids.length }), "ok");
+    await openPlayerLazy(deviceKey);
     await refreshPlayerBar();
   } catch (e) {
     toast(e.message, "err");
