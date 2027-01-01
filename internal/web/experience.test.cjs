@@ -214,6 +214,9 @@ test("播放设备 is a pinned secondary menu where 设置 used to be and every 
   const html = h.elements.get("#nav").innerHTML;
   assert.match(html, /class="nav-bottom"><div class="xp-settings-group"><button type="button" class="nav-item xp-settings-toggle" data-act="xp-devices-toggle" aria-expanded="true"/);
   assert.match(html, /id="sidebar-devices" class="xp-settings-children">[\s\S]*data-act="xp-devices-tab" data-tab="map"[\s\S]*data-act="xp-devices-tab" data-tab="list"/, "the group ships map and list and never renders empty");
+  // 双线修复钉样式源：.nav-bottom 已画一条头线，被它包住的设备组必须就地撤掉自己的线与间距。
+  const navCss = fs.readFileSync(path.join(assets, "experience.css"), "utf8");
+  assert.match(navCss, /\.nav-bottom \.xp-settings-group \{ margin-top: 0; padding-top: 0; border-top: 0; \}/, "the pinned device group drops its own separator so the sidebar shows one line");
   // 阶段 D3：侧栏每次重绘都要经桥把手机底栏一起刷一遍（岛挂在 nav 里，主干不感知它）。
   assert.ok(h.run("__controllerNavPaints") > 0, "renderSidebarNav repaints the phone nav through the bridge");
   assert.doesNotMatch(html, /settings-open/);
