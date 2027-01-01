@@ -158,7 +158,10 @@ async function mockHardware(page, node) {
     if (action === 'queue' && req.method() === 'PUT') {
       rebuild(body.track_ids || []);
       st.queue.position = Number(body.position) || 0;
-      return route.fulfill({ json: st.queue });
+      // 与 zatserver.setQueueDevice 同口径：整表清空是「这条串不想再听了」，顺手把电台和待确认
+      // 那批一起撤——不然下一拍补排就把行填回来，清空看着像失灵。非空改排不停。回执同 GET 带 radio 块。
+      if (!(body.track_ids || []).length) { st.radio = null; st.draft = null; }
+      return route.fulfill({ json: queueView(st) });
     }
     if (action === 'queue/move') {
       const list = ids();
@@ -1336,6 +1339,45 @@ test('主页的随意听页签先排一批再确认，窄屏靠换行不出血',
   await page.locator('[data-act="ov-radio-queue"]').click();
   await expect(page.locator('#ply-qlist .q-row')).toHaveCount(6, "打开队列走的是同一份服务端快照");
   await expect(page.locator('#ply-radio-toggle')).not.toHaveClass(/active/, "两处开关读的是同一台会话");
+});
+
+// 清空全部是「这条串我不想再听了」，服务端为此顺手停台（zatserver.setQueueDevice 整表为空时
+// 调 radioStopTarget），否则下一拍补排就把行填回来、清空看着像失灵。这里量两端：轻一档的
+// 「清空未播」不许停台，整表清空后开关当场灭、队列也不再被填。
+test('队列清空全部顺手停掉随意听，只清未播段不停台', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 3);
+  const key = hw.primary();
+  const st = hw.state(key);
+  const radioOn = () => page.evaluate(k => !!((((S.nodeQueue[k] || {}).radio) || {}).session), key);
+  const queueIDs = () => page.evaluate(k => ((((S.nodeQueue[k] || {}).tracks) || []).map(t => t.track_id)), key);
+
+  await page.locator('#ply-radio-toggle').click();
+  await expect.poll(radioOn, { timeout: 15_000 }).toBe(true, "开台");
+  // 三首里有两首没听，跑道还长，开台一首不塞——这条口径另有用例专测，这里只要求它别乱动行数。
+  expect(st.queue.tracks.length).toBe(3);
+
+  // 第一下落在 260ms 判定窗上，过窗只清未播尾段：光标行之前的是听过的，不算「不想再听」。
+  await page.locator('#ply-clear').click();
+  await page.waitForTimeout(700);
+  await expect.poll(() => st.queue.tracks.length, { timeout: 15_000 }).toBe(1);
+  await expect.poll(radioOn, { timeout: 15_000 }).toBe(true, "只清未播段不该停台");
+
+  // 尾段没了，按钮转「清空全部」，这一下去掉的是空 track_ids 的整表覆盖。
+  const cleared = page.waitForResponse(r => r.request().method() === 'PUT'
+    && new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/queue`
+    && (r.request().postDataJSON().track_ids || []).length === 0);
+  await page.locator('#ply-clear').click();
+  expect((await cleared).request().postDataJSON().position).toBe(0);
+  await expect.poll(queueIDs, { timeout: 15_000 }).toEqual([]);
+  await expect.poll(() => st.radio, { timeout: 15_000 }).toBeNull();
+  await expect.poll(radioOn, { timeout: 15_000 }).toBe(false, "整表清空之后这台随意听已经停了");
+  await expect.poll(() => page.evaluate(() => document.querySelector('#ply-radio-toggle').classList.contains('active')),
+    { timeout: 15_000 }).toBe(false, "开关跟着灭");
+  // 台停了就没有下一拍补排：再走几拍，队列仍空着才算清空没有被悄悄推翻。
+  await tick(page, hw);
+  await tick(page, hw);
+  expect(await queueIDs()).toEqual([]);
 });
 
 // 设置页看完要回控制台：整页重载让轮询重新把状态读进界面，但不重挂硬件路由——
