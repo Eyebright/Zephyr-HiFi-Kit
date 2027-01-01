@@ -2622,7 +2622,9 @@ async function settingsCleanup(kind) {
       if (orphan.rows === 0) { settingsToast(settingsT("没有孤立封面需要清理。"), "warn"); return; }
     }
     const messages = {
-      "orphan-covers": [settingsT("清理孤立封面？"), settingsT("将删除 {rows} 条封面记录与对应图片文件（约 {size}）。原音频与仍被引用的封面不变。", { rows: settingsNumber(orphan.rows), size: settingsMegabytes(orphan.bytes) })],
+      // Only this row depends on the preview, so it stays empty for the kinds that never fetch it:
+      // building it eagerly read orphan.rows on a null and killed the audit and catalog confirms.
+      "orphan-covers": orphan ? [settingsT("清理孤立封面？"), settingsT("将删除 {rows} 条封面记录与对应图片文件（约 {size}）。原音频与仍被引用的封面不变。", { rows: settingsNumber(orphan.rows), size: settingsMegabytes(orphan.bytes) })] : [],
       catalog: [settingsT("清空全部曲目索引？"), settingsT("将删除所有音乐源的曲目索引{count}。原音频、播放历史与播放列表保留；重新扫描之前，列表中的曲目显示缺失。", { count: settingsCatalogSizeNote() })],
       audit: [settingsT("清理操作日志？"), settingsT("将删除 {date} 00:00（浏览器本地时区）之前的数据库操作日志，无法撤销。不清理进程文件日志。", { date })]
     };

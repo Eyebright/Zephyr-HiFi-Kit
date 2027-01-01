@@ -2618,6 +2618,93 @@ test("a failed lyrics clear reports itself inside the card", async () => {
 });
 
 
+// The confirm copy used to be assembled for every kind at once, which read the orphan preview
+// of the kinds that never fetched it: clearing the activity log or the track index died on
+// "Cannot read properties of null (reading 'rows')" before the dialog ever opened. All three
+// kinds walk the full dialog→write→receipt path here, and the preview stays strictly orphan-only.
+test("each maintenance cleanup confirms with its own numbers and posts its own kind", async () => {
+  const stubs = `SETTINGS.session={authenticated:true};TOASTS=[];POSTS=[];PREVIEWS=0;IDLE=0;
+    toast=(m,k)=>TOASTS.push(m+'|'+(k||''));confirmDlg=async o => { CONFIRM=o; return true; };
+    settingsEnsureIdle=async()=>{IDLE++};refreshSettings=async()=>{};SETTINGS.maintenance={counts:{tracks:850}}`;
+  const cleanupHandler = (h, deleted) => (route, opts = {}) => {
+    const method = opts.method || "GET";
+    if (method === "GET" && route === "/api/v1/settings/maintenance/orphan-covers-preview") { h.run("PREVIEWS++"); return response({ rows: 7, bytes: 123456 }); }
+    assert.equal(method + " " + route, "POST /api/v1/settings/cleanup", "the cleanup card only posts the cleanup write");
+    const body = JSON.parse(opts.body);
+    h.run(`POSTS.push(${JSON.stringify(body)})`);
+    return response({ kind: body.kind, deleted });
+  };
+
+  // Activity logs are cut at the operator's date and never touch the orphan preview.
+  const audit = harness(); audit.open("maintenance");
+  audit.run(stubs);
+  audit.elements.get("#settings-audit-before").value = "2026-12-01";
+  audit.fetchHandler = cleanupHandler(audit, 42);
+  await audit.run("ACT['settings-cleanup']({ kind: 'audit' })");
+  assert.equal(audit.run("PREVIEWS"), 0, "clearing activity logs never reads the orphan preview");
+  assert.equal(audit.run("POSTS.length"), 1, "and it still reaches the write");
+  const auditBody = audit.run("POSTS[0]");
+  assert.equal(auditBody.kind, "audit");
+  assert.equal(auditBody.confirm, "CLEAN");
+  assert.equal(auditBody.before, Math.floor(new Date("2026-12-01T00:00:00").getTime() / 1000), "the cutoff travels as local epoch seconds");
+  assert.match(audit.run("CONFIRM.title"), /清理操作日志/, "the dialog speaks of the activity log");
+  assert.match(audit.run("CONFIRM.message"), /2026-12-01/, "and repeats the chosen date");
+  assert.ok(audit.run("TOASTS.some(t => t.includes('删除 42 条记录') && t.endsWith('|ok'))"), "the toast reports the deleted rows");
+  assert.equal(audit.run("IDLE"), 0, "deleting old rows is safe while something plays");
+  assert.equal(audit.run("SETTINGS.busy.has('cleanup-audit')"), false, "the card is interactive again");
+
+  // The index clear waits for an idle library and quotes the tile count back.
+  const catalog = harness(); catalog.open("maintenance");
+  catalog.run(stubs);
+  catalog.fetchHandler = cleanupHandler(catalog, 1280);
+  await catalog.run("ACT['settings-cleanup']({ kind: 'catalog' })");
+  assert.equal(catalog.run("PREVIEWS"), 0, "the index clear never reads the orphan preview");
+  assert.equal(catalog.run("IDLE"), 1, "the library-wide clear passes the idle gate first");
+  const catBody = catalog.run("POSTS[0]");
+  assert.equal(catBody.kind, "catalog");
+  assert.equal(catBody.confirm, "CLEAN");
+  assert.match(catalog.run("CONFIRM.message"), /850/, "the dialog repeats the number the tile showed");
+  assert.ok(catalog.run("TOASTS.some(t => t.includes('删除 1,280 条记录') || t.includes('删除 1280 条记录'))"), "the receipt counts in thousands or not, but reports");
+
+  // Orphan artwork is the one kind that does preview, and its numbers reach the dialog.
+  const orphan = harness(); orphan.open("maintenance");
+  orphan.run(stubs);
+  orphan.fetchHandler = cleanupHandler(orphan, 7);
+  await orphan.run("ACT['settings-cleanup']({ kind: 'orphan-covers' })");
+  assert.equal(orphan.run("PREVIEWS"), 1, "the orphan card asks for its preview");
+  assert.equal(orphan.run("IDLE"), 1, "and it is idle-gated like the index");
+  assert.match(orphan.run("CONFIRM.message"), /7/, "the previewed row count reaches the confirmation");
+  const orphanBody = orphan.run("POSTS[0]");
+  assert.equal(orphanBody.kind, "orphan-covers");
+  assert.equal(orphanBody.confirm, "CLEAN");
+});
+
+// An invalid cutoff never sends a request, a cancelled dialog never writes, and a receipt the
+// server did not stamp is reported as the server's own sentence instead of a silent success.
+test("the cleanup guard refuses invalid dates, cancelled dialogs and untrusted receipts", async () => {
+  const h = harness(); h.open("maintenance");
+  h.run(`SETTINGS.session={authenticated:true};TOASTS=[];toast=(m,k)=>TOASTS.push(m+'|'+(k||''));
+    settingsEnsureIdle=async()=>{};refreshSettings=async()=>{}`);
+  await h.run("ACT['settings-cleanup']({ kind: 'audit' })");
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请选择早于今天的有效操作日志截止日期/);
+  assert.equal(h.calls.filter(c => c.route.includes("cleanup") || c.route.includes("orphan-covers-preview")).length, 0, "an invalid cutoff sends no request at all");
+
+  h.elements.get("#settings-audit-before").value = "2026-12-01";
+  h.run("confirmDlg=async()=>false");
+  h.fetchHandler = () => { throw new Error("cleanup reached the server after a cancelled dialog"); };
+  await h.run("ACT['settings-cleanup']({ kind: 'audit' })");
+  assert.equal(h.run("SETTINGS.busy.has('cleanup-audit')"), false, "the card is interactive again after the cancel");
+
+  h.run(`confirmDlg=async()=>true;SETTINGS.busy=SETTINGS.busy;POSTS=[]`);
+  h.fetchHandler = (route, opts = {}) => {
+    if ((opts.method || "GET") === "POST") return response({ kind: "audit" });
+    throw new Error("unexpected read " + route);
+  };
+  await h.run("ACT['settings-cleanup']({ kind: 'audit' })");
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /服务端未返回清理结果/, "an untrusted receipt is reported, not celebrated");
+  assert.ok(h.run("TOASTS.some(t => t.includes('服务端未返回清理结果'))"), "and the operator hears it as an error toast");
+});
+
 // The Baidu popup lands on http://zephyr.local:18931/callback, which is cross-origin to the
 // console and closes itself, so the code is normally unreadable here. Until 0.97 the flow
 // treated that as "授权未完成" and never called the token endpoint, which left the server's
