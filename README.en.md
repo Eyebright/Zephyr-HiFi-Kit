@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.27 · Release tag `v1.27`**
+**和风HiFi音乐播放套件 · Version 1.28 · Release tag `v1.28`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,17 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.27
+## What is new in 1.28
+
+1.28 puts the upgrade chain back on the server itself and makes the console keys event-driven: auto-follow upgrades are productized onto the settings update card, transport keys stop waiting for polling, and the radio finally queues before it plays:
+
+- Auto-follow upgrades: server self-update becomes a one-time policy — 0-step follow, an observation window with a manual-defer state, freeze/unfreeze and retry; the policy row, badge and one-time ask live on the settings "About" card, and the home page's duplicate follow card is retired with its recovery buttons migrated onto that card.
+- Event-driven transport keys: pause/resume settles from the POST's own echo, the server pushes a payload-less `playback` hint over the shared SSE trunk (coalesced single-flight re-reads), and the 1-second status poll re-arms as a 4-second safety net while the live stream is up; resume is lifted out of the library-maintenance write-lock queue and DLNA control actions get a whole-round 3-second budget.
+- Three radio fixes: an idle station start no longer skips the unplayed tail — radio tracks queue behind what is already there; the home entry joins the "Recently played" tab row (switch and three stat tiles share one painter with the queue bar); the first batch is queued first via `radio/draft` (15-minute expiry) and only commits when you press "play these".
+- Console polish: the sidebar's doubled separator collapses to one, the advanced-maintenance button joins the tab row at the right, that row's separator moves above the buttons with a 14px head gap, maintenance cards are reordered by read frequency, and the date fields' 220px width finally sticks — pinned on a block box instead of an ignored inline label.
+- Guards & baseline: new style pins for the separator's top-line/no-bottom-line, the head gap, the sidebar un-rule and the block-level date field; the boot-size ratchet lands at 308,323 B gz and CACHE_VERSION moves to v3801261457.
+- Regression: 1,126 frontend guard tests green, the Go suite fully green (`CGO_ENABLED=0`), version-code audit all five sites on one number, the build idempotent across 20 byte-identical outputs, brandicon drift-free; every deploy re-checked in a live browser viewport.
+## What is new in 1.27 (past release)
 
 1.27 takes weight off the console's first paint and gives the address bar something to hold: the player bar, favorites and library engines leave the synchronous bundle for on-demand "islands", and views finally become URLs you can bookmark and reload into:
 
