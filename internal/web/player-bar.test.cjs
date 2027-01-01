@@ -4686,11 +4686,11 @@ test("global search remembers recent terms, defers IME composition and answers C
   assert.equal(h.run("!!gsPanel()"), false, "and folds the panel back");
 });
 
-/* ---- 随意听（服务端补队列）：开关只在队列操作条里 ---- */
+/* ---- 随意听（服务端补队列）：开关落在队列操作条与主页页签，播放条上不出现 ---- */
 test("the radio switch lights off the queue poll alone and marks a stalled filler", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
-  assert.ok(!h.el("pb-radio-toggle"), "播放条不带电台控件：开与关都只在队列操作条里按");
+  assert.ok(!h.el("pb-radio-toggle"), "播放条不带电台控件：开与关落在队列操作条与主页页签，实况也不上播放条");
   await h.run("openPlayer('a::hw:1')");
   assert.ok(h.el("ply-radio-toggle"), "队列头挂着这颗开关");
   assert.equal(h.el("ply-radio-toggle").disabled, false, "a connected output enables it");
@@ -4889,6 +4889,69 @@ test("停顿只在候选见底那种情形指路去设置，另两种不劝", as
   h.queues[key] = stalled({}, "pool"); await h.tick();
   assert.equal(note().textContent, "", "已经在整个曲库上，无处可宽就不指路");
   assert.equal(note().classList.contains("ply-radio-stall"), false, "不指路时警示色也一并撤掉");
+});
+
+// 批二：随意听、最近听过、常听收进主页同一张卡的同一排页签，面板就地给开关与读数。
+const ovRadioKpi = (html, label) => ((html.match(new RegExp('k-lbl">' + label + '</span></div><div class="k-num">([^<]*)')) || [])[1] || "").trim();
+
+test("主页把随意听并进最近听过那排页签，四项同处一张卡", async t => {
+  const h = harness(t); await h.live();
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  const html = () => h.el("ov-recent").innerHTML;
+  const tabs = () => (html().match(/data-act="ov-recent-tab" data-tab="[^"]+"/g) || []).map(s => s.split('"').at(-2));
+  assert.deepEqual(tabs(), ["recent", "top", "added", "radio"], "随意听与刚听过、常听、新添加的专辑排在同一行");
+  assert.match(html(), /aria-selected="true" data-act="ov-recent-tab" data-tab="radio"/, "这一面是选中的那页");
+  assert.ok(h.el("ov-radio"), "面板就地铺开");
+  assert.ok(!html().includes("ov-album-row"), "电台面不铺专辑砖，不跟另外三面抢地方");
+  assert.ok(!html().includes('data-act="ov-resume"') && !html().includes('data-act="ov-history-open"'), "继续上次与单曲历史属于刚听过那一面");
+  h.run('OV.recentTab = "recent"; HIST.open = true; paintOvRecent()');
+  assert.ok(html().includes('data-act="ov-hist-back"'), "单曲历史展开时这张卡整块让给列表");
+  h.run('ACT["ov-recent-tab"]({ tab: "radio" })');
+  assert.equal(h.run("HIST.open"), false, "点页签先退出下钻，否则高亮换了内容还是历史列表");
+  assert.ok(h.el("ov-radio"), "退回来之后电台面板当场在场");
+});
+
+test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), false, "开局电台没开");
+  assert.ok(h.el("ov-recent").innerHTML.includes(h.run("appT('ovRadioAppend')")), "跑道还在时先说清电台排在哪儿");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }, { track_id: "radio-1" }],
+    position: 1,
+    radio: { active: true, queue_len: 4, tail: 2, session: { served: 6, novelty: 5, scope: { artist: "歌手" } } }
+  };
+  await h.tick();
+  const stats = () => h.el("ov-radio-stats").innerHTML;
+  assert.equal(ovRadioKpi(stats(), h.run("appT('radioScopeTitle')")), h.run("appT('radioScopeArtist')"), "范围报服务端解析后的那一轴，不是本机存的选择");
+  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioServed')")), "6");
+  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioRunway')")), "2", "剩余未播从游标之后数");
+  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), true, "开关随同一趟轮询点亮，不另起请求");
+  assert.equal(h.el("ov-radio-toggle").title, h.run("appT('radioOnTip')"));
+  assert.equal(h.el("ov-radio-note").dataset.shown, "0", "开着又没见底时无话可播，这一行不占位");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-toggle']({ id: '${key}' }, null)`);
+  const stop = h.calls.find(c => c.route === "/nodes/a/radio/stop");
+  assert.ok(stop && stop.method === "POST", "再按一次关的是同一台会话，写的是队列操作条那颗同样的 verb");
+  assert.equal(h.run(`!!S.nodeQueue["${key}"].radio`), false, "关掉后已排入的行留在队列里，会话读数跟着撤");
+  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), false);
+  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioServed')")), "—", "没有会话就不编一个计数");
+  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioRunway')")), "2", "队列本身的跑道与电台开没开无关");
+});
+
+test("队列空着与没有可用输出时，主页面板说的是接下来会发生什么", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.queues[key] = { tracks: [], position: 0 };
+  await h.tick();
+  assert.equal(h.el("ov-radio-note").textContent, h.run("appT('ovRadioColdStart')"), "空队列时不许诺排在最后那首之后，改说当场起播");
+  assert.equal(h.el("ov-radio-note").dataset.shown, "1", "这一句是开之前该知道的，不能等按下去才说");
+  h.run("availablePlaybackDevice = () => null");
+  await h.tick();
+  assert.equal(h.el("ov-radio-toggle"), null, "输出认不出了就整块退成提示，不留一颗按不动的键");
+  assert.ok(h.el("ov-radio").innerHTML.includes(h.run("appT('radioNeedDevice')")), "提示说的是先选输出，不是电台坏了");
 });
 
 test("随意听偏好存本机一条轴名与档位，认不得的值当没设过", async t => {

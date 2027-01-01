@@ -1512,11 +1512,16 @@ async function ovResumePlay() {
     if (S.view === "overview") paintOvRecent();
   }
 }
-// paintOvRecent renders one merged card with two views: recently listened
-// (tracks and albums interleaved by last play) and newly added albums.
+// paintOvRecent renders one merged card with four views: recently listened
+// (tracks and albums interleaved by last play), frequently played albums, newly
+// added albums and the radio panel. 随意听 belongs in this row rather than in a card
+// of its own because what it shares with the other three is the queue it reads and
+// extends, not another cut of the library.
+const OV_RECENT_TABS = ["recent", "top", "added", "radio"];
+function ovRecentTab(value) { return OV_RECENT_TABS.includes(value) ? value : "recent"; }
 function paintOvRecent() {
   const el = $("#ov-recent"); if (!el) return;
-  const tab = OV.recentTab === "added" ? "added" : OV.recentTab === "top" ? "top" : "recent";
+  const tab = ovRecentTab(OV.recentTab);
   if (typeof ensureAlbumFavorites === "function") ensureAlbumFavorites();
   const groups = new Map(albumGroups().map(g => [albumKey(g), g]));
   const albums = OV.data && Array.isArray(OV.data.recent_albums) ? OV.data.recent_albums.filter(g => hit(g.artist, g.album)) : [];
@@ -1525,8 +1530,15 @@ function paintOvRecent() {
   const addedUnknown = OV.newAlbumsUnknown;
   const addedList = addedAll.filter(a => a.added && hit(a.g.artist, a.g.album));
   const tops = OV.data && Array.isArray(OV.data.top_albums) ? OV.data.top_albums.filter(g => hit(g.artist, g.album)) : [];
-  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("chipNow"), items.length], ["top", appT("chipFrequent"), tops.length], ["added", appT("m137"), addedList.length]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
+  const radioSt = radioPanelState();
+  const chips = `<div class="ov-recent-tabs" role="tablist">${[["recent", appT("chipNow"), items.length], ["top", appT("chipFrequent"), tops.length], ["added", appT("m137"), addedList.length], ["radio", appT("radioTitle"), radioSt.served]].map(([id, label, count]) => `<button class="chip ${tab === id ? "active" : ""}" role="tab" aria-selected="${tab === id}" data-act="ov-recent-tab" data-tab="${id}">${esc(label)}<span class="cnt">${esc(I18n.number(count))}</span></button>`).join("")}</div>`;
   if (HIST.open) { el.innerHTML = ovHistoryList(); return; }
+  if (tab === "radio") {
+    el.innerHTML = secHead(icon("radio", 17) + " " + esc(appT("radioTitle")), "") + chips + ovRadioShell(radioSt);
+    // 刚切到这面时开关还缺提示与禁用态，描一遍补上，别等下一趟轮询才说话。
+    paintOvRadio();
+    return;
+  }
   if (tab === "added") {
     const head = ovAlbumHead(appT("m137"), "added", OV.addedMore, addedList.length);
     if (!OV.loaded || OV.newAlbumsError) { el.innerHTML = head + chips + empty(OV.newAlbumsError ? "alert" : "disc", OV.newAlbumsError ? appT("m138") : appT("m139"), OV.newAlbumsError ? ovRetry("ov-library-retry") : "", true); return; }
@@ -1578,24 +1590,29 @@ function paintModePopover(prefix, mode, enabled) {
     b.setAttribute("aria-checked", String(on));
   });
 }
-// 随意听是服务端在补队列，控件放在队列操作条里当开关：按下开、再按下关。电台态与选曲理由
-// 都挂在队列轮询自带的字段上（radio / reason），所以这颗键不另起一条每秒请求。
+// 随意听是服务端在补队列，开关有两处：队列操作条里一枚（按下开、再按下关），主页那张卡的
+// 「随意听」页签里一枚。电台态与选曲理由都挂在队列轮询自带的字段上（radio / reason），所以两处
+// 都不另起每秒请求，读数也共用 radioPanelState 这一份算法。
 function plyRadioShell(deviceKey) {
   return `<button class="btn xs ghost ply-radio" id="ply-radio-toggle" data-act="ply-radio-toggle" data-id="${esc(deviceKey || "")}" aria-pressed="false" disabled title="${appH("radioTitle")}" aria-label="${appH("radioTitle")}">${icon("radio", 12)} ${appH("radioTitle")}</button>`;
 }
-function paintRadioBtn(deviceKey, enabled) {
-  const btn = $("#ply-radio-toggle");
-  if (!btn) return;
+// 两处开关（队列操作条与主页「随意听」页签）共用这一份判定与落色：亮灭、见底、可用与那句提示
+// 都从同一份 radio 快照算出来，免得一处改了说法、另一处还按旧的写。
+function paintRadioSwitch(el, deviceKey, enabled) {
+  if (!el) return;
   const radio = (S.nodeQueue[deviceKey] || {}).radio || {};
   const on = !!radio.active;
   // 候选见底补不上曲目时只把键转琥珀：那句错误是服务端中文原文，直抄进界面会破多语。
   const stalled = on && !!(radio.session && radio.session.last_error);
-  btn.classList.toggle("active", on);
-  btn.classList.toggle("stale", stalled);
-  btn.setAttribute("aria-pressed", String(on));
-  btn.disabled = !enabled || PB.radioBusy === deviceKey;
+  el.classList.toggle("active", on);
+  el.classList.toggle("stale", stalled);
+  el.setAttribute("aria-pressed", String(on));
+  el.disabled = !enabled || PB.radioBusy === deviceKey;
   const tip = !enabled ? appT("radioNeedDevice") : stalled ? appT("radioStalledTip") : on ? appT("radioOnTip") : appT("radioOffTip");
-  if (btn.title !== tip) { btn.title = tip; btn.setAttribute("aria-label", tip); }
+  if (el.title !== tip) { el.title = tip; el.setAttribute("aria-label", tip); }
+}
+function paintRadioBtn(deviceKey, enabled) {
+  paintRadioSwitch($("#ply-radio-toggle"), deviceKey, enabled);
 }
 async function radioToggle(deviceKey) {
   const target = requirePlaybackDevice(deviceKey);
@@ -1735,6 +1752,76 @@ async function radioRetuneActive(pref) {
   if (touched) await refreshPlayerBar();
   return touched;
 }
+// 主页这块面板只回答三件事：这台有没有在续排、排到哪了、要不要管它。读数全取自队列轮询带回的那份
+// radio 快照（同一个响应里的字段），所以这一面不另起一条每秒请求；档位仍收在设置页，这里报的是
+// 服务端解析完的那一轴——本机存的选择可能比它宽，不一致时以面板为准。
+function radioPanelState() {
+  const key = PB.deviceKey;
+  const q = (key && S.nodeQueue[key]) || {};
+  const radio = q.radio || null;
+  const rows = Array.isArray(q.tracks) ? q.tracks : [];
+  return {
+    key: availablePlaybackDevice(key) ? key : "",
+    radio,
+    sess: (radio && radio.session) || null,
+    served: Number(radio && radio.session && radio.session.served) || 0,
+    runway: Math.max(rows.length - (Number(q.position) || 0) - 1, 0)
+  };
+}
+function ovRadioScopeLabel(sess) {
+  const axis = RADIO_SCOPES.find(([id]) => id === radioScopeKey(sess && sess.scope)) || RADIO_SCOPES[0];
+  return appT(axis[2]);
+}
+function ovRadioStats(st) {
+  const unit = appT("m124").trim(), dash = "—";
+  return kpi(appT("radioScopeTitle"), st.sess ? ovRadioScopeLabel(st.sess) : dash, "cyan", "layers") +
+    kpi(appT("ovRadioServed"), st.sess ? st.served : dash, "gold", "radio", unit) +
+    kpi(appT("ovRadioRunway"), st.runway, "amber", "music", unit);
+}
+// 面板那句实况只播两件必须说出口的事：没开时电台会把曲目排在哪儿（已经排好的一首都不动），以及
+// 见底时该去哪儿放宽。见底与放宽的判定和队列操作条那句同源，两处不会说着不同的话。
+function ovRadioNote(st) {
+  if (!st.radio) return { text: st.runway ? appT("ovRadioAppend") : appT("ovRadioColdStart"), stall: false };
+  const sess = st.sess || {};
+  const widen = sess.stall === "pool" && radioScopeKey(sess.scope) !== "library";
+  return { text: widen ? appT("radioStalledNarrowTip") : sess.hints ? appT("radioHintsTip") : "", stall: widen };
+}
+function ovRadioInner(st) {
+  if (!st.key) return empty("radio", appT("radioNeedDevice"), "", true);
+  const note = ovRadioNote(st);
+  return `<div class="ov-radio-top"><button class="btn xs ghost ply-radio" id="ov-radio-toggle" data-act="ov-radio-toggle" data-id="${esc(st.key)}" aria-pressed="false">${icon("radio", 12)} ${appH("radioTitle")}</button>`
+    + `<button class="btn xs ghost" data-act="ov-radio-queue" data-id="${esc(st.key)}">${appH("ovRadioOpenQueue")} ${icon("chevR", 12)}</button></div>`
+    + `<div class="kpis ov-kpis ov-radio-stats" id="ov-radio-stats">${ovRadioStats(st)}</div>`
+    + `<p class="ov-note ov-radio-note${note.stall ? " ply-radio-stall" : ""}" id="ov-radio-note" data-shown="${note.text ? "1" : "0"}" role="status">${esc(note.text)}</p>`;
+}
+function ovRadioShell(st) {
+  return `<div class="ov-radio" id="ov-radio" data-key="${esc(st.key)}">${ovRadioInner(st)}</div>`;
+}
+function paintOvRadio() {
+  const box = $("#ov-radio");
+  if (!box) return;
+  const st = radioPanelState();
+  // 换了焦点输出就整块重建：读数、开关键与那句说明都跟着那一台走，不能留着上一台的实况。
+  if (box.dataset.key !== st.key) { box.dataset.key = st.key; box.innerHTML = ovRadioInner(st); return; }
+  paintRadioSwitch($("#ov-radio-toggle"), st.key, playerBarConnected());
+  const stats = $("#ov-radio-stats");
+  if (stats) stats.innerHTML = ovRadioStats(st);
+  const note = ovRadioNote(st), el = $("#ov-radio-note");
+  if (el) {
+    el.dataset.shown = note.text ? "1" : "0";
+    el.classList.toggle("ply-radio-stall", note.stall);
+    if (el.textContent !== note.text) el.textContent = note.text;
+  }
+}
+// 「打开队列」走的是主页那条既有路径：先确保手上有一份服务端队列快照，再交给播放器控制台。
+// 电台的曲目只有排在队列里才看得见理由，所以这枚键是面板唯一的下钻口。
+async function ovRadioOpenQueue(deviceKey) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target) { guidePlaybackDevice(""); return; }
+  const q = await api("GET", `/nodes/${enc(target.id)}/queue?device_key=${enc(target.key)}`).catch(() => null);
+  if (q && Array.isArray(q.tracks)) S.nodeQueue[target.key] = q;
+  await openPlayerLazy(target.key);
+}
 // 服务端给的理由是打分时顺手产出的闭集 token，不是自由文案：认得的翻成词条，认不出的整段
 // 丢掉——宁可不显示，也不把内部字段名播报给用户。
 const RADIO_REASON_KEYS = {
@@ -1800,6 +1887,7 @@ function transitPlay(key, p) {
 function paintTransit(key) {
   paintPlayerBar();
   if (key && PLY.deviceKey === key && $("#ply-body")) paintPlayerLive();
+  paintOvRadio();
 }
 /* 批次2在途态原语：ACT 处理器拿得到触发元素（onClick 传 el），busyAct 给它挂
    .busy（CSS 负责转环+屏蔽点击），异步收尾复原；拿不到元素的老调用面直接放行，
@@ -2175,6 +2263,8 @@ function refreshPlayerBar() {
     }
     paintPlayerBar();
     if (PLY.deviceKey === key && $("#ply-body")) paintPlayerLive();
+    // 主页那张卡的电台读数搭同一趟轮询：radio 字段就挂在这条队列响应上，不再起第二条计时器。
+    paintOvRadio();
   })().finally(() => { if (PB.busy === work) PB.busy = null; });
   PB.busy = work;
   return work;
@@ -5472,7 +5562,9 @@ Object.assign(ACT, {
   "ov-retry": () => refreshListening(true),
   "ov-library-retry": () => refreshOverview(),
   "ov-more": ds => { if (ds.kind === "recent") { OV.recentMore = !OV.recentMore; } else { OV.addedMore = !OV.addedMore; } paintOvRecent(); },
-  "ov-recent-tab": ds => { OV.recentTab = ds.tab === "added" ? "added" : ds.tab === "top" ? "top" : "recent"; OV.recentMore = false; OV.addedMore = false; paintOvRecent(); },
+  "ov-recent-tab": ds => { OV.recentTab = ovRecentTab(ds.tab); OV.recentMore = false; OV.addedMore = false; HIST.open = false; paintOvRecent(); },
+  "ov-radio-toggle": (ds, el) => busyAct(el, () => radioToggle(ds.id || PB.deviceKey)),
+  "ov-radio-queue": (ds, el) => busyAct(el, () => ovRadioOpenQueue(ds.id || PB.deviceKey)),
   "ov-resume": () => ovResumePlay(),
   "ov-history-open": () => { HIST.open = true; histLoad(true); },
   "ov-hist-back": () => { HIST.open = false; paintOvRecent(); },

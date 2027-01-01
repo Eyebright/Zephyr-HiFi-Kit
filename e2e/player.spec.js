@@ -1226,6 +1226,61 @@ test('候选见底补不上曲目时开关转停顿态，服务端的中文原�
   await expect(page.locator('body')).not.toContainText('候选池', '服务端中文原句不进界面，只换本词条的提示');
 });
 
+// 批二：主页那张卡把随意听与刚听过、常听、新添加的专辑收进同一排页签。这里量的是页签排的换行与
+// 就地开台，队列行的理由与补排由上面几案守着，不重复。
+test('主页的随意听页签与另外三面同行，窄屏靠换行不出血，就地开台写同一颗 verb', async ({ page, request }) => {
+  const seed = await seedContext(request);
+  const hw = await playQueue(page, seed, 1);
+  const key = hw.primary();
+  await closePlayerConsole(page);
+  await gotoOverview(page);
+  const chips = page.locator('#ov-recent [data-act="ov-recent-tab"]');
+  expect(await chips.evaluateAll(nodes => nodes.map(n => n.dataset.tab)), "四枚页签同在一行")
+    .toEqual(["recent", "top", "added", "radio"]);
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 760 });
+    const strip = page.locator('#ov-recent .ov-recent-tabs');
+    await expect(strip, `${width}px 下页签排在场`).toBeVisible();
+    expect(await strip.evaluate(el => el.scrollWidth - el.clientWidth), `${width}px 下四枚页签靠换行不靠出血`).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      `整页在 ${width}px 不该横向滚动`).toBeLessThanOrEqual(1);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator('#ov-recent [data-act="ov-recent-tab"][data-tab="radio"]').click();
+  await expect(page.locator('#ov-radio')).toBeVisible();
+  await expect(page.locator('#ov-recent .ov-album'), "电台面不铺专辑砖").toHaveCount(0);
+  await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioColdStart')),
+    "队列里只有正在播的那一首，面板说的是开起来会直接排一首");
+  const sw = page.locator('#ov-radio-toggle');
+  expect(await sw.getAttribute('title'), "开关的提示与队列操作条同一份").toBe(await page.evaluate(() => appT('radioOffTip')));
+  const started = page.waitForRequest(r => r.method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/start`);
+  await sw.click();
+  expect((await started).postDataJSON(), "主页这颗写的是同一颗 verb 与同一份本机偏好")
+    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5 });
+  await expect(sw).toHaveClass(/active/);
+  await expect.poll(() => page.evaluate(k => (((S.nodeQueue[k] || {}).radio || {}).session || {}).served, key),
+    { timeout: 15_000 }).toBe(5);
+  const tile = label => page.evaluate(text => {
+    const box = [...document.querySelectorAll('#ov-radio-stats .kpi')]
+      .find(k => k.querySelector('.k-lbl').textContent === text);
+    return box ? box.querySelector('.k-num').textContent.trim() : '';
+  }, label);
+  expect(await tile(await page.evaluate(() => appT('ovRadioServed')))).toBe('5 首');
+  expect(await tile(await page.evaluate(() => appT('ovRadioRunway')))).toBe('5 首', "跑道从游标之后数，含电台刚排入的那几首");
+  expect(await tile(await page.evaluate(() => appT('radioScopeTitle')))).toBe(await page.evaluate(() => appT('radioScopeLibrary')));
+  await expect(page.locator('#ov-radio-note'), "开着又没见底时无话可播，这一行不占位").toBeHidden();
+  const stopped = page.waitForRequest(r => r.method() === 'POST' &&
+    new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/stop`);
+  await sw.click();
+  await stopped;
+  await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioAppend')),
+    "停下后队列还有五首没播，面板改说续排接在最后那首之后");
+  await page.locator('[data-act="ov-radio-queue"]').click();
+  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(6, "打开队列走的是同一份服务端快照");
+  await expect(page.locator('#ply-radio-toggle')).not.toHaveClass(/active/, "两处开关读的是同一台会话");
+});
+
 // 设置页看完要回控制台：整页重载让轮询重新把状态读进界面，但不重挂硬件路由——
 // 早先那份 mock 状态才是这一趟在改的对象，重挂就多一份同键的状态抢响应。
 async function backToConsole(page, hw) {

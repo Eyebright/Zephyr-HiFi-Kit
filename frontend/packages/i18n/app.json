@@ -14246,6 +14246,61 @@
         "Radio settings updated"
       ],
       "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioAppend",
+      "quoted": true,
+      "values": [
+        "随意听接在队列最后那首之后，已经排好的曲目一首都不会被挤掉。",
+        "隨意聽接在佇列最後那首之後，已經排好的曲目一首都不會被擠掉。",
+        "Radio queues its picks after the last track already in the queue — nothing you lined up gets bumped."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioColdStart",
+      "quoted": true,
+      "values": [
+        "队列空着，开随意听会直接排一首播起来。",
+        "佇列空著，開隨意聽會直接排一首播起來。",
+        "The queue is empty — turning radio on queues a track and starts it right away."
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioServed",
+      "quoted": true,
+      "values": [
+        "已排入",
+        "已排入",
+        "Queued by radio"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioRunway",
+      "quoted": true,
+      "values": [
+        "剩余未播",
+        "剩餘未播",
+        "Still to play"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioOpenQueue",
+      "quoted": true,
+      "values": [
+        "打开队列",
+        "打開佇列",
+        "Open the queue"
+      ],
+      "sep": ", "
     }
   ]
 }

@@ -1306,5 +1306,10 @@ I18n.register("app", {
   "radioNoveltyLow": ["偏熟", "偏熟", "Familiar"],
   "radioNoveltyMid": ["均衡", "均衡", "Balanced"],
   "radioNoveltyHigh": ["偏新", "偏新", "Fresh"],
-  "radioAppliedToast": ["电台设定已更新", "電臺設定已更新", "Radio settings updated"]
+  "radioAppliedToast": ["电台设定已更新", "電臺設定已更新", "Radio settings updated"],
+  "ovRadioAppend": ["随意听接在队列最后那首之后，已经排好的曲目一首都不会被挤掉。", "隨意聽接在佇列最後那首之後，已經排好的曲目一首都不會被擠掉。", "Radio queues its picks after the last track already in the queue — nothing you lined up gets bumped."],
+  "ovRadioColdStart": ["队列空着，开随意听会直接排一首播起来。", "佇列空著，開隨意聽會直接排一首播起來。", "The queue is empty — turning radio on queues a track and starts it right away."],
+  "ovRadioServed": ["已排入", "已排入", "Queued by radio"],
+  "ovRadioRunway": ["剩余未播", "剩餘未播", "Still to play"],
+  "ovRadioOpenQueue": ["打开队列", "打開佇列", "Open the queue"]
 });
