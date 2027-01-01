@@ -5063,3 +5063,51 @@ test("a POST echo without a state answer falls back to the expected state", asyn
   gate.resolve(h.play({ playing: false, state: "paused" }));
   await work;
 });
+
+test("a live trunk relaxes the status beat and a playback hint earns its own read", async t => {
+  const h = harness(t); await h.live();
+  const playRoute = deviceRoute("a", "play");
+  const source = h.sources.at(-1);
+  assert.ok(source, "the trunk dialed through Realtime");
+  const beat = () => h.intervals.get(h.run("polls.get('playback').timer")).ms;
+  const reads = () => h.count(playRoute);
+  const settle = async () => { for (let i = 0; i < 4; i++) await flush(); };
+  assert.equal(beat(), 1000, "a dialing trunk keeps the 1s status beat");
+  const base = reads();
+  source.emit("playback", { data: "{}" });
+  await settle();
+  assert.ok(reads() > base, "the hint re-reads instead of waiting out the beat");
+  assert.equal(beat(), 1000, "connecting is not live: the fallback beat stays armed");
+  source.open();
+  assert.equal(beat(), 4000, "the live trunk relaxes the beat to the 4s safety net");
+  const mid = reads();
+  source.emit("playback", { data: "{}" });
+  await settle();
+  assert.ok(reads() > mid, "hints keep landing on the slow beat");
+  source.emit("error");
+  assert.equal(beat(), 1000, "a broken link restores the fast beat for the fallback poll");
+});
+
+test("a hint that lands mid-read is caught by the runner, not swallowed", async t => {
+  const h = harness(t); await h.live();
+  const playRoute = deviceRoute("a", "play");
+  const gate = deferred();
+  let reads = 0;
+  h.override = (method, route) => {
+    if (method === "GET" && route === playRoute && ++reads === 1) return gate.promise;
+    return undefined;
+  };
+  const source = h.sources.at(-1);
+  const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+  source.emit("playback", {});
+  await settle();
+  assert.equal(reads, 1, "the first hint opened a read that is now on the wire");
+  source.emit("playback", {});
+  await settle();
+  assert.equal(reads, 1, "the second hint queues behind the flight, it does not fork a reader");
+  gate.resolve(h.play());
+  await settle();
+  assert.equal(reads, 2, "the queued hint earns exactly one follow-up read once the wire lands");
+  await h.run("PB.hintRun || Promise.resolve()");
+  assert.equal(reads, 2, "the runner goes quiet when no hint follows");
+});

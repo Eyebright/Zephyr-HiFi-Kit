@@ -1769,6 +1769,9 @@ const PB = {
   // modeBusy 是队列模式写的单飞闸；radioBusy 同理，管随意听开关那一次写。
   // 写入确认或失败前，按钮锁定、轮询不回填真实态。
   transit: {}, modeBusy: null, radioBusy: null,
+  // B档：SSE playback 事件化。live 标记实时流在网（状态轮询降为 4s 安全网），
+  // hintSeq 是提示序号、hintRun 是补读单飞：读途中又到达的提示合并进同一条补读链。
+  live: false, hintSeq: 0, hintRun: null,
   // Last play_error toasted per device: the console toasts a new failure once,
   // and the bar keeps the hint until the server clears it at the next install.
   playErrShown: {}
@@ -1853,6 +1856,36 @@ async function refreshDeviceInventory() {
 // visibility close, capped backoff, degraded→poll fallback). app.js only
 // binds the console-side semantics once: deduped devices→inventory, and the
 // access restart that must finish the session refresh before redialling.
+/* ---- 批次B：播放状态事件化 ----
+   服务端在传输态/会话/队列/音量真正变化时沿 SSE 推一条 playback 提示；提示到达就补
+   一次真值回读（join 进行中的 PB.busy 单飞，hintSeq 兜住读途中的新提示），于是暂停、
+   恢复、自动切曲这些写操作的图标收敛不再依赖 1 秒轮询的下一拍。实时流在网时把固定节拍
+   降为 4 秒安全网——播放位置回锚与缓冲/欠载等次级指标仍按它刷新，不能整拍停掉；
+   断流或降级即恢复 1 秒。 */
+function playbackBeat() { return PB.live ? 4000 : 1000; }
+function setPlaybackCadence(live) {
+  if (PB.live === !!live) return;
+  PB.live = !!live;
+  // 播放器条未挂载（无 #player-bar）时键还不存在，注册留给 initPlayerBar。
+  if (polls.has("playback")) poll("playback", refreshPlayerBar, playbackBeat(), false);
+}
+async function playbackHint() {
+  PB.hintSeq++;
+  // One runner for all hints: it re-reads until the sequence goes quiet under it, so a
+  // hint landing mid-flight earns its read without a second loop racing the first.
+  if (PB.hintRun) return PB.hintRun;
+  PB.hintRun = (async () => {
+    try {
+      let last = 0;
+      while (PB.hintSeq !== last) {
+        last = PB.hintSeq;
+        if (PB.busy) { try { await PB.busy; } catch (e) { /* 失败由下一拍或补读兜底 */ } }
+        try { await refreshPlayerBar(); } catch (e) { /* 回读链自带 toast，不在这里翻车 */ }
+      }
+    } finally { PB.hintRun = null; }
+  })();
+  return PB.hintRun;
+}
 function bindRealtimeTrunk() {
   if (DEVICE_EVENTS.bound) return;
   DEVICE_EVENTS.bound = true;
@@ -1861,6 +1894,7 @@ function bindRealtimeTrunk() {
     DEVICE_EVENTS.last = event.lastEventId;
     invalidateDeviceInventory();
   });
+  Realtime.on("playback", "trunk:playback", () => { playbackHint(); });
   Realtime.on("access", "trunk:access", async () => {
     Realtime.stop(); // hold the retry loop while the session reloads
     if (typeof settingsRefreshSession === "function") await settingsRefreshSession();
@@ -1870,6 +1904,7 @@ function bindRealtimeTrunk() {
   // SSE churn alone must not trip the banner; only a sustained failure
   // (degraded) counts as a miss, and any live reopen clears it.
   Realtime.onStatus(status => {
+    setPlaybackCadence(status === "live");
     if (status === "live") connOK();
     else if (status === "degraded") connFail();
   });
@@ -2081,7 +2116,7 @@ function initPlayerBar() {
     document.documentElement.style.setProperty("--player-bar-height", Math.ceil(entries[0].target.getBoundingClientRect().height) + "px");
   }).observe($("#player-bar"));
   startDeviceEvents();
-  poll("playback", refreshPlayerBar, 1000, true);
+  poll("playback", refreshPlayerBar, playbackBeat(), true);
 }
 function selectPlayerBar(deviceKey) {
   if (PLY.deviceKey && $("#ply-body") && PLY.deviceKey !== deviceKey) {

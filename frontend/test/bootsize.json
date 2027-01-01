@@ -1,9 +1,9 @@
 {
-  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 transport-key response round: playPause applies the POST's state echo under the overlay and syncPlayUI(fresh) serialises the readback, a bounded growth in app.js only (/app.js +423B gz); measured on local Node 26.",
-  "totalGz": 303863,
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 playback-eventization round (B档): the server pushes a transport hint over the shared SSE trunk and the bar re-reads on it, with the status beat relaxed to 4s while live — bounded growth in /app.js (+892B gz, hint runner + cadence hooks) and /realtime.js (+136B gz, third event name), on top of the same-day A档 transport-key round (POST state echo under the overlay, syncPlayUI(fresh) readback); measured on local Node 26.",
+  "totalGz": 304891,
   "assets": {
     "/api.js": 4844,
-    "/app.js": 117496,
+    "/app.js": 118388,
     "/controller.css": 1479,
     "/dist/islands.css": 97,
     "/dist/islands.js": 25761,
@@ -18,7 +18,7 @@
     "/play-access.js": 8735,
     "/pwa.js": 3359,
     "/qrcode.js": 2887,
-    "/realtime.js": 3260,
+    "/realtime.js": 3396,
     "/settings-kernel.js": 10156,
     "/settings.css": 6748,
     "/style.css": 22745,

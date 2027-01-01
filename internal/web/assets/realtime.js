@@ -4,8 +4,10 @@
  * internal/web/assets/realtime.js is byte-identical, produced by
  * frontend/tools/steps-core.mjs (no bundler, no transforms, plain global).
  *
- * Server contract (internal/api/devices.go): one stream, two event names —
+ * Server contract (internal/api/devices.go): one stream, three event names —
  *   "devices"  device inventory revision bumped; carries an id (Last-Event-ID)
+ *   "playback" transport state / session / queue / volume moved; a transient,
+ *              id-less hint — the console just re-reads its own slice
  *   "access"   token scope changed; the server ends the stream right after
  * plus a 20s keepalive tick. Events carry no payload by design, so every
  * subscriber just re-reads its own slice — dispatch stays idempotent.
@@ -105,6 +107,12 @@
     source.addEventListener("devices", function (event) {
       if (gen !== R.seq || R.source !== source) return;
       dispatch("devices", event);
+    });
+    // Transport hint: no id, no payload. Consumers coalesce their own reads,
+    // so a burst of bumps converges to one re-read per flight.
+    source.addEventListener("playback", function (event) {
+      if (gen !== R.seq || R.source !== source) return;
+      dispatch("playback", event);
     });
     // After "access" the server ends the stream; notify first, then the
     // consumer that refreshes the session calls restart() explicitly. Until
