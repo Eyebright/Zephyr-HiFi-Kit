@@ -1118,8 +1118,7 @@ function shellOverview() {
     </div>
     <section class="card mt16" id="ov-favorites" aria-label="${appH("m083")}"></section>
     <section class="card mt16 ov-shortcuts" id="ov-playlists"></section>
-    <section class="card mt16 ov-system" id="ov-sys"></section>
-    <section class="card mt16 ov-system" id="ov-follow" hidden></section>`;
+    <section class="card mt16 ov-system" id="ov-sys"></section>`;
 }
 async function refreshOverview() {
   if (S.view !== "overview" || OV.busy) return;
@@ -1136,8 +1135,9 @@ async function refreshOverview() {
       api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
       api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null),
-      // The upgrade policy is a management read, and the overview is where it is acted on:
-      // /update/status already carries the resolved card, so this adds no second request.
+      // The upgrade policy is a management read: /update/status already carries the resolved
+      // answer, so the settings card's policy row and the one-time ask below land without a
+      // second request (the home page no longer hosts a follow card of its own).
       canManage() ? api("GET", "/update/status").catch(() => null) : Promise.resolve(null)
     ]);
     OV.newAlbumsError = !newAlbums || !Array.isArray(newAlbums.items);
@@ -1161,7 +1161,7 @@ async function refreshOverview() {
     if (Array.isArray(alerts) && alertSeq === alertsSeq) S.alerts = alerts;
     OV.loaded = true;
     paintBell(); paintOverview();
-    paintFollowStrip(); followAsk();
+    followAsk();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
     // OS update state is a management read: asking for it from a play session would
     // only add a denial to the operation log on every overview refresh. Power verbs
@@ -3050,10 +3050,16 @@ function paintUpdateServer() {
       (S.upd.follow.soak_hours ? ` <span class="hint">${esc(appT("m1051", { count: appN(S.upd.follow.soak_hours) }))}</span>` : "")) : "") +
     `</div>`;
   h += `<label class="switch mb12"><input type="checkbox" id="upd-auto" data-change="upd-auto" ${st.auto_apply ? "checked" : ""} ${busy ? "disabled" : ""}><span class="track"></span><span class="sw-lbl">${appH("m637")}</span></label>`;
+  // 主页跟随卡撤掉后，恢复动作跟着策略行走：卡住的发布仍要有人按重试，冻结的仍要能放行。
+  const fv = S.upd.follow;
+  const retryBtn = fv && (fv.reason === "blocked" || fv.reason === "frozen") ? `<button class="btn cyan sm" data-act="follow-retry">${icon("undo", 14)} ${appH("m1053")}</button>` : "";
+  const freezeBtn = fv && fv.decided && fv.mode !== "pinned" ? (fv.frozen
+    ? `<button class="btn ghost sm" data-act="follow-unfreeze">${icon("play", 14)} ${appH("m1055")}</button>`
+    : `<button class="btn ghost sm" data-act="follow-freeze">${icon("pause", 14)} ${appH("m1054")}</button>`) : "";
   h += `<div class="btn-row">
     <button class="btn cyan sm" data-act="upd-check" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${appH("m640")}</button>
     <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available && !st.manual_from ? appH("m638") + esc(st.latest) : appH("m1045")}</button>
-    <button class="btn ghost sm" data-act="follow-choose">${icon("sliders", 14)} ${appH(S.upd.follow && S.upd.follow.decided ? "m1052" : "m1051")}</button>
+    <button class="btn ghost sm" data-act="follow-choose">${icon("sliders", 14)} ${appH(S.upd.follow && S.upd.follow.decided ? "m1052" : "m1051")}</button>${retryBtn}${freezeBtn}
   </div>`;
   el.innerHTML = h;
 }
@@ -3249,62 +3255,9 @@ function followModeHint(mode) {
   if (mode === "pinned") return appT("m1065");
   return appT("m1063");
 }
-// A countdown that ticks in seconds would invite a race with the upgrade loop; the window
-// is hours wide, so it is read in hours and minutes.
-function followRemaining(readyAt) {
-  const left = Math.max(0, Math.round(Number(readyAt) || 0) - Math.floor(Date.now() / 1000));
-  const mins = Math.ceil(left / 60);
-  if (!mins) return "";
-  const hours = Math.floor(mins / 60);
-  return hours ? appT("m1090", { hours: appN(hours), minutes: appN(mins % 60) }) : appT("m1091", { minutes: appN(mins) });
-}
-// followLine is the sentence the card exists for: what happens next, and why.
-function followLine(v) {
-  if (!v) return "";
-  const server = S.upd.server || {};
-  const ver = v.pending_version || server.latest || "";
-  switch (v.reason) {
-    case "undecided": return appT("m1050");
-    case "off": return appT("m1083");
-    case "pinned": return appT("m1065");
-    case "frozen": return appT("m1088");
-    case "blocked": return ver ? appT("m1081", { version: ver }) : appT("m1073");
-    case "unchecked": return appT("m1084");
-    case "current": return appT("m669", { version: server.current || "" });
-    case "manual": return appT("m1043", { version: v.manual_from || server.manual_from || "" });
-    case "notify": return ver ? appT("m1082", { version: ver }) : appT("m1063");
-    case "soak": return appT("m1080", { time: followRemaining(v.ready_at), version: ver });
-    case "ready": return ver ? appT("m1079", { version: ver }) : appT("m1078");
-    default: return "";
-  }
-}
-function followStripHtml(v) {
-  if (!v) return "";
-  const btn = (act, key, cls, ic) => `<button class="btn ${cls} xs" data-act="${act}">${icon(ic, 12)} ${appH(key)}</button>`;
-  // Recovery is offered where it means something: a stalled release, or a frozen one the
-  // operator wants to run through now.
-  const retry = v.reason === "blocked" || v.reason === "frozen" ? btn("follow-retry", "m1053", "cyan", "undo") : "";
-  const freeze = v.decided && v.mode !== "pinned"
-    ? btn(v.frozen ? "follow-unfreeze" : "follow-freeze", v.frozen ? "m1055" : "m1054", "ghost", v.frozen ? "play" : "pause") : "";
-  return secHead(icon("sliders", 17) + appH("m1049"),
-      followBadge(v) + btn("follow-choose", v.decided ? "m1052" : "m1051", "ghost", "edit")) +
-    `<div class="hint">${esc(followLine(v))}</div>` +
-    `<div class="sub mt8">${esc(v.fleet_active ? appT("m1056") : appT("m1057"))}` +
-    (v.decided && v.source === "config" ? ` · ${esc(appT("m1085"))}` : "") +
-    ` · ${esc(followModeLabel(v.mode))}</div>` +
-    (retry || freeze ? `<div class="btn-row mt12">${retry}${freeze}</div>` : "");
-}
-function paintFollowStrip() {
-  const el = $("#ov-follow"); if (!el) return;
-  const v = S.upd.follow;
-  // The policy is a management setting, and it is unknown until the overview's own read
-  // lands: neither case has anything to show on the home page.
-  if (!v || !canManage()) { el.innerHTML = ""; el.hidden = true; return; }
-  el.hidden = false;
-  el.innerHTML = followStripHtml(v);
-}
 // Asked once per browser, not once per paint: an operator who closes the dialog to look
-// around must not be interrupted again on the next tick, and the card itself keeps asking.
+// around must not be interrupted again on the next tick; the settings upgrade card keeps
+// the choice reachable after that.
 const FOLLOW_ASK_KEY = "zephyr-follow-policy-asked";
 function followAsk() {
   const v = S.upd.follow;
@@ -3345,7 +3298,6 @@ async function followSave() {
     S.upd.follow = v;
     toast(appT("m1086"), "ok");
     closeModal();
-    paintFollowStrip();
     if (typeof paintUpdateServer === "function") paintUpdateServer();
     // The answer decides whether the server is about to reboot, so the status read behind
     // both cards has to be taken again rather than left showing the old mirror.
@@ -3361,7 +3313,6 @@ async function followFreeze(want) {
     S.upd.follow = v;
     toast(want ? appT("m1088") : appT("m1089"), want ? "warn" : "ok");
   } catch (e) { toast(e.message, "err"); }
-  paintFollowStrip();
   if (typeof paintUpdateServer === "function") paintUpdateServer();
 }
 async function followRetry() {
@@ -3371,12 +3322,12 @@ async function followRetry() {
     const r = await api("POST", "/update/follow/retry");
     if (r && r.follow) S.upd.follow = r.follow;
     const n = r && Number(r.retried_nodes) || 0;
-    // A failed attempt is still an answer: the card repaints with the policy and the
-    // server explains what stopped it.
+    // A failed attempt is still an answer: the settings card repaints with the policy and
+    // the server explains what stopped it.
     if (r && r.error) toast(I18n.detail(String(r.error), "app.m628"), "warn");
     else toast(n ? appT("m1087", { count: appN(n) }) : appT("m1086"), "ok");
   } catch (e) { toast(e.message, "err"); }
-  finally { paintFollowStrip(); refreshUpdate().catch(() => {}); }
+  finally { refreshUpdate().catch(() => {}); }
 }
 
 /* 阶段 D2c: shellKeys/refreshKeys moved into the lazy admin bundle, but the node

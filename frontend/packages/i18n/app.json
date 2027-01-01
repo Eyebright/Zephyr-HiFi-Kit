@@ -11279,28 +11279,6 @@
     },
     {
       "indent": "  ",
-      "key": "m1049",
-      "quoted": true,
-      "values": [
-        "自动跟随升级",
-        "自動跟隨升級",
-        "Auto-follow upgrades"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1050",
-      "quoted": true,
-      "values": [
-        "还没有选择升级策略，服务端不会自行重启。",
-        "還沒有選擇升級策略，伺服器不會自行重啟。",
-        "No upgrade policy has been chosen, so the server will not restart on its own."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "m1051",
       "quoted": true,
       "values": [
@@ -11351,28 +11329,6 @@
         "恢复自动升级",
         "恢復自動升級",
         "Resume auto-upgrades"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1056",
-      "quoted": true,
-      "values": [
-        "终端会自动跟随服务端版本。",
-        "終端會自動跟隨伺服器版本。",
-        "Terminals still follow the server's version."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1057",
-      "quoted": true,
-      "values": [
-        "终端升级也已一起暂停。",
-        "終端升級也已一起暫停。",
-        "Terminal upgrades are paused as well."
       ],
       "sep": ","
     },
@@ -11609,83 +11565,6 @@
     },
     {
       "indent": "  ",
-      "key": "m1079",
-      "quoted": true,
-      "values": [
-        "将在终端空闲时自动升级到 v{version}。",
-        "將在終端空閒時自動升級到 v{version}。",
-        "Will upgrade to v{version} once the fleet is idle."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1080",
-      "quoted": true,
-      "values": [
-        "观察期还剩 {time}，之后自动升级到 v{version}。",
-        "觀察期還剩 {time}，之後自動升級到 v{version}。",
-        "v{version} is applied after {time} left in the observation window."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1081",
-      "quoted": true,
-      "values": [
-        "v{version} 自动升级失败，已停手等待处理。",
-        "v{version} 自動升級失敗，已停手等待處理。",
-        "The automatic upgrade to v{version} failed and was halted for you."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1082",
-      "quoted": true,
-      "values": [
-        "发现新版本 v{version}，按当前策略只提示、不自动升级。",
-        "發現新版本 v{version}，依目前原則只提示、不自動升級。",
-        "Release v{version} is available; the policy reports it without applying it."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1083",
-      "quoted": true,
-      "values": [
-        "服务端自升级未启用（例如容器化部署），终端仍会自动收敛。",
-        "伺服器自我更新未啟用（例如容器化部署），終端仍會自動收斂。",
-        "Server self-update is off, for example in a container; terminals still converge on their own."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1084",
-      "quoted": true,
-      "values": [
-        "尚未检查更新源，下一次轮询会给出结果。",
-        "尚未檢查更新源，下一次輪詢會給出結果。",
-        "The release feed has not been polled yet; the next check will report."
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1085",
-      "quoted": true,
-      "values": [
-        "策略来自部署设置",
-        "原則來自部署設定",
-        "Set by the deployment"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
       "key": "m1086",
       "quoted": true,
       "values": [
@@ -11725,28 +11604,6 @@
         "已恢复自动升级",
         "已恢復自動升級",
         "Auto-upgrades resumed"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1090",
-      "quoted": true,
-      "values": [
-        "{hours} 小时 {minutes} 分",
-        "{hours} 小時 {minutes} 分",
-        "{hours} h {minutes} min"
-      ],
-      "sep": ","
-    },
-    {
-      "indent": "  ",
-      "key": "m1091",
-      "quoted": true,
-      "values": [
-        "{minutes} 分钟",
-        "{minutes} 分鐘",
-        "{minutes} min"
       ],
       "sep": ","
     },
