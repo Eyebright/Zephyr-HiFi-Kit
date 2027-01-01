@@ -1926,3 +1926,43 @@ func TestActiveDevicesCarryLiveSessionState(t *testing.T) {
 		t.Fatalf("badge survived the session: %+v", m)
 	}
 }
+
+// A paused session resumes without consulting the library, so it must not queue behind a
+// maintenance write lock (organize / restore / cleanup / mount-delete). The pause twin never
+// took the gate; this pins the asymmetry away for good.
+func TestResumeBypassesLibraryMaintenance(t *testing.T) {
+	h := setup(t)
+	nodeID, secret := h.register(t, "ep-resume-gate", true)
+	trackID, _ := h.addWAVTrack(t, 200000)
+
+	ready := make(chan struct{}, 1)
+	events := make(chan ctrlEvent, 512)
+	go runCtrlEndpoint(t, h.srv.Addr(), nodeID, secret, ready, events)
+	<-ready
+	if _, err := h.srv.StartPlay(context.Background(), nodeID, trackID); err != nil {
+		t.Fatalf("StartPlay: %v", err)
+	}
+	waitEvent(t, events, zat.TypeSetup, 3*time.Second)
+	if err := h.srv.Pause(nodeID); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	waitEvent(t, events, zat.TypePause, 3*time.Second)
+
+	held := make(chan struct{})
+	release := make(chan struct{})
+	go func() { h.srv.WithLibraryMaintenance(func() { close(held); <-release }) }()
+	<-held
+	t.Cleanup(func() { close(release) })
+
+	done := make(chan error, 1)
+	go func() { done <- h.srv.ResumeDevice(nodeID, "") }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("resume under maintenance lock: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("resume queued behind library maintenance")
+	}
+	waitEvent(t, events, zat.TypePlay, 3*time.Second)
+}

@@ -2491,8 +2491,14 @@ func (s *Server) PauseDevice(nodeID, deviceKey string) error {
 func (s *Server) Resume(nodeID string) error { return s.ResumeDevice(nodeID, "") }
 
 func (s *Server) ResumeDevice(nodeID, deviceKey string) error {
-	s.libraryGate.RLock()
-	defer s.libraryGate.RUnlock()
+	// No libraryGate here, unlike the start path: resume drives an already-installed
+	// session — activePlay reads the endpoint map and node registry, control writes a
+	// PLAY frame, and the held decoder keeps pumping the track the SETUP already
+	// validated. None of that touches s.lib, so a resume must never queue behind a
+	// long maintenance write lock (organize / restore / cleanup / mount-delete), which
+	// is what made the resume key lag while its pause twin stayed instant. If the
+	// underlying source vanished during the pause, the pump errors on the next read and
+	// stream() tears the session down as it would for any gone source.
 	e, ps, err := s.activePlay(nodeID, deviceKey)
 	if err != nil {
 		return err
