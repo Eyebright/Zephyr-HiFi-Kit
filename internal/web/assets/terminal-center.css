@@ -1,4 +1,5 @@
-#terminal-center { min-width: 0; }
+/* 两节之间原本零间距，线一上移就贴住了拓扑/列表那排的头：按页面 14px 的块间节奏给终端中心补头距，让线悬在两排中间。 */
+#terminal-center { min-width: 0; margin-top: 14px; }
 /* 分隔线归位到页签行上方：拓扑/列表那排头与 终端/任务记录+高级维护 这排之间断行，行下不再压线（工作区首张卡自带边界）。 */
 .tc-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; border-top: 1px solid var(--soft); padding-top: 10px; }
 .tc-tabs .btn { min-height: 36px; border-radius: 8px; }
