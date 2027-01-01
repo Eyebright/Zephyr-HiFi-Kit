@@ -25,6 +25,7 @@ func (a *API) deviceEvents(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
 	defer control.SetWriteDeadline(time.Time{})
 	last := r.Header.Get("Last-Event-ID")
+	lastPB := ""
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
 	for {
@@ -41,12 +42,37 @@ func (a *API) deviceEvents(w http.ResponseWriter, r *http.Request) {
 		a.play.sweep(a.play.now())
 		a.play.mu.Unlock()
 		revision, changed := a.nodes.Changes()
+		// The playback watch is snapshotted before any write below, so a transport
+		// change that lands while this pass is on the wire is still caught next round.
+		var pbChanged <-chan struct{}
+		var pbRev uint64
+		pb := ""
+		if a.zat != nil {
+			pbRev, pbChanged = a.zat.PlayChanges()
+			pb = strconv.FormatUint(pbRev, 10)
+		}
 		id := a.deviceEpoch + ":" + strconv.FormatUint(revision, 10)
+		// A pass may carry both frames: a transport write can move the inventory revision
+		// too, and swallowing the hint behind the devices event would strand it until the
+		// next wake — the client only re-reads /play on the playback name.
+		wrote := false
 		var err error
 		if id != last {
 			_, err = fmt.Fprintf(w, "id: %s\nevent: devices\ndata: {}\n\n", id)
 			last = id
-		} else {
+			wrote = true
+		}
+		if err == nil && pb != "" && pb != "0" && pb != lastPB {
+			// A transport hint carries no id: it is a nudge to re-read /play, not a
+			// resumable revision, and Last-Event-ID belongs to the device epoch alone.
+			// Rev 0 (nothing has moved since boot) stays silent so a plain reconnect
+			// keeps the unchanged-stream keepalive contract; after the first real
+			// change every new connection opens with one catch-up hint.
+			_, err = fmt.Fprint(w, "event: playback\ndata: {}\n\n")
+			lastPB = pb
+			wrote = true
+		}
+		if err == nil && !wrote {
 			_, err = fmt.Fprint(w, ": keepalive\n\n")
 		}
 		if err != nil || control.Flush() != nil {
@@ -56,6 +82,7 @@ func (a *API) deviceEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-changed:
+		case <-pbChanged:
 		case <-tick.C:
 		}
 	}

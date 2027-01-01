@@ -207,6 +207,14 @@ type Server struct {
 	flights     map[string]*playCall
 	advanceMu   sync.Mutex // guards advancing, one auto-advance per device
 	advancing   map[string]bool
+	// pbMu guards the playback watch (pbRev plus the re-armed pbCh notify channel)
+	// the console's SSE stream rides to learn that transport state, the live
+	// session, the queue or the volume moved, instead of waiting out its status
+	// poll. Leaf lock on purpose — nothing else is taken under it — so bump sites
+	// may call it while holding an endpoint's e.mu.
+	pbMu  sync.Mutex
+	pbRev uint64
+	pbCh  chan struct{}
 	// radio holds the "随意听" sessions, an in-memory mirror of the one server_state row
 	// that records them, plus the per-device top-up single-flight flag.
 	radio radioStore
@@ -1070,6 +1078,9 @@ func (s *Server) unregister(e *endpoint) {
 	e.mu.Unlock()
 	if removed {
 		s.nodes.NotifyChanges()
+		// /play reads connectivity off this map: console readers get nudged the moment the
+		// endpoint is gone instead of staring at a phantom stream for a second.
+		s.notePlayChanged()
 		slog.Info("zat endpoint disconnected", "node", e.nodeID)
 	}
 }
@@ -1560,6 +1571,9 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.volume = 100 // strict sessions force unity gain on the terminal
 	}
 	e.playErr = "" // an earlier tail's failure must not shadow this attempt
+	// Bump even when the superseded session sat in the same state: track, meta
+	// and volume all moved, and the console should read right now.
+	s.notePlayChanged()
 	e.mu.Unlock()
 	e.playMu.Unlock()
 
@@ -1620,6 +1634,8 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 				e.mu.Lock()
 				if e.play == nil {
 					e.playErr = err.Error()
+					// Surface the reason with the next read instead of after up to a second of status polling.
+					s.notePlayChanged()
 				}
 				e.mu.Unlock()
 			}
@@ -1830,6 +1846,7 @@ func (s *Server) startPlayDeviceOnce(ctx context.Context, nodeID, trackID, devic
 		e.volumeStrict = ps.volumeStrict
 		e.dspApplied = !ps.mqa && !dop && swEq
 		e.outputFallback = zat.SetupFallbackDevice(ack.Detail)
+		s.notePlayChanged()
 		s.syncNodePlayingLocked(e)
 		e.mu.Unlock()
 		if hwVolumeMissing {
@@ -2020,6 +2037,7 @@ func (s *Server) stream(e *endpoint, ps *playState, dec decode.Decoder, track li
 		e.dspApplied = false
 		e.outputRate = 0
 		e.outputFallback = ""
+		s.notePlayChanged()
 		s.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -2299,7 +2317,7 @@ func (s *Server) reSetup(e *endpoint, ps *playState, track library.Track, target
 	ps.listening.gate(state == zat.StatePlaying)
 	e.mu.Lock()
 	e.pts = target
-	e.state = state
+	e.setStateLocked(state)
 	e.mu.Unlock()
 	return nil
 }
@@ -2385,6 +2403,7 @@ func (e *endpoint) clearPlay(ps *playState) {
 		e.play = nil
 		delete(e.setupAcks, ps.sessionID)
 		e.outputRate = 0
+		e.srv.notePlayChanged()
 		e.srv.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -2482,9 +2501,50 @@ func (s *Server) PauseDevice(nodeID, deviceKey string) error {
 		return err
 	}
 	e.mu.Lock()
-	e.state = zat.StatePaused
+	e.setStateLocked(zat.StatePaused)
 	e.mu.Unlock()
 	return nil
+}
+
+// notePlayChanged invalidates the current playback watch: readers snapshot it through
+// PlayChanges and their held channel closes once the revision moves. State flips bump
+// themselves through endpoint.setStateLocked; sections that move the status payload
+// without a guaranteed state change (session install, setup ack, queue writes, volume)
+// call this directly. A leaf lock with no side calls, safe to take under e.mu.
+func (s *Server) notePlayChanged() {
+	s.pbMu.Lock()
+	s.pbRev++
+	if s.pbCh != nil {
+		close(s.pbCh)
+	}
+	s.pbCh = make(chan struct{})
+	s.pbMu.Unlock()
+}
+
+// PlayChanges atomically snapshots the playback revision and the next change channel,
+// mirroring node.Service.Changes so the console SSE loop can watch inventories and
+// transport state on one connection.
+func (s *Server) PlayChanges() (uint64, <-chan struct{}) {
+	s.pbMu.Lock()
+	defer s.pbMu.Unlock()
+	if s.pbCh == nil {
+		s.pbCh = make(chan struct{})
+	}
+	return s.pbRev, s.pbCh
+}
+
+// setStateLocked records a transport state and notifies playback watchers only when it
+// actually moved. The change test is the choke point that keeps the event hint honest:
+// the STATUS loop measures the endpoint every ~100ms and the DLNA poller syncs on its
+// own beat, so bumping per report would turn the SSE hint into a heartbeat and leave
+// the console reading on every event plus its fallback poll instead of slower.
+// Callers must hold e.mu.
+func (e *endpoint) setStateLocked(next zat.State) {
+	if e.state == next {
+		return
+	}
+	e.state = next
+	e.srv.notePlayChanged()
 }
 
 // Resume releases the pause gate and continues streaming from the held position.
@@ -2522,7 +2582,7 @@ func (s *Server) ResumeDevice(nodeID, deviceKey string) error {
 	ps.mu.Unlock()
 	ps.listening.gate(true)
 	e.mu.Lock()
-	e.state = zat.StatePlaying
+	e.setStateLocked(zat.StatePlaying)
 	e.mu.Unlock()
 	return nil
 }
@@ -2613,7 +2673,13 @@ func (s *Server) SetVolumeDevice(nodeID, deviceKey string, volume int) error {
 	if !active && deviceKey != "" {
 		return nil
 	}
-	return e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: volume})
+	if err := e.control(zat.TypeVolume, zat.Volume{SessionID: sid, Volume: volume}); err != nil {
+		return err
+	}
+	// The bar mirrors e.volume and the DSP readouts ride the same payload, so the
+	// settled value should read back once the frame is on the wire.
+	s.notePlayChanged()
+	return nil
 }
 
 // softwareDegradeWindow coalesces a volume drag or an EQ slider sweep into one

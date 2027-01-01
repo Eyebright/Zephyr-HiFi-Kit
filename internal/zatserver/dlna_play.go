@@ -517,6 +517,7 @@ func (s *Server) installDLNAPlay(e *endpoint, ps *playState, ds *dlnaSession, pa
 	e.mqa, e.mqaDegraded, e.dop, e.dsdRate, e.bitPerfect, e.dspApplied, e.hwVolume, e.volumeFixed, e.volumeStrict = false, false, false, 0, false, false, false, false, false
 	e.converted = ds.pf.Container != "file"
 	e.outputRate = ds.rate
+	s.notePlayChanged()
 	s.syncNodePlayingLocked(e)
 	e.mu.Unlock()
 	e.playMu.Unlock()
@@ -580,6 +581,7 @@ func (s *Server) monitorDLNA(e *endpoint, ps *playState) {
 	if e.play == ps {
 		e.state = zat.StateStopped
 		e.play = nil
+		s.notePlayChanged()
 		s.syncNodePlayingLocked(e)
 	}
 	e.mu.Unlock()
@@ -745,11 +747,11 @@ func (s *Server) dlnaFollow(e *endpoint, ps *playState) string {
 		e.pts = pos
 		switch {
 		case held || state == "PAUSED_PLAYING":
-			e.state = zat.StatePaused
+			e.setStateLocked(zat.StatePaused)
 		case state == "STOPPED" || state == "NO_MEDIA":
-			e.state = zat.StateStopped
+			e.setStateLocked(zat.StateStopped)
 		default:
-			e.state = zat.StatePlaying
+			e.setStateLocked(zat.StatePlaying)
 		}
 		e.mu.Unlock()
 		if ds.total > 0 && pos >= ds.total {

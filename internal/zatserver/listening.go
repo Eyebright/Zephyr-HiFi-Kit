@@ -61,7 +61,7 @@ func (e *endpoint) acceptStatus(st zat.Status, now time.Time) {
 		if st.OutputRate > 0 {
 			e.outputRate = st.OutputRate
 		}
-		e.state = zat.State(st.State)
+		e.setStateLocked(zat.State(st.State))
 	}
 	// T8: the first STATUS that reports a non-empty terminal buffer closes the
 	// start-of-play timeline. Mark is first-write-wins and Commit idempotent, so
