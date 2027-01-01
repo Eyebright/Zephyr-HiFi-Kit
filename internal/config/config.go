@@ -174,6 +174,14 @@ type Config struct {
 	UpdateMaxAttempts  int
 	UpdateRingPercent  int
 	UpdateStageDir     string
+	// UpdateFollowMode pre-answers the console's one-time upgrade policy question
+	// (auto|notify|pinned) for deployments managed as images rather than by hand.
+	// UpdateAutoApplyExplicit distinguishes an operator who set HIFIHUB_UPDATE_AUTO
+	// from the built-in default, which is what decides whether the question is asked.
+	// UpdateSoakHours is how long a new release waits before auto-follow applies it.
+	UpdateFollowMode        string
+	UpdateAutoApplyExplicit bool
+	UpdateSoakHours         int
 
 	// Signed channel feed. UpdateChannel picks stable|beta|canary from the official
 	// manifest tree; UpdateManifestURL overrides the whole document address, which is
@@ -353,6 +361,9 @@ func Load() Config {
 	c.UpdateMaxAttempts = envInt("HIFIHUB_UPDATE_MAX_ATTEMPTS", 3)
 	c.UpdateRingPercent = envInt("HIFIHUB_UPDATE_RING_PERCENT", 20)
 	c.UpdateStageDir = env("HIFIHUB_UPDATE_STAGE_DIR", c.DataDir+"/update")
+	c.UpdateFollowMode = strings.ToLower(strings.TrimSpace(env("HIFIHUB_UPDATE_MODE", "")))
+	c.UpdateAutoApplyExplicit = envSet("HIFIHUB_UPDATE_AUTO")
+	c.UpdateSoakHours = envInt("HIFIHUB_UPDATE_SOAK_HOURS", 24)
 	c.DiscoveryEnabled = envBool("HIFIHUB_DISCOVERY", true)
 	c.MDNSEnabled = envBool("HIFIHUB_MDNS", true)
 	c.MDNSHostname = cleanHostName(env("HIFIHUB_MDNS_HOSTNAME", systemHostName()))
@@ -440,6 +451,11 @@ func env(key, def string) string {
 	}
 	return def
 }
+
+// envSet reports whether a variable was actually provided. The upgrade policy uses
+// it to tell an operator's explicit switch apart from a built-in default: only a
+// stated answer settles the question the console otherwise asks once.
+func envSet(key string) bool { return strings.TrimSpace(os.Getenv(key)) != "" }
 
 func envBool(key string, def bool) bool {
 	if v := os.Getenv(key); v != "" {

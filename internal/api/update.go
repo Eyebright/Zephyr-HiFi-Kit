@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"hifihub/server/internal/catalog"
 	"hifihub/server/internal/domain"
@@ -11,6 +12,9 @@ import (
 
 // updateStatus reports the server self-update state and the fleet policy. The
 // console polls this alongside /update/fleet to render the convergence panel.
+// The follow block is the resolved upgrade policy — what the administrator chose,
+// what the update loop is therefore allowed to do, and how long a new release is
+// still inside its waiting room.
 func (a *API) updateStatus(w http.ResponseWriter, _ *http.Request) {
 	if a.upd == nil {
 		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
@@ -22,7 +26,76 @@ func (a *API) updateStatus(w http.ResponseWriter, _ *http.Request) {
 		// The release source: which channel document the instance reads, whether it
 		// verified against the built-in publication key, and when that last happened.
 		"manifest": a.upd.ManifestStatus(),
+		"follow": a.upd.Follow(),
 	})
+}
+
+// updateFollowSet records the one-time policy choice: auto-follow the feed, be
+// told and wait, or stay on this version. Soaking hours are optional so the
+// console can change the mode without silently resetting the window.
+func (a *API) updateFollowSet(w http.ResponseWriter, r *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	var body struct {
+		Mode      string `json:"mode"`
+		SoakHours *int   `json:"soak_hours"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
+		return
+	}
+	v, err := a.upd.SetFollow(strings.TrimSpace(body.Mode), body.SoakHours)
+	if err != nil {
+		writeServiceError(w, http.StatusBadRequest, err, "update_follow_invalid")
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// updateFollowFreeze parks or resumes the automatic half of the policy. The choice
+// itself is kept, so resuming needs no reconfiguration.
+func (a *API) updateFollowFreeze(w http.ResponseWriter, r *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	var body struct {
+		Frozen bool `json:"frozen"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "bad_json", "请求体不是合法 JSON")
+		return
+	}
+	writeJSON(w, http.StatusOK, a.upd.SetFollowFrozen(body.Frozen))
+}
+
+// updateFollowRetry is the overview's one click after a stalled upgrade: it clears
+// the release the unattended apply gave up on, returns the terminals that hit their
+// attempt ceiling to the queue, and runs the pass the policy would have run.
+func (a *API) updateFollowRetry(w http.ResponseWriter, r *http.Request) {
+	if a.upd == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "update_unavailable", "更新服务未启用")
+		return
+	}
+	v, retried, err := a.upd.RetryFollow(r.Context())
+	// A failed attempt is still an answer: the card has to show what the policy now is
+	// and how many terminals went back to the queue, so the outcome rides along as a
+	// field rather than replacing the body.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"follow":        v,
+		"retried_nodes": retried,
+		"error":         errorText(err),
+	})
+}
+
+// errorText renders a nil error as the empty string so JSON callers get a stable field.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // updateCheck polls the release feed now. The returned state encodes the outcome

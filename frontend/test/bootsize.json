@@ -1,9 +1,9 @@
 {
-  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 settings-rework merge: deep-link migration in experience.js and the message-center cleanup keys in i18n-settings.js are legitimate growth, measured identical on CI and local Node (299609->299654B; every other eager asset stays under its older cap).",
-  "totalGz": 299654,
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 auto-follow landing: the upgrade-policy card in app.js and its 44 app-dict keys are legitimate growth (/app.js +3056B, /api.js +16B endpoint table, locale chunks +~700B), measured on local Node 26.",
+  "totalGz": 303496,
   "assets": {
-    "/api.js": 4828,
-    "/app.js": 114017,
+    "/api.js": 4844,
+    "/app.js": 117073,
     "/controller.css": 1479,
     "/dist/islands.css": 97,
     "/dist/islands.js": 25761,
@@ -25,8 +25,8 @@
     "/theme.js": 1733
   },
   "localeChunks": {
-    "/i18n/zh-CN.js": 39782,
-    "/i18n/zh-TW.js": 40208,
-    "/i18n/en.js": 38310
+    "/i18n/zh-CN.js": 40453,
+    "/i18n/zh-TW.js": 40902,
+    "/i18n/en.js": 39003
   }
 }

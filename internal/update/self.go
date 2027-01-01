@@ -186,6 +186,8 @@ func (s *Service) applyBundle(ctx context.Context, ver string, rel Release) (dom
 	s.state.StagedAt = time.Now().Unix()
 	s.state.RestartReq = true
 	s.state.LastError = ""
+	// The release landed, so any earlier stall on it is history.
+	s.state.AutoFailedVersion = ""
 	if s.opt.Restart != nil {
 		s.state.State = "restarting"
 		s.state.Detail = "已置换二进制并刷新终端分发包，正在重启服务"

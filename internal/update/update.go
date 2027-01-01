@@ -70,6 +70,18 @@ type Options struct {
 	// HandoffWait bounds how long Apply waits for the helper to take the staged
 	// bundle before reporting the request as pending.
 	HandoffWait time.Duration
+
+	// FollowMode pre-answers the one-time policy question for deployments that want a
+	// stated policy without a console visit. Empty means "derive it from AutoApply".
+	FollowMode string
+	// AutoApplyExplicit records that HIFIHUB_UPDATE_AUTO was actually set rather than
+	// left at its default, which is what tells an undecided first run apart from an
+	// operator who asked for unattended upgrades.
+	AutoApplyExplicit bool
+	// FollowSoakHours is how long a new release waits before auto-follow applies it.
+	// Left at zero by callers that build Options by hand, which keeps an unattended
+	// upgrade immediate; the shipped configuration passes the product default.
+	FollowSoakHours int
 }
 
 func (o *Options) defaults() {
@@ -129,6 +141,9 @@ type Service struct {
 	mu     sync.Mutex
 	state  domain.ServerUpdateState
 	policy domain.FleetUpdatePolicy
+	// follow is the administrator's one-time answer about unattended upgrades; see
+	// follow.go. state.AutoApply mirrors it so the older status readers agree.
+	follow domain.UpdateFollow
 	ring   int
 	rel    Release
 
@@ -147,6 +162,7 @@ func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, 
 	}
 	sv.state = domain.ServerUpdateState{Current: opt.Current, State: "idle", AutoApply: opt.AutoApply, FeedURL: opt.FeedURL}
 	sv.policy = domain.FleetUpdatePolicy{Enabled: opt.FleetEnabled, MaxParallel: opt.MaxParallel, MaxAttempts: opt.MaxAttempts, RingPercent: opt.RingPercent}
+	restored := false
 	if raw, ok := sv.readKV("update.server"); ok {
 		var st domain.ServerUpdateState
 		store.FromJSON(raw, &st)
@@ -162,6 +178,7 @@ func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, 
 			st.Current = opt.Current
 			st.FeedURL = opt.FeedURL
 			sv.state = st
+			restored = true
 		}
 	}
 	if raw, ok := sv.readKV("update.policy"); ok {
@@ -174,6 +191,10 @@ func New(s *store.Store, n *node.Service, c *commands.Service, t *task.Service, 
 	if raw, ok := sv.readKV("update.ring"); ok {
 		fmt.Sscanf(raw, "%d", &sv.ring)
 	}
+	// The policy is read last so it can look at the restored state, and the legacy
+	// auto-apply flag is then mirrored from it: one answer, two readers.
+	sv.follow = sv.loadFollow(restored)
+	sv.syncAutoApplyLocked()
 	return sv
 }
 
@@ -295,13 +316,37 @@ func (s *Service) channelAndroid() (TerminalRelease, bool) {
 	return s.plan.AndroidRelease(s.opt.Current)
 }
 
-// SetAutoApply toggles unattended self-upgrade.
+// SetAutoApply is the legacy half of the policy question. Turning unattended
+// self-upgrade on selects auto-follow and turning it off leaves the instance
+// notify-only; both answers land on the policy record so the old switch and the
+// new card can never disagree about what the instance will do.
 func (s *Service) SetAutoApply(v bool) domain.ServerUpdateState {
+	mode := domain.FollowNotify
+	if v {
+		mode = domain.FollowAuto
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.state.AutoApply = v
+	if s.follow.Mode != mode || !s.follow.Decided || s.follow.Frozen {
+		s.follow.Mode = mode
+		s.follow.Decided = true
+		s.follow.Source = "admin"
+		s.follow.DecidedAt = time.Now().Unix()
+		s.follow.Frozen = false
+		// Re-asking by hand clears a stall the operator has now overruled.
+		s.state.AutoFailedVersion = ""
+		s.persistFollow()
+	}
+	s.syncAutoApplyLocked()
 	s.persistState()
 	return s.state
+}
+
+// syncAutoApplyLocked mirrors the policy onto the flag older readers use: it is
+// true only while an unattended apply would actually be allowed to run.
+func (s *Service) syncAutoApplyLocked() {
+	s.state.AutoApply = s.follow.Decided && !s.follow.Frozen &&
+		s.follow.Mode == domain.FollowAuto && s.opt.SelfEnabled
 }
 
 // Policy returns the fleet convergence policy.
@@ -384,34 +429,66 @@ func (s *Service) Check(ctx context.Context) (domain.ServerUpdateState, error) {
 	switch {
 	case s.state.ManualFrom != "":
 		s.state.Detail = fmt.Sprintf("新版本 %s 需从 %s 及以上手动升级（当前 %s）", rel.Version(), s.state.ManualFrom, s.opt.Current)
+		// A release behind a floor is never applied unattended, so it gets no
+		// waiting room: the soak window stays closed until the manual path ran.
+		s.state.PendingVersion = ""
+		s.state.PendingSince = 0
 	case s.state.Available:
 		s.state.Detail = fmt.Sprintf("发现新版本 %s（当前 %s）", rel.Version(), s.opt.Current)
+		// The waiting room opens the first time this release is seen rather than on
+		// every poll, so the soak window measures how long the version has been out.
+		if s.state.PendingVersion != rel.Version() {
+			s.state.PendingVersion = rel.Version()
+			s.state.PendingSince = s.state.CheckedAt
+		}
 	default:
 		s.state.Detail = "已是最新版本"
+		s.state.PendingVersion = ""
+		s.state.PendingSince = 0
+		// Nothing is held back, so there is nothing left to be stalled on.
+		s.state.AutoFailedVersion = ""
 	}
 	s.persistState()
 	return s.state, nil
 }
 
-// Tick is one polling iteration: self-check (+optional auto-apply) and fleet
-// convergence. It is safe to call concurrently; the mutex serialises state.
+// Tick is one polling iteration: the self-check and fleet convergence the chosen
+// policy allows. It is safe to call concurrently; the mutex serialises state.
 func (s *Service) Tick(ctx context.Context) {
 	s.mu.Lock()
-	selfOn, auto := s.opt.SelfEnabled, s.state.AutoApply
+	selfOn := s.opt.SelfEnabled
+	v := s.followLocked(time.Now().Unix())
 	s.mu.Unlock()
-	if selfOn {
+	// A pinned instance stops asking: no feed traffic, no notifications, and the
+	// console keeps showing what was last seen until an operator checks by hand.
+	if selfOn && v.Mode != domain.FollowPinned {
 		st, err := s.Check(ctx)
-		// A release that names a floor version is never jumped to unattended.
-		if err == nil && auto && st.Available && st.ManualFrom == "" {
-			_, _ = s.Apply(ctx)
+		// Recomputed after the check because that is what opens or closes the soak
+		// window, and a play gate is a wait rather than a failure. A release that
+		// names a floor version is never jumped to unattended.
+		if err == nil && st.Available && st.ManualFrom == "" && s.autoApplyNow() {
+			if _, e := s.Apply(ctx); e != nil && !errors.Is(e, ErrBusy) {
+				s.noteAutoFailure(st.Latest)
+			}
 		}
 	}
-	s.mu.Lock()
-	fleetOn := s.policy.Enabled
-	s.mu.Unlock()
-	if fleetOn {
+	if s.fleetActiveNow() {
 		s.fleetTick(ctx, false, false)
 	}
+}
+
+// autoApplyNow resolves the self-update half of the policy at this instant.
+func (s *Service) autoApplyNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.followLocked(time.Now().Unix()).Active
+}
+
+// fleetActiveNow resolves the terminal-convergence half.
+func (s *Service) fleetActiveNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.followLocked(time.Now().Unix()).FleetActive
 }
 
 // busy reports whether the play gate or in-flight jobs block a self-upgrade.

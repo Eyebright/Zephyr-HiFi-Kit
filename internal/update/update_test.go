@@ -604,7 +604,10 @@ func TestTickAutoApply(t *testing.T) {
 	_ = os.WriteFile(exe, []byte("OLD"), 0o755)
 	restarted := false
 	opt := Options{Current: "0.3.0", FeedURL: srv.URL + "/feed", SelfEnabled: true, AutoApply: true,
-		GOARCH: arch, DistDir: filepath.Join(tmp, "dist"), StageDir: filepath.Join(tmp, "stage"),
+		// The deployment stated the switch, which counts as the policy answer: an
+		// instance nobody asked about still upgrades unattended.
+		AutoApplyExplicit: true,
+		GOARCH:            arch, DistDir: filepath.Join(tmp, "dist"), StageDir: filepath.Join(tmp, "stage"),
 		Executable: exe, Restart: func() error { restarted = true; return nil }}
 	h := newHarness(t, NewFeed(opt.FeedURL), opt)
 	h.sv.Tick(context.Background())

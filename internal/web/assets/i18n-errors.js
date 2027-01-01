@@ -257,6 +257,7 @@ I18n.register("errors", {
   update_apply_failed: ["无法应用服务端更新，请查看诊断信息。", "無法套用伺服器更新，請查看診斷資訊。", "Unable to apply the server update. See the diagnostic information."],
   update_apply_in_flight: ["服务端升级正在进行中，请等待本轮完成。", "伺服器升級正在進行中，請等待本輪完成。", "A server upgrade is already running. Wait for it to finish."],
   update_policy_invalid: ["无法保存更新策略，请检查策略配置。", "無法儲存更新原則，請檢查原則設定。", "Unable to save the update policy. Check its configuration."],
+  update_follow_invalid: ["无法保存跟随策略，请选择自动跟随、仅提示或固定版本，观察期需在 0 到 168 小时之间。", "無法儲存跟隨原則，請選擇自動跟隨、僅提示或固定版本，觀察期須介於 0 至 168 小時。", "Unable to save the follow policy. Choose auto-follow, notify only, or pinned, and keep the soak window between 0 and 168 hours."],
   registration_token_not_found: ["注册令牌不存在。", "註冊權杖不存在。", "The registration token was not found."],
   node_update_failed: ["无法更新终端，请检查设置和诊断信息。", "無法更新終端，請檢查設定與診斷資訊。", "Unable to update the endpoint. Check the settings and diagnostics."],
   node_upgrade_failed: ["无法下发终端升级，请检查终端状态与安装包。", "無法下發終端升級，請檢查終端狀態與安裝套件。", "Unable to start the terminal upgrade. Check the endpoint state and packages."],

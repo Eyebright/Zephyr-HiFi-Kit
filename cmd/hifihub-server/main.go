@@ -278,6 +278,12 @@ func main() {
 		GOOS:         runtime.GOOS,
 		GOARCH:       runtime.GOARCH,
 		Restart:      restart,
+		// The policy question the console asks once. HIFIHUB_UPDATE_MODE answers it for
+		// fleet-managed instances; otherwise an explicitly set HIFIHUB_UPDATE_AUTO counts
+		// as the answer and a silent one leaves the choice pending.
+		FollowMode:        cfg.UpdateFollowMode,
+		AutoApplyExplicit: cfg.UpdateAutoApplyExplicit,
+		FollowSoakHours:   cfg.UpdateSoakHours,
 	})
 	alts.SetUpdateService(upd)
 

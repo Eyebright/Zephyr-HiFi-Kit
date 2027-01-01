@@ -192,6 +192,9 @@
     "POST /update/check\n" +
     "POST /update/apply\n" +
     "POST /update/auto\n" +
+    "POST /update/follow\n" +
+    "POST /update/follow/freeze\n" +
+    "POST /update/follow/retry\n" +
     "GET /update/fleet\n" +
     "POST /update/fleet/policy\n" +
     "POST /update/fleet/converge\n" +

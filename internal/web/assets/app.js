@@ -768,7 +768,7 @@ const S = {
   mounts: [], tracks: [], tracksError: false, playlistsError: false, libMount: "", play: {},
   aptApps: [], aptSources: [],
   libTab: "albums", playlists: [], sysOpen: false,
-  upd: { server: null, policy: null, fleet: null, manifest: null, disabled: false, busy: false }
+  upd: { server: null, policy: null, fleet: null, manifest: null, follow: null, disabled: false, busy: false }
 };
 const NAV = [
   { id: "overview", get name() { return appT("m065"); }, icon: "home" },
@@ -1118,7 +1118,8 @@ function shellOverview() {
     </div>
     <section class="card mt16" id="ov-favorites" aria-label="${appH("m083")}"></section>
     <section class="card mt16 ov-shortcuts" id="ov-playlists"></section>
-    <section class="card mt16 ov-system" id="ov-sys"></section>`;
+    <section class="card mt16 ov-system" id="ov-sys"></section>
+    <section class="card mt16 ov-system" id="ov-follow" hidden></section>`;
 }
 async function refreshOverview() {
   if (S.view !== "overview" || OV.busy) return;
@@ -1130,11 +1131,14 @@ async function refreshOverview() {
   try {
     // Home must not drag the whole catalog on screen: new-albums and stats are
     // precomputed server-side, /tracks loads only when a view needs it.
-    const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts] = await Promise.all([
+    const [nodes, newAlbums, stats, playlists, metrics, jobs, alerts, upd] = await Promise.all([
       readNodes().catch(() => null), api("GET", "/library/new-albums").catch(() => null),
       api("GET", "/library/stats").catch(() => null),
       api("GET", "/playlists").catch(() => null), rootJson("/metrics/server").catch(() => null),
-      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null)
+      api("GET", "/jobs").catch(() => null), canManage() ? api("GET", "/alerts").catch(() => null) : Promise.resolve(null),
+      // The upgrade policy is a management read, and the overview is where it is acted on:
+      // /update/status already carries the resolved card, so this adds no second request.
+      canManage() ? api("GET", "/update/status").catch(() => null) : Promise.resolve(null)
     ]);
     OV.newAlbumsError = !newAlbums || !Array.isArray(newAlbums.items);
     OV.lib = stats && typeof stats === "object" ? stats : null;
@@ -1152,10 +1156,12 @@ async function refreshOverview() {
       if (typeof refreshSidebarPlaylists === "function") refreshSidebarPlaylists();
     }
     S.metrics = metrics;
+    S.upd.follow = upd && upd.follow ? upd.follow : null;
     if (Array.isArray(jobs)) S.jobs = jobs;
     if (Array.isArray(alerts) && alertSeq === alertsSeq) S.alerts = alerts;
     OV.loaded = true;
     paintBell(); paintOverview();
+    paintFollowStrip(); followAsk();
     if (typeof refreshFavoritePreview === "function") refreshFavoritePreview();
     // OS update state is a management read: asking for it from a play session would
     // only add a denial to the operation log on every overview refresh. Power verbs
@@ -2852,6 +2858,9 @@ async function refreshUpdate() {
       S.upd.disabled = false;
       S.upd.server = status.server;
       S.upd.manifest = status.manifest || null;
+      // One read answers both cards: /update/status carries the resolved policy, so the
+      // settings pane never shows a checkbox that disagrees with the overview.
+      if (status.follow) S.upd.follow = status.follow;
       if (scope === "server") root.style.display = "";
       if (scope === "server") {
         if (!$("#upd-server", root) || $("#upd-policy, #upd-fleet", root)) root.innerHTML = `<div id="upd-server"></div>`;
@@ -2910,11 +2919,16 @@ function paintUpdateServer() {
     (mf && Array.isArray(mf.key_ids) && mf.key_ids.length ? kvRow(appT("m1040"), `<span class="mono txt-faint">${esc(mf.key_ids.join("、"))}</span>`) : "") +
     kvRow(appT("m635"), st.checked_at ? ago(st.checked_at) : appH("m272")) +
     (st.staged_at ? kvRow(appT("m636"), fmtTime(st.staged_at)) : "") +
+    // The policy row states the same answer the overview card does; the switch below is the
+    // legacy half of it and stays in sync because the server derives it from the policy.
+    (S.upd.follow ? kvRow(appT("m1058"), `${esc(followModeLabel(S.upd.follow.mode))} ${followBadge(S.upd.follow)}` +
+      (S.upd.follow.soak_hours ? ` <span class="hint">${esc(appT("m1051", { count: appN(S.upd.follow.soak_hours) }))}</span>` : "")) : "") +
     `</div>`;
   h += `<label class="switch mb12"><input type="checkbox" id="upd-auto" data-change="upd-auto" ${st.auto_apply ? "checked" : ""} ${busy ? "disabled" : ""}><span class="track"></span><span class="sw-lbl">${appH("m637")}</span></label>`;
   h += `<div class="btn-row">
     <button class="btn cyan sm" data-act="upd-check" ${busy ? "disabled" : ""}>${icon("refresh", 14)} ${appH("m640")}</button>
     <button class="btn primary sm" data-act="upd-apply" ${canApply ? "" : "disabled"}>${icon("arrowUp", 14)} ${st.available && !st.manual_from ? appH("m638") + esc(st.latest) : appH("m1045")}</button>
+    <button class="btn ghost sm" data-act="follow-choose">${icon("sliders", 14)} ${appH(S.upd.follow && S.upd.follow.decided ? "m1052" : "m1051")}</button>
   </div>`;
   el.innerHTML = h;
 }
@@ -3074,6 +3088,170 @@ async function updRetry(id) {
     toast(appT("m681"), "ok");
     await refreshUpdateLive();
   } catch (e) { toast(e.message, "err"); }
+}
+/* ---- the one-time upgrade policy ----
+   The card answers one question in plain words: what is this instance allowed to do on
+   its own? The server resolves the answer into a machine-readable reason token rather
+   than a sentence, so the copy below stays translatable and never echoes server-side
+   Chinese into a second language. */
+const FOLLOW_REASON = {
+  get off() { return [appT("m1077"), "muted"]; },
+  get undecided() { return [appT("m1071"), "gold"]; },
+  get pinned() { return [appT("m1075"), "muted"]; },
+  get frozen() { return [appT("m1074"), "warn"]; },
+  get blocked() { return [appT("m1073"), "err"]; },
+  get unchecked() { return [appT("m1076"), "muted"]; },
+  get current() { return [appT("m1092"), "ok"]; },
+  get notify() { return [appT("m619"), "info"]; },
+  get soak() { return [appT("m1072"), "info"]; },
+  get ready() { return [appT("m1078"), "ok"]; },
+  // 地板版本让路态复用签名链已有的两枚词条（需手动升级/低于基线）。
+  get manual() { return [appT("m1045"), "warn"]; }
+};
+const FOLLOW_MODE = {
+  get auto() { return appT("m1060"); }, get notify() { return appT("m1062"); }, get pinned() { return appT("m1064"); }
+};
+// The waiting room is the product's promise: a release is watched before it is applied.
+// Hours are the unit an operator reasons in, so the choices stay coarse on purpose.
+const FOLLOW_SOAKS = [0, 6, 12, 24, 48, 72, 168];
+function followBadge(v) {
+  const x = FOLLOW_REASON[v && v.reason];
+  return badge(x ? x[0] : String((v && v.reason) || appT("m1071")), x ? x[1] : "muted");
+}
+function followModeLabel(mode) { return FOLLOW_MODE[mode] || mode || "—"; }
+function followModeHint(mode) {
+  if (mode === "auto") return appT("m1061");
+  if (mode === "pinned") return appT("m1065");
+  return appT("m1063");
+}
+// A countdown that ticks in seconds would invite a race with the upgrade loop; the window
+// is hours wide, so it is read in hours and minutes.
+function followRemaining(readyAt) {
+  const left = Math.max(0, Math.round(Number(readyAt) || 0) - Math.floor(Date.now() / 1000));
+  const mins = Math.ceil(left / 60);
+  if (!mins) return "";
+  const hours = Math.floor(mins / 60);
+  return hours ? appT("m1090", { hours: appN(hours), minutes: appN(mins % 60) }) : appT("m1091", { minutes: appN(mins) });
+}
+// followLine is the sentence the card exists for: what happens next, and why.
+function followLine(v) {
+  if (!v) return "";
+  const server = S.upd.server || {};
+  const ver = v.pending_version || server.latest || "";
+  switch (v.reason) {
+    case "undecided": return appT("m1050");
+    case "off": return appT("m1083");
+    case "pinned": return appT("m1065");
+    case "frozen": return appT("m1088");
+    case "blocked": return ver ? appT("m1081", { version: ver }) : appT("m1073");
+    case "unchecked": return appT("m1084");
+    case "current": return appT("m669", { version: server.current || "" });
+    case "manual": return appT("m1043", { version: v.manual_from || server.manual_from || "" });
+    case "notify": return ver ? appT("m1082", { version: ver }) : appT("m1063");
+    case "soak": return appT("m1080", { time: followRemaining(v.ready_at), version: ver });
+    case "ready": return ver ? appT("m1079", { version: ver }) : appT("m1078");
+    default: return "";
+  }
+}
+function followStripHtml(v) {
+  if (!v) return "";
+  const btn = (act, key, cls, ic) => `<button class="btn ${cls} xs" data-act="${act}">${icon(ic, 12)} ${appH(key)}</button>`;
+  // Recovery is offered where it means something: a stalled release, or a frozen one the
+  // operator wants to run through now.
+  const retry = v.reason === "blocked" || v.reason === "frozen" ? btn("follow-retry", "m1053", "cyan", "undo") : "";
+  const freeze = v.decided && v.mode !== "pinned"
+    ? btn(v.frozen ? "follow-unfreeze" : "follow-freeze", v.frozen ? "m1055" : "m1054", "ghost", v.frozen ? "play" : "pause") : "";
+  return secHead(icon("sliders", 17) + appH("m1049"),
+      followBadge(v) + btn("follow-choose", v.decided ? "m1052" : "m1051", "ghost", "edit")) +
+    `<div class="hint">${esc(followLine(v))}</div>` +
+    `<div class="sub mt8">${esc(v.fleet_active ? appT("m1056") : appT("m1057"))}` +
+    (v.decided && v.source === "config" ? ` · ${esc(appT("m1085"))}` : "") +
+    ` · ${esc(followModeLabel(v.mode))}</div>` +
+    (retry || freeze ? `<div class="btn-row mt12">${retry}${freeze}</div>` : "");
+}
+function paintFollowStrip() {
+  const el = $("#ov-follow"); if (!el) return;
+  const v = S.upd.follow;
+  // The policy is a management setting, and it is unknown until the overview's own read
+  // lands: neither case has anything to show on the home page.
+  if (!v || !canManage()) { el.innerHTML = ""; el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = followStripHtml(v);
+}
+// Asked once per browser, not once per paint: an operator who closes the dialog to look
+// around must not be interrupted again on the next tick, and the card itself keeps asking.
+const FOLLOW_ASK_KEY = "zephyr-follow-policy-asked";
+function followAsk() {
+  const v = S.upd.follow;
+  if (!v || v.decided || !v.enabled) return;
+  if (typeof localStorage === "undefined") return;
+  try { if (localStorage.getItem(FOLLOW_ASK_KEY)) return; localStorage.setItem(FOLLOW_ASK_KEY, "1"); } catch (e) { return; }
+  openFollowPolicy();
+}
+function followPolicyModalHtml(v) {
+  const mode = (v && v.mode) || "notify";
+  const soak = v && Number.isFinite(v.soak_hours) ? v.soak_hours : 24;
+  const opt = (val, lbl) => `<option value="${val}" ${soak === val ? "selected" : ""}>${esc(lbl)}</option>`;
+  const pick = (val, lbl) => `<option value="${val}" ${mode === val ? "selected" : ""}>${esc(lbl)}</option>`;
+  return `<div class="field"><label>${appH("m1058")}</label>
+      <select id="follow-mode" class="inp" data-change="follow-mode">${pick("auto", appT("m1060"))}${pick("notify", appT("m1062"))}${pick("pinned", appT("m1064"))}</select>
+      <div class="f-hint" id="follow-desc">${esc(followModeHint(mode))}</div>
+    </div>
+    <div class="field mt12"><label>${appH("m1066")}</label>
+      <select id="follow-soak" class="inp">${FOLLOW_SOAKS.map(h => opt(h, h ? appT("m1069", { count: appN(h) }) : appT("m1068"))).join("")}</select>
+      <div class="f-hint">${appH("m1067")}</div>
+    </div>
+    <div class="banner info mt12">${icon("shield", 15)}<span>${appH("m1059")}</span></div>`;
+}
+function openFollowPolicy() {
+  openModal(icon("sliders", 16) + " " + appH("m1058"), followPolicyModalHtml(S.upd.follow),
+    `<div class="btn-row"><button class="btn ghost sm" data-act="modal-close">${appH("m063")}</button><div class="spacer"></div><button class="btn primary sm" data-act="follow-save">${appH("m1070")}</button></div>`,
+    { narrow: true });
+}
+function followModeChanged(el) {
+  const d = $("#follow-desc"); if (d) d.textContent = followModeHint(el.value);
+}
+async function followSave() {
+  const body = { mode: val("follow-mode") || "notify", soak_hours: Number(val("follow-soak")) };
+  const btn = $('[data-act="follow-save"]');
+  if (btn) btn.disabled = true;
+  try {
+    const v = await api("POST", "/update/follow", body);
+    S.upd.follow = v;
+    toast(appT("m1086"), "ok");
+    closeModal();
+    paintFollowStrip();
+    if (typeof paintUpdateServer === "function") paintUpdateServer();
+    // The answer decides whether the server is about to reboot, so the status read behind
+    // both cards has to be taken again rather than left showing the old mirror.
+    refreshUpdate().catch(() => {});
+  } catch (e) {
+    toast(e.message, "err");
+    if (btn) btn.disabled = false;
+  }
+}
+async function followFreeze(want) {
+  try {
+    const v = await api("POST", "/update/follow/freeze", { frozen: want });
+    S.upd.follow = v;
+    toast(want ? appT("m1088") : appT("m1089"), want ? "warn" : "ok");
+  } catch (e) { toast(e.message, "err"); }
+  paintFollowStrip();
+  if (typeof paintUpdateServer === "function") paintUpdateServer();
+}
+async function followRetry() {
+  const btn = $('[data-act="follow-retry"]');
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spin">${icon("undo", 12)}</span> ${appH("m1053")}`; }
+  try {
+    const r = await api("POST", "/update/follow/retry");
+    if (r && r.follow) S.upd.follow = r.follow;
+    const n = r && Number(r.retried_nodes) || 0;
+    // A failed attempt is still an answer: the card repaints with the policy and the
+    // server explains what stopped it.
+    if (r && r.error) toast(I18n.detail(String(r.error), "app.m628"), "warn");
+    else toast(n ? appT("m1087", { count: appN(n) }) : appT("m1086"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { paintFollowStrip(); refreshUpdate().catch(() => {}); }
 }
 
 /* 阶段 D2c: shellKeys/refreshKeys moved into the lazy admin bundle, but the node
@@ -5248,6 +5426,11 @@ Object.assign(ACT, {
   "upd-apply": () => updApply(),
   "upd-converge": () => updConverge(),
   "upd-retry": ds => updRetry(ds.id),
+  "follow-choose": () => openFollowPolicy(),
+  "follow-save": () => followSave(),
+  "follow-freeze": () => followFreeze(true),
+  "follow-unfreeze": () => followFreeze(false),
+  "follow-retry": () => followRetry(),
   "lic-open": () => openLicenseActivate(),
   "lic-submit": () => licSubmit(),
   "lic-receipt": () => download("/license/receipt", "license-receipt.txt"),
@@ -5464,6 +5647,7 @@ const CHG = {
   "ver-lc": (el, ds) => verLifecycle(ds, el.value),
   "app-origin": (el, ds) => setAppOrigin(ds.id, el.value),
   "upd-auto": el => updAuto(el),
+  "follow-mode": el => followModeChanged(el),
   "upd-policy": () => updPolicySave(),
   "lic-pfile": el => fileToText(el, txt => { const t = $("#lic-payload"); if (t) t.value = txt; }),
   "lic-sfile": el => fileToText(el, txt => { const t = $("#lic-sig"); if (t) t.value = txt; }),
