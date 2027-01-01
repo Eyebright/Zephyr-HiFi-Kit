@@ -1,6 +1,6 @@
 {
-  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 merge of feat/p0-island-gates into main after the maintenance-cleanup release line: islands split pulled the shell down, the cleanup round pushed eager api/admin assets up; net 297641->299609B.",
-  "totalGz": 299609,
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 settings-rework merge: deep-link migration in experience.js and the message-center cleanup keys in i18n-settings.js are legitimate growth, measured identical on CI and local Node (299609->299654B; every other eager asset stays under its older cap).",
+  "totalGz": 299654,
   "assets": {
     "/api.js": 4828,
     "/app.js": 114017,
@@ -8,9 +8,9 @@
     "/dist/islands.css": 97,
     "/dist/islands.js": 25761,
     "/experience.css": 2437,
-    "/experience.js": 18018,
+    "/experience.js": 18097,
     "/favorites.css": 817,
-    "/i18n-settings.js": 15536,
+    "/i18n-settings.js": 15578,
     "/i18n.js": 4399,
     "/index.html": 6207,
     "/library-browser.css": 4056,
