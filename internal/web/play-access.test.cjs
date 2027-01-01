@@ -593,6 +593,8 @@ test("row actions line up in one rail and the card keeps its block gap", () => {
   // 页签行的分隔线归位到按钮排上方：行下再压一条会把 高级维护 这排夹在两条线中间。
   assert.match(tcCss, /\.tc-tabs \{[^}]*border-top: 1px solid var\(--soft\)/, "the tab row keeps its separator above the buttons");
   assert.doesNotMatch(tcCss, /\.tc-tabs \{[^}]*border-bottom/, "and no line is left under the row");
+  // 线挪上去了但两节之间原本零间距，线会贴死上排按钮：终端中心必须按块间节奏留出头距。
+  assert.match(tcCss, /#terminal-center \{[^}]*margin-top: 14px/, "the shell keeps breathing room above the separator");
   assert.doesNotMatch(css, /#terminal-center > .card \+ #remote-auth-host/, "no child combinator: the host is not a child of the shell");
 });
 
