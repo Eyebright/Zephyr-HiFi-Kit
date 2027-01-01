@@ -437,9 +437,9 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 10, "ten cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 9, "nine cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "版本迭代体检", "升级残留清理", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
+  for (const title of ["音乐数据概况", "版本迭代体检", "升级残留清理", "封面管理", "歌词管理", "曲库信息修复", "备份与恢复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;

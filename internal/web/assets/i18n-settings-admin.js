@@ -266,6 +266,7 @@ const SETTINGS_I18N_ADMIN_ENTRIES = {
   "公开可获取不等于开源或可自由再分发；请遵守组件许可及适用法律，仅使用合法授权的音源与服务，并自行妥善备份数据。": ["公開可取得不代表開源或可自由再散布；請遵守元件授權條款及適用法律，僅使用合法授權的音源與服務，並自行妥善備份資料。", "Public availability does not mean open-source or freely redistributable. Follow component licenses and applicable law, use only lawfully licensed audio and services, and maintain your own data backups."],
   "音乐数据概况": ["音樂資料概況", "Music data overview"],
   "解锁管理员后读取维护统计。": ["解鎖管理員後讀取維護統計。", "Unlock administrator access to load maintenance statistics."],
+  "备份与恢复": ["備份與還原", "Backup and restore"],
   "音乐数据备份": ["音樂資料備份", "Music data backup"],
   "下载音乐 JSON 备份": ["下載音樂 JSON 備份", "Download music JSON backup"],
   "从备份恢复": ["從備份還原", "Restore from backup"],

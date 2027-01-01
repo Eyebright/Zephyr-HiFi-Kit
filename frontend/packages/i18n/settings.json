@@ -2994,6 +2994,14 @@
     },
     {
       "indent": "  ",
+      "key": "备份与恢复",
+      "values": [
+        "備份與還原",
+        "Backup and restore"
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "音乐数据备份",
       "values": [
         "音樂資料備份",
