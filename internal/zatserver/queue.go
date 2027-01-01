@@ -498,8 +498,20 @@ func (s *Server) setQueueDevice(target playbackTarget, ids []string, pos int) er
 		pos = 0
 	}
 	s.qmu.Lock()
-	defer s.qmu.Unlock()
-	return s.saveQueue(target.DeviceKey, ids, pos)
+	err := s.saveQueue(target.DeviceKey, ids, pos)
+	s.qmu.Unlock()
+	if err != nil {
+		return err
+	}
+	// 清空整条队列是「这条串我不想再听」的明确说法，所以顺手停掉随意听：不停的话下一拍
+	// 补排就会把曲目填回来，清空看起来像失灵。放在 qmu 释放之后做，radio 的补排链路反过来
+	// 是持着 radio 锁再拿队列锁，嵌套顺序不能在这里颠倒。
+	if len(ids) == 0 {
+		if _, err := s.radioStopTarget(target); err != nil {
+			slog.Warn("radio stop after queue clear failed", "device", target.DeviceKey, "err", err)
+		}
+	}
+	return nil
 }
 
 // SetQueueMode persists the device's playback mode and returns the new state.

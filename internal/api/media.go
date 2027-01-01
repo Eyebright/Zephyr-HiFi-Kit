@@ -551,7 +551,9 @@ func (a *API) setNodeQueue(w http.ResponseWriter, r *http.Request) {
 		zatControlFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, q)
+	// 回执与轮询同形：整表覆盖后控制台直接采用这份响应，不带上电台块就等于把缓存里的电台态
+	// 凭空抹掉一次，改完队列的人会先看见「随意听没了」再等下一拍才回来。
+	writeJSON(w, http.StatusOK, a.radioQueueView(q))
 }
 
 func (a *API) enqueueTrack(w http.ResponseWriter, r *http.Request) {

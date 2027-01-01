@@ -538,6 +538,13 @@ func (s *Server) RadioStop(nodeID, deviceKey string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return s.radioStopTarget(target)
+}
+
+// radioStopTarget is RadioStop for a caller that already resolved the device. Queue writers use
+// this form: they hold the target they were about to persist for, and re-resolving inside the
+// lock would let the active device switch underneath them.
+func (s *Server) radioStopTarget(target playbackTarget) (bool, error) {
 	s.radio.mu.Lock()
 	defer s.radio.mu.Unlock()
 	s.radio.load(s)

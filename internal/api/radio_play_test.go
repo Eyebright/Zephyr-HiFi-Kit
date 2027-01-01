@@ -758,3 +758,63 @@ func TestRadioDraftPreviewThenCommit(t *testing.T) {
 		t.Fatalf("queue after stop: %d %s", s, b)
 	}
 }
+
+// TestSetQueueEchoCarriesRadioAndClearStopsIt pins both halves of the clear-all promise: the
+// whole-table overwrite answers in the same shape the poll uses, because the console writes the
+// reply straight into its cache and a reply without the radio block silently erases it for a
+// beat; and an empty overwrite stops the session behind it, so the fill cannot refill what the
+// listener just threw away.
+func TestSetQueueEchoCarriesRadioAndClearStopsIt(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "queue-echo")
+	seedRadioLibrary(t, dir, 20)
+	if s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/start", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("start: %d %s", s, b)
+	}
+	queue := func(method string, body any) (active bool, ids []string) {
+		t.Helper()
+		s, b := doJSON(t, method, base+"/nodes/"+nodeID+"/queue", body)
+		if s != http.StatusOK {
+			t.Fatalf("%s queue: %d %s", method, s, b)
+		}
+		var view struct {
+			Tracks []struct {
+				TrackID string `json:"track_id"`
+			} `json:"tracks"`
+			Radio *struct {
+				Active bool `json:"active"`
+			} `json:"radio"`
+		}
+		if err := json.Unmarshal(b, &view); err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range view.Tracks {
+			ids = append(ids, tr.TrackID)
+		}
+		return view.Radio != nil && view.Radio.Active, ids
+	}
+
+	on, ids := queue("GET", nil)
+	if !on || len(ids) == 0 {
+		t.Fatalf("radio start left active=%v with %d rows", on, len(ids))
+	}
+	// 拖排与删行走的是同一条 PUT：非空覆盖不是「不想听了」，台得留着，回执也得带着它。
+	on, again := queue("PUT", map[string]any{"track_ids": ids, "position": 0})
+	if !on {
+		t.Fatal("a non-empty queue overwrite stopped radio or dropped it from the reply")
+	}
+	if strings.Join(again, ",") != strings.Join(ids, ",") {
+		t.Fatalf("the overwrite rewrote the rows: %v -> %v", ids, again)
+	}
+
+	on, cleared := queue("PUT", map[string]any{"track_ids": []string{}, "position": 0})
+	if on {
+		t.Fatal("the clear-all reply still reports an active session")
+	}
+	if len(cleared) != 0 {
+		t.Fatalf("clear-all left %d rows: %v", len(cleared), cleared)
+	}
+	if on, _ = queue("GET", nil); on {
+		t.Fatal("only the reply lost the session; the store still has it")
+	}
+}

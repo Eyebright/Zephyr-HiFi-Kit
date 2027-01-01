@@ -252,3 +252,56 @@ func mustQueue(t *testing.T, h *harness, nodeID string) QueueState {
 	}
 	return q
 }
+
+// 清空全部 is the listener saying they are done with this string, so the session has to leave
+// with the rows: a live session tops the queue back up on the next step, which makes the clear
+// look broken. A non-empty rewrite is not that signal, so only the empty write stops it.
+func TestQueueClearStopsRadio(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-clear", true)
+	a, b, _, _ := h.addTwoTracks(t)
+	radioSeedRows(t, h.st, 40)
+	key := radioKey(t, h, nodeID)
+
+	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+		t.Fatalf("draft: %v", err)
+	}
+	if _, _, err := h.srv.RadioCommit(context.Background(), nodeID, ""); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if h.srv.RadioSnapshot(key) == nil {
+		t.Fatal("commit opened no session")
+	}
+
+	if err := h.srv.SetQueue(nodeID, []string{b}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if h.srv.RadioSnapshot(key) == nil {
+		t.Fatal("a non-empty queue edit stopped radio")
+	}
+
+	if err := h.srv.SetQueue(nodeID, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if sess := h.srv.RadioSnapshot(key); sess != nil {
+		t.Fatalf("clearing the queue left radio on: %+v", sess)
+	}
+	if got := queueIDs(mustQueue(t, h, nodeID)); len(got) != 0 {
+		t.Fatalf("the cleared queue holds %v after radio stopped", got)
+	}
+
+	// A preview leaves with the clear too: the batch it describes was meant for rows that no
+	// longer exist, and the next visitor must not confirm it by accident.
+	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+		t.Fatalf("re-draft: %v", err)
+	}
+	if err := h.srv.SetQueue(nodeID, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.srv.RadioDraftRows(key); got != nil {
+		t.Fatalf("clearing the queue left a %d-row preview behind", len(got))
+	}
+}
