@@ -820,6 +820,13 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-kpis .kpi { padding: 18px; background: linear-gradient(135deg, rgba(var(--amber-rgb),.055), var(--card) 75%); }
 .ov-kpis .k-num { font-family: var(--sans); font-size: clamp(18px, 1.6vw, 27px); line-height: 1.5; overflow-wrap: anywhere; }
 .ov-kpis .k-lbl { letter-spacing: .04em; }
+/* 主页「随意听」页签：开关与读数同处一面。键形沿用队列操作条那枚（ply-radio），见底那句也共用
+   .ply-radio-stall 的琥珀；读数砖沿用 ov-kpis 的形，只把列数收到三格。 */
+.ov-radio { min-width: 0; }
+.ov-radio-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ov-kpis.ov-radio-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; }
+.ov-radio-note { margin: 0; }
+.ov-radio-note[data-shown="0"] { display: none; }
 
 .ov-section { padding: 18px 20px; min-width: 0; }
 .ov-album-row { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(126px, calc((100% - 36px) / 4), 190px); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; }
@@ -985,6 +992,7 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-filters .chips { gap: 5px; }
 .ov-filters .chip { padding: 6px 10px; font-size: 12px; }
 .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ov-kpis.ov-radio-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ov-kpis .kpi { padding: 12px; }
 .ov-kpis .k-num { font-size: 20px; }
 .ov-section { padding: 14px; }
@@ -1021,7 +1029,8 @@ img.cover.big { object-fit: cover; background: none; }
 .q-row { gap: 8px; padding: 6px; }
 .q-acts { gap: 2px; }
 }
-.ov-recent-tabs {display:flex;gap:8px;margin:0 0 10px}
+/* 四枚页签在窄屏上换行，不给卡片留一条横向溢出。 */
+.ov-recent-tabs {display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
 /* Single-track history drill inside the recent-listening card: rows carry the
    play name (plus its shortlist badge), its album line, the time and the
    pin/hide actions in one grid. */

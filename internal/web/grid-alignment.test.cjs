@@ -193,6 +193,15 @@ test("recent album cards group on the release artist snapshot", () => {
   assert.ok(h.html("ov-recent").includes("独唱丙"), "a pre-snapshot row falls back to its artist");
 });
 
+test("the radio tab sits in the same chip row and never joins the album grid", () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.run("OV.recentTab = 'radio'; paintOvRecent()");
+  assert.equal(h.cards(), 0, "电台面不铺专辑砖，列数计算与它无关");
+  assert.match(h.html("ov-recent"), /data-act="ov-recent-tab" data-tab="radio"/, "第四枚页签与另外三枚同行");
+  assert.doesNotMatch(h.html("ov-recent"), /ov-album-row|undefined|NaN/);
+});
+
 test("the recent card offers a frequent view and a paged single-track history drill", async () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;

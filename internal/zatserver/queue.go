@@ -635,7 +635,7 @@ func (s *Server) enqueueDevice(ctx context.Context, target playbackTarget, track
 // added track becomes current and plays immediately, regardless of queue
 // content; while playing, queue edits never interrupt the stream.
 func (s *Server) EnqueueMany(ctx context.Context, nodeID string, trackIDs []string, next bool) (QueueState, string, error) {
-	return s.enqueueManyDevice(ctx, s.activeTarget(nodeID), trackIDs, next, true)
+	return s.enqueueManyDevice(ctx, s.activeTarget(nodeID), trackIDs, next, startAddedRow)
 }
 
 func (s *Server) EnqueueManyDevice(ctx context.Context, nodeID string, trackIDs []string, next bool, deviceKey string) (QueueState, string, error) {
@@ -643,13 +643,29 @@ func (s *Server) EnqueueManyDevice(ctx context.Context, nodeID string, trackIDs 
 	if err != nil {
 		return QueueState{}, "", err
 	}
-	return s.enqueueManyDevice(ctx, target, trackIDs, next, true)
+	return s.enqueueManyDevice(ctx, target, trackIDs, next, startAddedRow)
 }
 
-// enqueueManyDevice appends or inserts trackIDs. allowAutoPlay is the difference between
-// a listener editing the queue and a background filler extending it: radio tops up inside
-// a step, and an idle start there would race the track that step is about to pick.
-func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, trackIDs []string, next, allowAutoPlay bool) (QueueState, string, error) {
+// autoStart decides which row an idle device begins playing once a batch enqueue lands.
+type autoStart int
+
+const (
+	// noAutoStart only extends the queue. A filler running inside a step must not choose the
+	// next track, or it races the one that step is about to begin.
+	noAutoStart autoStart = iota
+	// startAddedRow makes the first added track current even while unplayed rows remain, so a
+	// library gesture always produces sound.
+	startAddedRow
+	// startQueuedRow plays the oldest row already waiting and reaches the batch only once the
+	// tail is gone. Radio extends the queue; it does not get to replace what the listener put
+	// in it.
+	startQueuedRow
+)
+
+// enqueueManyDevice appends or inserts trackIDs. start tells apart the three reasons a batch
+// lands: a listener editing the queue, a background filler extending it mid-step, and radio
+// starting on a queue that still has runway.
+func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, trackIDs []string, next bool, start autoStart) (QueueState, string, error) {
 	if len(trackIDs) == 0 || len(trackIDs) > 10000 {
 		return QueueState{}, "", fmt.Errorf("批量曲目数量需在 1..10000")
 	}
@@ -659,7 +675,7 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 			return QueueState{}, "", fmt.Errorf("曲目不存在或无法解码：%s", id)
 		}
 	}
-	autoPlay := allowAutoPlay && s.startsIdle(target.NodeID, target.DeviceKey)
+	autoPlay := start != noAutoStart && s.startsIdle(target.NodeID, target.DeviceKey)
 	s.qmu.Lock()
 	row, err := s.loadQueue(target.DeviceKey)
 	if err != nil {
@@ -671,6 +687,7 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		return QueueState{}, "", err
 	}
 	ids, pos := row.IDs, row.Position
+	nextRow := max(pos+1, 0)
 	cur := ""
 	if pos >= 0 && pos < len(ids) {
 		cur = ids[pos]
@@ -692,7 +709,11 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 		pos = 0
 	}
 	if autoPlay {
-		pos = at
+		if start == startQueuedRow && nextRow < at {
+			pos = nextRow
+		} else {
+			pos = at
+		}
 	}
 	// In shuffle mode adding entries only re-rolls the unplayed suffix: the
 	// played prefix, the current (or newly started) row and the cursor keep
@@ -728,7 +749,10 @@ func (s *Server) enqueueManyDevice(ctx context.Context, target playbackTarget, t
 	}
 	sessionID := ""
 	if autoPlay {
-		sessionID, err = s.StartPlayDevice(ctx, target.NodeID, trackIDs[0], target.DeviceKey)
+		// merged[pos] is trackIDs[0] whenever the cursor lands on the insertion point, and the
+		// queued row ahead of it otherwise. The shuffle branch re-rolls only the unplayed
+		// suffix, so the cursor row survives the re-roll either way.
+		sessionID, err = s.StartPlayDevice(ctx, target.NodeID, merged[pos], target.DeviceKey)
 	}
 	return q, sessionID, err
 }
@@ -907,7 +931,7 @@ func (s *Server) queueStep(ctx context.Context, target playbackTarget, delta int
 		// Radio keeps a runway ahead of the cursor, so a manual next on the last entry
 		// plays the newly appended track instead of reporting the queue end. No-op, at
 		// the cost of one map read, when the device has no session.
-		s.radioTopUp(ctx, target, false)
+		s.radioTopUp(ctx, target, noAutoStart)
 	}
 	s.qmu.Lock()
 	row, err := s.loadQueue(target.DeviceKey)
@@ -1047,7 +1071,7 @@ func (s *Server) autoAdvanceClaimed(deviceKey, finishedTrackID string) {
 	}
 	// End of track is the other way a queue runs out, so the runway is filled here too:
 	// that is what makes sequence mode's stop-at-the-tail unreachable while radio is on.
-	s.radioTopUp(context.Background(), target, false)
+	s.radioTopUp(context.Background(), target, noAutoStart)
 	s.qmu.Lock()
 	row, err := s.loadQueue(deviceKey)
 	ids, pos := row.IDs, row.Position

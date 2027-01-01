@@ -1,9 +1,9 @@
 {
-  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 auto-follow landing: the upgrade-policy card in app.js and its 44 app-dict keys are legitimate growth (/app.js +3056B, /api.js +16B endpoint table, locale chunks +~700B), measured on local Node 26.",
-  "totalGz": 303496,
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 radio home tab: the 随意听 tab folded into the recent-listening card — panel painters plus three readout tiles and its first-paint switch repaint in app.js, its six CSS rules and five app-dict keys — is legitimate growth (/app.js +1816B, /style.css +252B, locale chunks +~125B), measured on local Node 26.",
+  "totalGz": 305636,
   "assets": {
     "/api.js": 4844,
-    "/app.js": 117073,
+    "/app.js": 118889,
     "/controller.css": 1479,
     "/dist/islands.css": 97,
     "/dist/islands.js": 25761,
@@ -21,12 +21,12 @@
     "/realtime.js": 3260,
     "/settings-kernel.js": 10156,
     "/settings.css": 6748,
-    "/style.css": 22745,
+    "/style.css": 22997,
     "/theme.js": 1733
   },
   "localeChunks": {
-    "/i18n/zh-CN.js": 40453,
-    "/i18n/zh-TW.js": 40902,
-    "/i18n/en.js": 39003
+    "/i18n/zh-CN.js": 40581,
+    "/i18n/zh-TW.js": 41030,
+    "/i18n/en.js": 39113
   }
 }
