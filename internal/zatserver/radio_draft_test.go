@@ -3,6 +3,7 @@ package zatserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestRadioDraftTouchesNoQueue(t *testing.T) {
 	}
 	before := queueIDs(mustQueue(t, h, nodeID))
 
-	rows, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, rows, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
 	if err != nil {
 		t.Fatalf("draft: %v", err)
 	}
@@ -49,7 +50,7 @@ func TestRadioDraftTouchesNoQueue(t *testing.T) {
 
 	// 换一批: the batch on screen is excluded, so the next read moves on instead of showing the
 	// same five rows in a different order.
-	again, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, again, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
 	if err != nil {
 		t.Fatalf("second draft: %v", err)
 	}
@@ -72,12 +73,12 @@ func TestRadioCommitQueuesTheDraftAndOpensTheSession(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, []string{a}, 0); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := h.srv.RadioDraft(context.Background(), nodeID, "", "rot000", RadioScope{}, 5)
+	_, rows, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "rot000", RadioScope{}, 5, "track")
 	if err != nil {
 		t.Fatalf("draft: %v", err)
 	}
 	key := radioKey(t, h, nodeID)
-	if got := h.srv.RadioDraftRows(key); len(got) != len(rows) {
+	if got, _, _ := h.srv.RadioDraftRows(key); len(got) != len(rows) {
 		t.Fatalf("the drafted batch is not what the queue poll would show: %d vs %d", len(got), len(rows))
 	}
 
@@ -126,12 +127,13 @@ func TestRadioCommitQueuesTheDraftAndOpensTheSession(t *testing.T) {
 	if len(sess.LastArtists) == 0 {
 		t.Fatal("commit did not roll the confirmed batch into the anti-cluster tail")
 	}
-	if h.srv.RadioDraftRows(key) != nil {
+	if got, _, albums := h.srv.RadioDraftRows(key); got != nil || albums != nil {
 		t.Fatal("the confirmed batch is still waiting to be confirmed")
 	}
-	// A live session has nothing left to preview: the tail fills by itself from here.
-	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); !errors.Is(err, ErrRadioActive) {
-		t.Fatalf("draft while on: %v, want %v", err, ErrRadioActive)
+	// A live session no longer blocks the preview: the panel keeps offering a swappable list
+	// while radio runs, and a confirm there queues behind the tail instead of opening twice.
+	if _, onRows, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil || len(onRows) != radioBatch {
+		t.Fatalf("draft while on: %d rows, err %v", len(onRows), err)
 	}
 }
 
@@ -151,7 +153,7 @@ func TestRadioCommitLeavesQueuedRunwayFirst(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, rows, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
 	if err != nil {
 		t.Fatalf("draft: %v", err)
 	}
@@ -185,14 +187,14 @@ func TestRadioDraftExpiresAndStopDropsIt(t *testing.T) {
 	radioSeedRows(t, h.st, 40)
 	key := radioKey(t, h, nodeID)
 
-	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
 		t.Fatalf("draft: %v", err)
 	}
 	h.srv.radio.mu.Lock()
 	h.srv.radio.drafts[key].CreatedAt -= radioDraftKeep + 1
 	h.srv.radio.mu.Unlock()
 
-	if got := h.srv.RadioDraftRows(key); got != nil {
+	if got, _, _ := h.srv.RadioDraftRows(key); got != nil {
 		t.Fatalf("an aged draft is still being shown: %d rows", len(got))
 	}
 	if _, _, err := h.srv.RadioCommit(context.Background(), nodeID, ""); !errors.Is(err, ErrRadioNoDraft) {
@@ -201,7 +203,7 @@ func TestRadioDraftExpiresAndStopDropsIt(t *testing.T) {
 
 	// A fresh preview can still be set aside: 先不播 is the same stop the live session uses, and
 	// it must not leave a batch behind for the next visitor to confirm by accident.
-	fresh, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, fresh, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
 	if err != nil {
 		t.Fatalf("re-draft: %v", err)
 	}
@@ -211,7 +213,7 @@ func TestRadioDraftExpiresAndStopDropsIt(t *testing.T) {
 	if stopped, err := h.srv.RadioStop(nodeID, ""); err != nil || stopped {
 		t.Fatalf("stop with only a preview: stopped=%v err=%v, want false and no error", stopped, err)
 	}
-	if got := h.srv.RadioDraftRows(key); got != nil {
+	if got, _, _ := h.srv.RadioDraftRows(key); got != nil {
 		t.Fatalf("stop left %d drafted rows behind", len(got))
 	}
 }
@@ -222,13 +224,13 @@ func TestRadioStartDropsAPreviewedBatch(t *testing.T) {
 	radioSeedRows(t, h.st, 40)
 	key := radioKey(t, h, nodeID)
 
-	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
 		t.Fatalf("draft: %v", err)
 	}
 	if _, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
 		t.Fatalf("start over a preview: %v", err)
 	}
-	if got := h.srv.RadioDraftRows(key); got != nil {
+	if got, _, _ := h.srv.RadioDraftRows(key); got != nil {
 		t.Fatalf("starting radio left a %d-row preview on screen", len(got))
 	}
 }
@@ -266,7 +268,7 @@ func TestQueueClearStopsRadio(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
 		t.Fatalf("draft: %v", err)
 	}
 	if _, _, err := h.srv.RadioCommit(context.Background(), nodeID, ""); err != nil {
@@ -295,13 +297,115 @@ func TestQueueClearStopsRadio(t *testing.T) {
 
 	// A preview leaves with the clear too: the batch it describes was meant for rows that no
 	// longer exist, and the next visitor must not confirm it by accident.
-	if _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5); err != nil {
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
 		t.Fatalf("re-draft: %v", err)
 	}
 	if err := h.srv.SetQueue(nodeID, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.srv.RadioDraftRows(key); got != nil {
+	if got, _, _ := h.srv.RadioDraftRows(key); got != nil {
 		t.Fatalf("clearing the queue left a %d-row preview behind", len(got))
+	}
+}
+
+// Album-granular drafts stand for whole records: the card carries the album's full
+// membership minus what the queue already holds, one album per artist, and 换一批
+// moves to different albums rather than re-slicing the same records.
+func TestRadioDraftAlbumsAreWholeRecords(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-album", true)
+	a, b, _, _ := h.addTwoTracks(t)
+	radioSeedRows(t, h.st, 40)
+	// Ten more artists so the swap has somewhere to go: the seeded four albums alone
+	// would exhaust the batch before the second press.
+	for i := 0; i < 30; i++ {
+		id := fmt.Sprintf("alb%03d", i)
+		artist := fmt.Sprintf("Act%02d", i%10)
+		if _, err := h.st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album_artist,album,genre,duration_ms,year,scanned_at,decodable)
+			VALUES(?,'rsrc',?,?,?,?,?,?,?,180000,2001,1,1)`,
+			id, "/radio/"+id+".flac", id+".flac", "Track "+id, artist, artist, artist+" LP", "Electronic;Ambient"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	unit, rows, albums, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "album")
+	if err != nil {
+		t.Fatalf("album draft: %v", err)
+	}
+	if unit != "album" || rows != nil {
+		t.Fatalf("album draft answered in track shape: unit=%q rows=%d", unit, len(rows))
+	}
+	if len(albums) != radioBatch {
+		t.Fatalf("album batch of %d, want %d", len(albums), radioBatch)
+	}
+	seenAlbums := map[string]bool{}
+	seenArtists := map[string]bool{}
+	for _, al := range albums {
+		key := radioAlbumKey(al.Artist, al.Album)
+		if seenAlbums[key] || seenArtists[al.Artist] {
+			t.Fatalf("the batch repeated %s / %s", al.Artist, al.Album)
+		}
+		seenAlbums[key] = true
+		seenArtists[al.Artist] = true
+		if al.TrackCount != len(al.TrackIDs) || al.TrackCount == 0 || al.DurationMS <= 0 || al.Reason == "" {
+			t.Fatalf("an album card is not whole: %+v", al)
+		}
+		for _, id := range al.TrackIDs {
+			if id == a || id == b {
+				t.Fatalf("queued %s reappeared inside the album card", id)
+			}
+		}
+	}
+
+	_, _, swapped, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "album")
+	if err != nil {
+		t.Fatalf("second album draft: %v", err)
+	}
+	for _, al := range swapped {
+		if seenAlbums[radioAlbumKey(al.Artist, al.Album)] {
+			t.Fatalf("the swapped batch returned %s / %s", al.Artist, al.Album)
+		}
+	}
+}
+
+// A confirm behind a running session is a tail push: no second session, the batch
+// lands at the end, and the served count follows the pushed rows.
+func TestRadioCommitWhileOnPushesToTheTail(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-on-commit", true)
+	radioSeedRows(t, h.st, 40)
+
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
+		t.Fatalf("first draft: %v", err)
+	}
+	sess, q, err := h.srv.RadioCommit(context.Background(), nodeID, "")
+	if err != nil {
+		t.Fatalf("first commit: %v", err)
+	}
+	first := len(queueIDs(q))
+	key := radioKey(t, h, nodeID)
+
+	if _, _, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track"); err != nil {
+		t.Fatalf("draft while on: %v", err)
+	}
+	sess2, q2, err := h.srv.RadioCommit(context.Background(), nodeID, "")
+	if err != nil {
+		t.Fatalf("tail commit: %v", err)
+	}
+	got := queueIDs(q2)
+	if len(got) != first+radioBatch {
+		t.Fatalf("the tail push left the queue at %d rows, want %d", len(got), first+radioBatch)
+	}
+	if sess2 == nil || sess.CreatedAt != sess2.CreatedAt || sess2.Served != first+radioBatch {
+		t.Fatalf("the tail push replaced or miscounted the session: %+v vs %+v", sess2, sess)
+	}
+	if h.srv.RadioSnapshot(key) == nil {
+		t.Fatal("the tail push stopped the running session")
+	}
+	if d, _, _ := h.srv.RadioDraftRows(key); d != nil {
+		t.Fatal("the tail push did not consume the drafted batch")
 	}
 }

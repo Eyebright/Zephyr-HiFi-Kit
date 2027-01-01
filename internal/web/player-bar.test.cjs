@@ -256,23 +256,55 @@ function harness(t) {
         }
         if (action === "radio/draft") {
           // 预览只选人、一字不动队列，服务端还会把上一批连同已在队里的排掉——假端点按同口径答话。
+          // 台开着时预览不压 active：确认是接尾巴，不是关台重开。专辑档答的是一碟一卡。
           const q = h.queues[key] || { tracks: [], position: 0 };
-          const seen = new Set([].concat((q.tracks || []).map(t => t.track_id), (((q.radio || {}).draft) || []).map(t => t.track_id)));
+          const prev = (q.radio || {});
+          const unit = body.unit === "album" ? "album" : "track";
+          const queued = new Set((q.tracks || []).map(t => t.track_id));
+          if (unit === "album") {
+            const seenAlbums = new Set((((prev.draft_albums) || []).map(a => a.artist + "\u0001" + a.album)));
+            const albums = [];
+            for (let i = 1; albums.length < 5; i++) {
+              const albumKey = "歌手" + i + "\u0001碟 " + i;
+              if (seenAlbums.has(albumKey)) continue;
+              seenAlbums.add(albumKey);
+              const trackIDs = [`alb-${i}-1`, `alb-${i}-2`, `alb-${i}-3`].filter(id => !queued.has(id));
+              if (!trackIDs.length) continue;
+              albums.push({ artist: "歌手" + i, album: "碟 " + i, cover_hash: "", track_ids: trackIDs, track_count: trackIDs.length, duration_ms: 600000, reason: "artist" });
+            }
+            h.queues[key] = { ...q, radio: { ...prev, draft: null, draft_unit: "album", draft_albums: albums, queue_len: (q.tracks || []).length } };
+            return { draft: null, draft_unit: "album", draft_albums: albums };
+          }
+          const seen = new Set([].concat([...queued], ((prev.draft) || []).map(t => t.track_id)));
           const rows = [];
           for (let i = 1; rows.length < 5; i++) {
             if (seen.has("draft-" + i)) continue;
             rows.push({ track_id: "draft-" + i, title: "候选 " + i, artist: "歌手", album: "碟 " + i, duration_ms: 200000, reason: "artist" });
           }
-          h.queues[key] = { ...q, radio: { ...(q.radio || {}), active: false, draft: rows, queue_len: (q.tracks || []).length } };
-          return { draft: rows };
+          h.queues[key] = { ...q, radio: { ...prev, draft: rows, draft_unit: "track", draft_albums: null, queue_len: (q.tracks || []).length } };
+          return { draft: rows, draft_unit: "track", draft_albums: null };
         }
         if (action === "radio/commit") {
-          // 确认才落地：这批按原顺序排在既有队列之后，会话随之开台，预览清掉。
+          // 确认才落地：台没开时开台，台开着时同一份会话只把批接在队尾。专辑批按整碟展开。
           const q = h.queues[key] || { tracks: [], position: 0 };
-          const draft = (((q.radio || {}).draft) || []);
-          const rows = (q.tracks || []).concat(draft.map(t => ({ track_id: t.track_id, title: t.title })));
-          h.queues[key] = { ...q, tracks: rows, radio: { active: true, session: { served: draft.length }, queue_len: rows.length, tail: rows.length - (q.position || 0) - 1 } };
+          const prev = (q.radio || {});
+          const draft = (prev.draft) || [];
+          const albums = (prev.draft_albums) || [];
+          const ids0 = albums.length ? [].concat(...albums.map(a => a.track_ids || [])) : draft.map(t => t.track_id);
+          const existing = (q.tracks || []).map(t => t.track_id);
+          const ids = ids0.filter(id => !existing.includes(id));
+          const rows = (q.tracks || []).concat(ids.map((id, i) => ({ track_id: id, title: albums.length ? "碟曲 " + (i + 1) : (draft[i] || {}).title })));
+          const on = !!prev.active;
+          const served = (on ? Number(((prev.session || {}).served) || 0) : 0) + ids.length;
+          h.queues[key] = { ...q, tracks: rows, radio: { ...prev, active: true, session: { ...((prev.session || {})), served }, draft: null, draft_unit: "", draft_albums: null, queue_len: rows.length, tail: rows.length - (q.position || 0) - 1 } };
           return { radio: h.queues[key].radio.session, queue: h.queues[key] };
+        }
+        if (action === "queue/batch") {
+          // 推送选中走批量入队：整串按顺序接在队尾，电台字段原样留着。
+          const q = h.queues[key] || { tracks: [], position: 0 };
+          const rows = (q.tracks || []).concat((body.track_ids || []).map((id, i) => ({ track_id: id, title: "推送 " + (i + 1) })));
+          h.queues[key] = { ...q, tracks: rows };
+          return { queue: h.queues[key], session_id: "" };
         }
         if (action === "radio/stop") {
           const q = h.queues[key];
@@ -4916,7 +4948,7 @@ const ovRadioKpi = (html, label) => ((html.match(new RegExp('k-lbl">' + label + 
 
 test("主页把随意听并进最近听过那排页签，四项同处一张卡", async t => {
   const h = harness(t); await h.live();
-  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${deviceKey('a')}|track"); paintOvRecent()`);
   const html = () => h.el("ov-recent").innerHTML;
   const tabs = () => (html().match(/data-act="ov-recent-tab" data-tab="[^"]+"/g) || []).map(s => s.split('"').at(-2));
   assert.deepEqual(tabs(), ["recent", "top", "added", "radio"], "随意听与刚听过、常听、新添加的专辑排在同一行");
@@ -4934,7 +4966,7 @@ test("主页把随意听并进最近听过那排页签，四项同处一张卡",
 test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
-  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
   assert.ok(!h.el("ov-radio-toggle"), "一批都没排过，主页这面不给一键开台");
   assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "开局只递一枚「先排一批」");
   assert.ok(h.el("ov-recent").innerHTML.includes(h.run("appT('ovRadioAppend')")), "跑道还在时先说清电台排在哪儿");
@@ -4958,8 +4990,7 @@ test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", 
   assert.equal(h.run(`!!S.nodeQueue["${key}"].radio`), false, "关掉后已排入的行留在队列里，会话读数跟着撤");
   assert.ok(!h.el("ov-radio-toggle"), "停了就回到没排过的样子，不留一枚按下去没反应的开关");
   assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "回到主页这面还是先排一批");
-  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioServed')")), "—", "没有会话就不编一个计数");
-  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioRunway')")), "2", "队列本身的跑道与电台开没开无关");
+  assert.ok(!h.el("ov-radio-stats"), "台停了读数砖整排退场，跑道那数归队列自己说");
 });
 
 // 主页这面把开台拆成两步：先排一批给你看，看清了才确认。用例钉的是这三步各自的边界——预览一字
@@ -4970,14 +5001,14 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
   h.plays[key] = h.play({ track_id: "song-a" });
   await h.tick();
-  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
   const before = h.run(`JSON.stringify(S.nodeQueue["${key}"].tracks.map(t => t.track_id))`);
   h.calls.length = 0;
   await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
   const draft = h.calls.find(c => c.route === "/nodes/a/radio/draft");
   assert.ok(draft && draft.method === "POST", "先排一批写的是 radio/draft");
   assert.equal(h.count("/nodes/a/radio/start"), 0, "主页这面没有一键开台，预览更不该开台");
-  assert.deepEqual(draft.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5 }, "锚点用正在放的那首，偏好随预览一起下去");
+  assert.deepEqual(draft.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5, unit: "track" }, "锚点用正在放的那首，偏好与粒度随预览一起下去");
   assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id)` + ".join(',')"), JSON.parse(before).join(","), "预览一字不动队列");
   // 面板重描是写在 #ov-radio 这块壳上的，父卡的 markup 不会跟着变——断言取得是这面自己的 HTML。
   const draftHtml = () => h.el("ov-radio").innerHTML;
@@ -4991,6 +5022,12 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   assert.equal(rowCount(), 5, "一批五首，跟服务端那批同数");
   assert.ok(listed().includes("候选 1") && listed().includes("歌手"), "行上读得到曲名与藝人");
   assert.ok(listed().includes('class="q-reason"'), "预览就把为什么排这首一起说了");
+  assert.equal((listed().match(/data-change="ov-radio-sel"/g) || []).length, 5, "每行一枚勾选框，供部分推送圈人");
+  assert.equal(h.el("ov-radio-push-sel").disabled, true, "没勾就不给推");
+  h.run(`CHG['ov-radio-sel']({ checked: true }, { key: 'draft-1' }); CHG['ov-radio-sel']({ checked: true }, { key: 'draft-3' })`);
+  assert.equal(h.el("ov-radio-push-sel").disabled, false, "勾上就能推");
+  assert.match(h.el("ov-radio-push-sel").innerHTML, /2/, "键上带着选中的数");
+  h.run(`CHG['ov-radio-sel']({ checked: false }, { key: 'draft-1' }); CHG['ov-radio-sel']({ checked: false }, { key: 'draft-3' })`);
   assert.equal(h.el("ov-radio-note").textContent, h.run(`appT('ovRadioDraftNote', { count: 5 })`), "那句实况讲清这批还只是预览");
   h.calls.length = 0;
   await h.run(`ACT['ov-radio-reshuffle']({ id: '${key}' }, null)`);
@@ -5010,11 +5047,76 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   assert.ok(h.actions.some(a => a[1] === "ok"), "确认当场说一句排入了几首");
 });
 
+// 开箱即排：页签一落定就代排一批，闸门每台每档只放一次。专辑档换的是整碟卡，勾选一张碟推的是
+// 整碟曲目，且只落队尾——电台开关与播放态一个字都不碰。
+test("猜你喜欢开箱自动排一批，切专辑档换整碟，勾选只落队尾不开台", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
+  h.plays[key] = h.play({ track_id: "song-a" });
+  await h.tick();
+  h.calls.length = 0;
+  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  await h.tick();
+  assert.equal(h.count("/nodes/a/radio/draft"), 1, "开箱没有草稿就自动代排一批，不空着一面等人按");
+  // 假 DOM 不把子节点写入回灌父串，也不把父串落到子节点：清单两头取一层。
+  const listed = () => h.el("ov-radio-draft").innerHTML || h.el("ov-radio").innerHTML;
+  assert.equal((listed().match(/ov-radio-drow/g) || []).length, 5, "曲目档一批五首");
+  await h.tick();
+  assert.equal(h.count("/nodes/a/radio/draft"), 1, "同一台同一档只代排一次，写没写都不循环重试");
+  await h.run(`ACT['ov-radio-unit']({ id: '${key}', unit: 'album' }, null)`);
+  assert.ok(h.calls.some(c => c.route === "/nodes/a/radio/draft" && c.body.unit === "album"), "切专辑档当场按新粒度重排");
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.draft_unit`), "album");
+  assert.equal((listed().match(/ov-radio-alb/g) || []).length, 5, "专辑档一批五张碟");
+  assert.equal((listed().match(/data-change="ov-radio-sel"/g) || []).length, 5, "碟卡上也带勾选框");
+  assert.ok(listed().includes("碟 1") && listed().includes("歌手1"), "碟名與藝人读得到");
+  h.run(`CHG['ov-radio-sel']({ checked: true }, { key: "歌手1\\u0001碟 1" })`);
+  assert.equal(h.el("ov-radio-push-sel").disabled, false, "勾上一张就能推");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-push-sel']({ id: '${key}' }, null)`);
+  const batch = h.calls.find(c => c.route === "/nodes/a/queue/batch");
+  assert.ok(batch && batch.body.next === false, "推送选中走批量入队且不插播");
+  assert.deepEqual(batch.body.track_ids, ["alb-1-1", "alb-1-2", "alb-1-3"], "勾一张碟推的是整碟");
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), undefined, "推送选中不开台");
+  assert.equal(h.el("ov-radio-push-sel").disabled, true, "推完即清勾");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
+  assert.equal(h.run(`S.nodeQueue["${key}"].tracks.length`), 18, "台没开时全部推送整碟开台：三首原队加五张碟十五首");
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.session.served`), 12, "已排入按展开后没在队里的曲目数计，推过的三首不重排");
+  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位给读数");
+});
+
+// 台开着不挡预览：面板继续给可换可推的清单，全部推送落到队尾只加计数，绝不再开第二台。
+test("台开着时预览照旧可换，全部推送落队尾不开二台", async t => {
+  const h = harness(t); await h.live();
+  const key = deviceKey("a");
+  h.queues[key] = {
+    tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0,
+    radio: { active: true, session: { served: 6, novelty: 5, scope: { artist: "歌手" } }, queue_len: 3, tail: 2 }
+  };
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
+  await h.tick();
+  assert.ok(h.el("ov-radio-toggle"), "台开着开关在场");
+  h.calls.length = 0;
+  await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), true, "预览不把开着的台说成关了");
+  assert.ok(h.el("ov-radio-draft"), "开着台也先排一批看清单");
+  assert.ok(h.el("ov-radio-stats"), "运行中的读数留在清单顶上");
+  await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
+  assert.equal(h.json(`S.nodeQueue["${key}"].tracks.map(t => t.track_id).join(',')`),
+    "song-a,song-b,song-c,draft-1,draft-2,draft-3,draft-4,draft-5", "确认的一批接在队尾");
+  assert.equal(h.run(`S.nodeQueue["${key}"].radio.session.served`), 11, "尾推只加数，会话是原来那台");
+  assert.equal(h.count("/nodes/a/radio/start"), 0, "尾推不碰开台 verb");
+  assert.ok(h.actions.some(a => a[1] === "ok" && a[0] === h.run("appT('ovRadioPushedToast', { count: 5 })")),
+    "弹语说的是排进队尾，不是电台开始");
+  assert.ok(!h.el("ov-radio-draft"), "推送完清单收起，读数与开关留下");
+});
+
 test("预览写失败当场滚回，不许留下一张空清单", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
   h.queues[key] = { tracks: [{ track_id: "song-a" }, { track_id: "song-b" }, { track_id: "song-c" }], position: 0 };
-  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
   h.override = (_, route) => { if (route === "/nodes/a/radio/draft") throw new Error("电台暂时排不出曲子"); };
   await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
   h.override = null;
@@ -5027,7 +5129,7 @@ test("预览写失败当场滚回，不许留下一张空清单", async t => {
 test("队列空着与没有可用输出时，主页面板说的是接下来会发生什么", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
-  h.run('setView("overview"); OV.recentTab = "radio"; paintOvRecent()');
+  h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
   h.queues[key] = { tracks: [], position: 0 };
   await h.tick();
   assert.equal(h.el("ov-radio-note").textContent, h.run("appT('ovRadioColdStart')"), "空队列时不许诺排在最后那首之后，改说当场起播");

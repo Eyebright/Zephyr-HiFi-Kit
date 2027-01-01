@@ -738,15 +738,46 @@ func TestRadioDraftPreviewThenCommit(t *testing.T) {
 		}
 	}
 
-	// The batch is spent, and a session now fills the tail by itself: both answers are refusals
-	// with their own dictionary code rather than a silent no-op.
+	// The batch is spent: a second confirm has nothing left to serve and answers with its own
+	// dictionary code rather than a silent no-op.
 	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/commit", map[string]any{}); s != http.StatusConflict ||
 		!strings.Contains(string(b), "radio_no_draft") {
 		t.Fatalf("repeat commit: %d %s", s, b)
 	}
-	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{}); s != http.StatusConflict ||
-		!strings.Contains(string(b), "radio_already_on") {
+	// A live session no longer refuses the preview: the panel keeps swapping lists while radio
+	// runs, and the confirm behind a session queues to the tail of the one already filling it.
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{}); s != http.StatusOK ||
+		strings.Contains(string(b), "radio_already_on") {
 		t.Fatalf("draft while on: %d %s", s, b)
+	}
+	var onPreview struct {
+		Draft []zatserver.QueueTrack `json:"draft"`
+	}
+	if err := json.Unmarshal(b, &onPreview); err != nil {
+		t.Fatal(err)
+	}
+	if len(onPreview.Draft) != 5 {
+		t.Fatalf("draft while on served %d rows, want a fresh batch of 5: %s", len(onPreview.Draft), b)
+	}
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/commit", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("tail commit: %d %s", s, b)
+	}
+	var tailPushed struct {
+		Radio struct {
+			Served int `json:"served"`
+		} `json:"radio"`
+		Queue struct {
+			Tracks []zatserver.QueueTrack `json:"tracks"`
+		} `json:"queue"`
+	}
+	if err := json.Unmarshal(b, &tailPushed); err != nil {
+		t.Fatal(err)
+	}
+	if tailPushed.Radio.Served != 10 {
+		t.Fatalf("tail push left served at %d, want the session's 5 plus the pushed 5: %s", tailPushed.Radio.Served, b)
+	}
+	if len(tailPushed.Queue.Tracks) != 10 {
+		t.Fatalf("tail push queued %d rows, want 5 confirmed + 5 pushed: %s", len(tailPushed.Queue.Tracks), b)
 	}
 	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/stop", map[string]any{}); s != http.StatusOK {
 		t.Fatalf("stop: %d %s", s, b)
@@ -816,5 +847,80 @@ func TestSetQueueEchoCarriesRadioAndClearStopsIt(t *testing.T) {
 	}
 	if on, _ = queue("GET", nil); on {
 		t.Fatal("only the reply lost the session; the store still has it")
+	}
+}
+
+// The 猜你喜欢 tab can also preview the batch album-granular: a card stands for one
+// record and a confirm queues the whole record, not the slice the pool happened to hold.
+// Pinned here is that contract over HTTP, in both the POST reply and the queue poll.
+func TestRadioDraftAlbumsOverHTTP(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-album")
+	seedRadioLibrary(t, dir, 40)
+
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{"unit": "album"})
+	if s != http.StatusOK {
+		t.Fatalf("album draft: %d %s", s, b)
+	}
+	var reply struct {
+		Draft       []zatserver.QueueTrack `json:"draft"`
+		DraftUnit   string                 `json:"draft_unit"`
+		DraftAlbums []zatserver.DraftAlbum `json:"draft_albums"`
+	}
+	if err := json.Unmarshal(b, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.DraftUnit != "album" || len(reply.Draft) != 0 {
+		t.Fatalf("the reply did not come album-granular: %s", b)
+	}
+	if len(reply.DraftAlbums) == 0 || len(reply.DraftAlbums) > 5 {
+		t.Fatalf("album batch of %d, want 1..5: %s", len(reply.DraftAlbums), b)
+	}
+	artists := map[string]bool{}
+	total := 0
+	for _, al := range reply.DraftAlbums {
+		if al.Artist == "" || al.Album == "" || al.TrackCount != len(al.TrackIDs) || al.TrackCount == 0 || al.DurationMS <= 0 {
+			t.Fatalf("an album card is not whole: %+v", al)
+		}
+		if artists[al.Artist] {
+			t.Fatalf("the album batch repeated artist %s", al.Artist)
+		}
+		artists[al.Artist] = true
+		total += al.TrackCount
+	}
+	if total <= len(reply.DraftAlbums) {
+		t.Fatalf("the cards carry %d ids over %d albums, want whole records", total, len(reply.DraftAlbums))
+	}
+
+	if s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); s != http.StatusOK {
+		t.Fatalf("queue after album draft: %d %s", s, b)
+	}
+	var view struct {
+		Radio *zatserver.RadioStatus `json:"radio"`
+	}
+	if err := json.Unmarshal(b, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Radio == nil || view.Radio.DraftUnit != "album" || len(view.Radio.DraftAlbums) != len(reply.DraftAlbums) {
+		t.Fatalf("the queue poll lost the album batch: %s", b)
+	}
+
+	if s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/commit", map[string]any{}); s != http.StatusOK {
+		t.Fatalf("album commit: %d %s", s, b)
+	}
+	var committed struct {
+		Radio struct {
+			Served int `json:"served"`
+		} `json:"radio"`
+		Queue struct {
+			Tracks []zatserver.QueueTrack `json:"tracks"`
+		} `json:"queue"`
+	}
+	if err := json.Unmarshal(b, &committed); err != nil {
+		t.Fatal(err)
+	}
+	if committed.Radio.Served != total || len(committed.Queue.Tracks) != total {
+		t.Fatalf("album commit served %d/%d rows, want the whole %d: %s",
+			committed.Radio.Served, len(committed.Queue.Tracks), total, b)
 	}
 }

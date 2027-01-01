@@ -272,6 +272,51 @@ test("the history drill toggles the shortlist and never re-sorts locally", async
   assert.doesNotMatch(html(), /undefined|NaN/);
 });
 
+test("the history drill offers library-style actions plus a batch selection bar", async () => {
+  const h = harness();
+  h.seedOverview(); h.columns = 6;
+  h.override = (method, route) => {
+    if (method !== "GET" || !route.startsWith("/history?")) return undefined;
+    return [
+      { id: "ha1", track_id: "pa", title: "可选曲", artist: "艺人", album: "专辑", started_at: 500, decodable: true },
+      { id: "ha2", track_id: "pb", title: "缺文件", artist: "艺人", album: "专辑", started_at: 495, decodable: false },
+      { id: "ha3", title: "已删曲", artist: "艺人", album: "专辑", started_at: 490 }
+    ];
+  };
+  await h.run("ACT['ov-history-open']()");
+  await flush();
+  const html = () => h.html("ov-recent");
+  assert.match(html(), /data-act="ov-hist-pl" data-track="pa"/, "行首动作与文件库一致：加列表");
+  assert.match(html(), /data-act="ov-hist-push" data-track="pa"/, "再加一枚推送");
+  assert.ok(html().indexOf('data-act="ov-hist-pl"') < html().indexOf('data-act="ov-hist-push"'), "加列表 sits before 推送");
+  assert.match(html(), /data-change="ov-hist-sel" data-track="pa"/, "可播的行带选择框");
+  assert.ok(html().indexOf('data-act="ov-hist-sel-toggle"') >= 0, "selection bar above the list");
+  assert.match(html(), /data-act="ov-hist-sel-push" disabled/, "an empty batch cannot push yet");
+  assert.match(html(), /class="b-cnt">已选 0 首/);
+  assert.ok(html().split('class="lb-check-space"').length - 1 >= 2, "缺文件与已删曲的行不铺选择框");
+  assert.match(html(), /data-act="ov-hist-push" data-track="pb" disabled/, "不可解码的行推送禁用");
+  assert.match(html(), /data-act="ov-hist-pin" data-track="pa" aria-pressed="false"/, "置顶收成行末图标键仍在");
+  assert.match(html(), /data-act="ov-hist-hide" data-id="ha1"/, "隐藏同样留在行末");
+  await h.run("ACT['ov-hist-sel-toggle']()");
+  assert.equal(h.run("[...HIST.sel].join(',')"), "pa", "全选只收可用的行");
+  h.run("paintOvRecent()");
+  assert.match(html(), /data-act="ov-hist-sel-toggle" aria-pressed="true">取消选择</, "选满后合并按钮翻面");
+  assert.match(html(), /<input type="checkbox"[^>]*data-track="pa"[^>]*checked/);
+  assert.doesNotMatch(html(), /<input type="checkbox"[^>]*data-track="pb"/, "不可播的行永远不会被勾上");
+  h.run('HIST.sel.clear(); CHG["ov-hist-sel"]({ checked: true }, { track: "pa" }); CHG["ov-hist-sel"]({ checked: false }, { track: "pa" })');
+  assert.equal(h.run("HIST.sel.size"), 0, "取消勾选把行撤出批量");
+  h.run("openPushPicker = o => { __push = o; }; openPlPicker = ids => { __pl = ids; };");
+  h.run("ACT['ov-hist-sel-toggle']()");
+  h.run("ACT['ov-hist-sel-push']()");
+  assert.equal(h.run("__push ? __push.trackIDs.join(',') : ''"), "pa", "批量推送只交勾选的曲目");
+  h.run("ACT['ov-hist-sel-pl']()");
+  assert.equal(h.run("__pl ? __pl.join(',') : ''"), "pa", "批量加列表同样过滤");
+  h.run("ACT['ov-hist-push']({ track: 'pb' }); ACT['ov-hist-push']({ track: 'pa' })");
+  assert.equal(h.run("__push ? __push.trackIDs.join(',') : ''"), "pa", "单行推送对不可播的行沉默");
+  assert.equal(h.run("__push && __push.track ? __push.track.title : ''"), "可选曲", "单行推送带着曲目快照");
+  assert.doesNotMatch(html(), /undefined|NaN/);
+});
+
 test("library header names the view; direction is an icon; search collapses to a magnifier", () => {
   const h = harness();
   h.run(`S.view="library"; S.libTab="albums"; S.search=""; LB.searchOpen=false; paintLibraryBrowserHeader();`);

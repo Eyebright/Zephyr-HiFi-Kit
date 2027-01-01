@@ -38,7 +38,7 @@
      CHG: app.js `const CHG = {` + Object.assign(CHG,{…}) in app.js,
           experience.js, frontend/packages/library/browse.js,
           frontend/packages/favorites/engine.js (阶段 D2c, was favorites.js), settings.js; plus direct
-          `CHG["k"] =` assigns (app.js album-track-sel, terminal-center.js
+          `CHG["k"] =` assigns (app.js album-track-sel / ov-hist-sel / ov-radio-sel, terminal-center.js
           tc-dev-dsd / tc-dev-volmode / tc-task-filter).
 
    Legal exceptions, explicitly whitelisted:

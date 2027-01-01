@@ -27,6 +27,9 @@ type radioStartBody struct {
 	// Novelty is optional: absent means the middle of the dial, where known tracks
 	// still come back but a long-unheard half of the library stops being invisible.
 	Novelty *int `json:"novelty"`
+	// Unit is the draft's granularity, "track" (default) or "album". An album draft
+	// previews whole records and a confirm queues each one in full.
+	Unit string `json:"unit"`
 }
 
 func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
@@ -100,14 +103,23 @@ func (a *API) draftRadio(w http.ResponseWriter, r *http.Request) {
 	if body.Novelty != nil {
 		novelty = *body.Novelty
 	}
-	rows, err := a.zat.RadioDraft(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
+	unit, rows, albums, err := a.zat.RadioDraft(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
 		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
-	}, novelty)
+	}, novelty, body.Unit)
 	if err != nil {
 		radioFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"draft": rows})
+	writeJSON(w, http.StatusOK, draftReply{Draft: rows, DraftUnit: unit, DraftAlbums: albums})
+}
+
+// draftReply mirrors the radio block the queue poll carries for a drafted batch, so the
+// console stores one shape no matter which way it learned about the batch.
+type draftReply struct {
+	Draft     []zatserver.QueueTrack `json:"draft"`
+	DraftUnit string                 `json:"draft_unit,omitempty"`
+	// DraftAlbums names the batch when it was cut album-granular; Draft stays empty then.
+	DraftAlbums []zatserver.DraftAlbum `json:"draft_albums,omitempty"`
 }
 
 // commitRadio queues the drafted batch and opens the session behind it, so the tail keeps
@@ -175,16 +187,18 @@ type radioQueueView struct {
 
 func (a *API) radioQueueView(q zatserver.QueueState) any {
 	sess := a.zat.RadioSnapshot(q.DeviceKey)
-	draft := a.zat.RadioDraftRows(q.DeviceKey)
-	if sess == nil && len(draft) == 0 {
+	draft, unit, albums := a.zat.RadioDraftRows(q.DeviceKey)
+	if sess == nil && len(draft) == 0 && len(albums) == 0 {
 		return q
 	}
 	view := radioQueueView{QueueState: q}
 	view.Radio = &zatserver.RadioStatus{
-		Active:   sess != nil,
-		QueueLen: len(q.Tracks),
-		Tail:     max(len(q.Tracks)-q.Position-1, 0),
-		Draft:    draft,
+		Active:      sess != nil,
+		QueueLen:    len(q.Tracks),
+		Tail:        max(len(q.Tracks)-q.Position-1, 0),
+		Draft:       draft,
+		DraftUnit:   unit,
+		DraftAlbums: albums,
 	}
 	if sess == nil {
 		return view
@@ -211,8 +225,6 @@ func radioFail(w http.ResponseWriter, err error) {
 		writeServiceError(w, http.StatusConflict, err, "radio_no_candidate")
 	case errors.Is(err, zatserver.ErrRadioNoDraft):
 		writeServiceError(w, http.StatusConflict, err, "radio_no_draft")
-	case errors.Is(err, zatserver.ErrRadioActive):
-		writeServiceError(w, http.StatusConflict, err, "radio_already_on")
 	default:
 		zatControlFail(w, err)
 	}

@@ -1302,6 +1302,13 @@ I18n.register("app", {
   "ovRadioDraftBtn": ["先排一批", "先排一批", "Line up a batch"],
   "ovRadioDraftTip": ["先排一批给你看，队列一个字都不动。", "先排一批給你看，佇列一個字都不動。", "Lines up a batch to look at first — the queue stays untouched."],
   "ovRadioReshuffle": ["换一批", "換一批", "Swap the batch"],
-  "ovRadioCommit": ["就播这些", "就播這些", "Play these"],
-  "ovRadioDraftNote": ["这 {count} 首还只是预览——确认后才会排进队列，之后由服务端接着续排。", "這 {count} 首還只是預覽——確認後才會排進佇列，之後由伺服器接著續排。", "These {count} tracks are still a preview — confirming queues them, and the server keeps filling from there."]
+  "ovRadioCommit": ["全部推送", "全部推送", "Push all"],
+  "ovRadioDraftNote": ["这 {count} 首还只是预览——确认后才会排进队列，之后由服务端接着续排。", "這 {count} 首還只是預覽——確認後才會排進佇列，之後由伺服器接著續排。", "These {count} tracks are still a preview — confirming queues them, and the server keeps filling from there."],
+  "foryouTitle": ["猜你喜欢", "猜你喜歡", "For You"],
+  "ovRadioUnitAria": ["预览清单的粒度", "預覽清單的粒度", "Preview batch granularity"],
+  "ovRadioUnitTracks": ["曲目", "曲目", "Tracks"],
+  "ovRadioUnitAlbums": ["专辑", "專輯", "Albums"],
+  "ovRadioPushSel": ["推送选中", "推送選中", "Push selected"],
+  "ovRadioPushedToast": ["已把 {count} 首排进队列末尾，电台开关没动。", "已把 {count} 首排進佇列尾端，電台開關沒動。", "Queued {count} tracks at the tail; radio stays as it was."],
+  "ovRadioDraftNoteAlbum": ["这 {count} 张碟还只是预览——确认后整碟排进队列，之后由服务端接着续排。", "這 {count} 張碟還只是預覽——確認後整碟排進佇列，之後由伺服器接著續排。", "These {count} albums are still a preview — confirming queues each record in full, and the server keeps filling from there."]
 });

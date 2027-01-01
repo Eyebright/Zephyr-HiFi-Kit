@@ -199,6 +199,49 @@ func (s *Service) MarkRadioPicks(ids []string, at int64) error {
 	return err
 }
 
+// RadioAlbumTrack is one member row of a whole-album expansion: the id the queue
+// would take, the length the card sums into its total, and the cover the first
+// tagged row carries.
+type RadioAlbumTrack struct {
+	ID         string `json:"id"`
+	DurationMS int    `json:"duration_ms"`
+	CoverHash  string `json:"cover_hash,omitempty"`
+}
+
+// RadioAlbumBatch is one album expanded for the album-granular radio draft: the
+// same decodable, copy-free membership and ordering the album drill shows, so a
+// whole-album push queues exactly what the card claims to hold.
+type RadioAlbumBatch struct {
+	Artist string            `json:"artist"`
+	Album  string            `json:"album"`
+	Tracks []RadioAlbumTrack `json:"tracks"`
+}
+
+// radioAlbumTrackLimit caps one expansion. No real release exceeds it; the number
+// only exists so a corrupt album tag cannot stream the whole table into a draft.
+const radioAlbumTrackLimit = 400
+
+func (s *Service) RadioAlbumBatch(artist, album string) (RadioAlbumBatch, error) {
+	rows, err := s.reader().Query(`SELECT t.id,t.duration_ms,t.cover_hash FROM tracks t
+		LEFT JOIN track_keys k ON k.id=t.id
+		WHERE t.decodable=1 AND t.dup_of='' AND t.album=? AND `+albumArtistSQL+`=?
+		ORDER BY COALESCE(t.disc_number,0),COALESCE(t.track_number,0),COALESCE(k.sort_title,library_sort(t.title)),t.title,t.id
+		LIMIT `+strconv.Itoa(radioAlbumTrackLimit), album, artist)
+	if err != nil {
+		return RadioAlbumBatch{}, err
+	}
+	defer rows.Close()
+	b := RadioAlbumBatch{Artist: artist, Album: album, Tracks: []RadioAlbumTrack{}}
+	for rows.Next() {
+		var t RadioAlbumTrack
+		if err := rows.Scan(&t.ID, &t.DurationMS, &t.CoverHash); err != nil {
+			return RadioAlbumBatch{}, err
+		}
+		b.Tracks = append(b.Tracks, t)
+	}
+	return b, rows.Err()
+}
+
 // RadioGenres normalizes a multi-valued genre string with the same rules the browse
 // keys use, so the radio overlap score agrees with what the library shows: two rows
 // tagged "POP" and "Pop" share a genre credit, and a row tagged with a QQ group
