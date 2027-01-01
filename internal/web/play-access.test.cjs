@@ -590,6 +590,9 @@ test("row actions line up in one rail and the card keeps its block gap", () => {
   assert.match(tc, /<div id="tc-workspace">\$\{tcWorkspace\(\)\}<\/div>/, "the workspace wraps the node card and the controller host");
   const tcCss = fs.readFileSync(path.join(assets, "terminal-center.css"), "utf8");
   assert.match(tcCss, /#tc-workspace > :not\(:empty\) \{[^}]*margin-top: 16px/, "the workspace owns the 16px gap for non-empty children");
+  // 页签行的分隔线归位到按钮排上方：行下再压一条会把 高级维护 这排夹在两条线中间。
+  assert.match(tcCss, /\.tc-tabs \{[^}]*border-top: 1px solid var\(--soft\)/, "the tab row keeps its separator above the buttons");
+  assert.doesNotMatch(tcCss, /\.tc-tabs \{[^}]*border-bottom/, "and no line is left under the row");
   assert.doesNotMatch(css, /#terminal-center > .card \+ #remote-auth-host/, "no child combinator: the host is not a child of the shell");
 });
 
