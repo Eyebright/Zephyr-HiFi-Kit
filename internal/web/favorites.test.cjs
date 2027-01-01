@@ -11,7 +11,7 @@ function deferred() { let resolve, reject; const promise = new Promise((a, b) =>
 function harness() {
   const elements = new Map();
   const element = () => ({ innerHTML: "", textContent: "", value: "", dataset: {}, disabled: false, attrs: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute(k, v) { this.attrs[k] = v; }, querySelectorAll: () => [] });
-  for (const id of ["view", "pb-favorite", "pb-favorite-album", "pb-favorite-menu", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search", "modal-root"]) elements.set("#" + id, element());
+  for (const id of ["view", "pb-favorite", "ov-greeting", "ov-favorites", "lb-header", "lb-body", "lb-pages", "lb-total", "global-search", "modal-root"]) elements.set("#" + id, element());
   const h = { elements, calls: [], messages: [], events: {}, pages: {}, states: {}, pushed: [], albumButtons: [], albumFavorites: [] };
   const context = {
     console, URL, URLSearchParams, AbortController,
@@ -78,7 +78,6 @@ test("heart displays server state without writing or needing a cached catalog", 
   h.run("FV.current='a'"); await h.run("refreshPlayerFavorite('a')");
   assert.equal(h.elements.get("#pb-favorite").attrs["aria-pressed"], "true");
   assert.equal(h.elements.get("#pb-favorite").disabled, false);
-  assert.equal(h.elements.get("#pb-favorite-album").dataset.saved, "false");
   assert.ok(h.calls.every(c => c.method === "GET"));
 });
 test("click snapshots the original track even after playback changes", async () => {

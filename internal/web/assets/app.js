@@ -877,7 +877,7 @@ function lazyShellHTML(error, bundle) {
   if (error) {
     return `<div class="card">${empty("alert", appT("m070") + ((error && error.message) || appT("m071")), `<button class="btn primary" data-act="lazy-retry">${icon("refresh", 15)} ${appH("m072")}</button>`)}</div>`;
   }
-  return `<div class="card"><div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${appH(bundle === "admin" ? "loadSettings" : "loadAdmin")}</div></div><span class="spin">${icon("refresh", 16)}</span></div></div>`;
+  return `<div class="card"><div class="waiting"><span class="w-pulse"></span><div><div class="w-txt">${appH(bundle === "admin" ? "loadSettings" : bundle === "library" ? "loadLibrary" : "loadAdmin")}</div></div><span class="spin">${icon("refresh", 16)}</span></div></div>`;
 }
 // openDevicesTab records a sub-tab chosen before the bundle lands; applying it
 // after the shell exists lets tpSetMode repaint through its normal path.
@@ -922,6 +922,56 @@ function refreshCurrent() { return refreshFor(S.view, true); }
 // Every view paint claims a token; a lazy-bundle callback that no longer owns it
 // (the operator navigated away meanwhile) must not touch the live view.
 let viewToken = 0;
+/* ---------- view URL sync (P2-2，评审《URL路由层栈先行评审-20270101》已批) ----------
+   query 式、单栈：视图不占历史深度（setView 换的是栈底镜像，replaceState 只改 URL
+   不改层栈），返回键语义链保持「弹层→页层→放行浏览器默认退出」。写侧三钩子：
+   setView 尾、libraryGated 交棒后、view:main 轮询拍（refreshLibraryLive 兜住岛内
+   换页签——tab 参数最迟 3s 收敛）。读侧只在 boot 调一次 restoreViewFromURL；
+   ?pair= 深链优先（play-access.js 的既有流程，视图参数让位）。
+   keys/catalog/nodes 是别名面，不落独立 URL：还原时交给 setView 自身的归一。 */
+const URL_VIEWS = "overview library devices settings audit keys catalog nodes".split(" ");
+function viewFromURL(search) {
+  if (typeof URLSearchParams !== "function") return null;
+  let q; try { q = new URLSearchParams(String(search || "")); } catch (e) { return null; }
+  if (q.get("pair")) return null;
+  let v = q.get("view") || "";
+  if (v === "playlists" || v === "favorites") return { view: "library", tab: q.get("tab") || v };
+  if (URL_VIEWS.indexOf(v) < 0) return null;
+  return { view: v, tab: q.get("tab") || "" };
+}
+function viewURL(v, tab) {
+  if (typeof URLSearchParams !== "function" || v === "playlists" || v === "favorites") return "";
+  if (v !== "library" && v !== "devices" && v !== "settings" && v !== "audit") return "";
+  const q = new URLSearchParams();
+  q.set("view", v);
+  if (v === "library" && tab && tab !== "albums") q.set("tab", tab);
+  const s = q.toString();
+  return s ? "?" + s : "";
+}
+let lastSyncedURL = null; // 差分缓存：桩与真浏览器都成立，不依赖 replaceState 回填 location
+function syncViewURL() {
+  if (!uiHistoryOn() || typeof location === "undefined") return;
+  // P2-2 与 P0-2 的交点：?pair= 未消费前绝不抢先洗 URL——深链读码在 play-access，
+  // 它自己会带着其余参数收尾；视图同步在这一页让位。
+  if (/[?&]pair=/.test(String(location.search || ""))) return;
+  try {
+    const want = viewURL(S.view, S.libTab);
+    if (lastSyncedURL === want) return;
+    history.replaceState(history.state, "", (location.pathname || "/") + want);
+    lastSyncedURL = want;
+  } catch (e) { /* sandboxed history: the URL simply stays behind */ }
+}
+function restoreViewFromURL() {
+  if (typeof location === "undefined") return false;
+  const u = viewFromURL(location.search);
+  if (!u || u.view === "overview") return false;
+  if (u.view === "library") {
+    const open = typeof xpLibraryTab === "function" ? xpLibraryTab : (typeof openLibraryTab === "function" ? openLibraryTab : null);
+    if (open) { open(u.tab || "albums"); return true; }
+  }
+  setView(u.view);
+  return true;
+}
 function setView(v) {
   if (v === "keys") { openSettings("authorization"); return; }
   if (v === "catalog") { openSettings("packages"); return; }
@@ -937,10 +987,32 @@ function setView(v) {
   gsClose();
   if (typeof renderSidebarNav === "function") renderSidebarNav();
   paintViewShell(v, viewToken);
+  syncViewURL();
 }
 function paintViewShell(v, token) {
   const el = $("#view");
   el.dataset.view = v;
+  // 阶段 island-library 切块：曲库视图的切屏门与懒包同形——先铺等待占位，岛落地后按
+  // token 重画；引擎在位（classic 装载的 harness、以及本文件里所有先 await 过
+  // libraryGated 的来路）双探针直接命中，照常同步铺壳。占位期间 S.view 已是 library，
+  // 所以碰曲库符号的其余主干入口（refreshLibrary、paintLibTabs、paintSearch、跨屏
+  // 直达们）全部带 typeof/门控，静默让位给重画，不会有人抢到 token 之前裸调。
+  if (v === "library" && typeof lbState !== "function") {
+    el.innerHTML = lazyShellHTML("", "library");
+    const p = globalThis.islandLibraryReady && globalThis.islandLibraryReady();
+    if (!p || typeof p.then !== "function") {
+      el.innerHTML = lazyShellHTML(new Error(appT("m071")), "library");
+      return;
+    }
+    p.then(() => {
+      if (token !== viewToken || S.view !== v) return;
+      paintViewShell(v, token);
+    }).catch(e => {
+      if (token !== viewToken || S.view !== v) return;
+      el.innerHTML = lazyShellHTML(e, "library");
+    });
+    return;
+  }
   const bundle = bundleForView(v);
   if (bundle && !bundleReady(bundle)) {
     el.innerHTML = lazyShellHTML("", bundle);
@@ -1422,7 +1494,7 @@ async function ovResumePlay() {
       // The server owns the queue: handing the snapshot to the player is the whole
       // job, because paintPlayerLive centres the virtual list on q.position.
       S.nodeQueue[key] = q;
-      await openPlayer(key);
+      await openPlayerLazy(key);
       return;
     }
     if (!entry || (!entry.album && !entry.artist)) { toast(appT("ovResumeNothing"), "warn"); return; }
@@ -1751,7 +1823,8 @@ function invalidateDeviceInventory() {
   PB.inventoryRevision++; PB.nodesAt = 0;
   // Track windows are library snapshots: mounts, scans and node churn all
   // surface here, so the paged rows and metadata index reset with them.
-  invalidateTrackWindows();
+  // island-player 切块后引擎可能尚未就位：没就位就没有窗口可废，typeof 跳过即正确空操作。
+  if (typeof invalidateTrackWindows === "function") invalidateTrackWindows();
   DEVICE_EVENTS.pending = true;
   if (DEVICE_EVENTS.timer || DEVICE_EVENTS.busy) return;
   DEVICE_EVENTS.timer = setTimeout(() => { DEVICE_EVENTS.timer = 0; refreshDeviceInventory(); }, 120);
@@ -1867,7 +1940,7 @@ function guidePlaybackDevice(intent) {
   const prefix = PLY.deviceKey && $("#ply-body") ? "ply" : "pb";
   const wrap = PB.loaded && !PB.devicesError && PB.devices.length ? $("#" + prefix + "-term-wrap") : null;
   if (!wrap) { setView("devices"); return; }
-  closeSleepPopovers();
+  if (typeof closeSleepPopovers === "function") closeSleepPopovers();
   wrap.open = true;
 }
 function takePlaybackIntent(deviceKey, changed) {
@@ -1930,6 +2003,45 @@ function paintEqButton(btn, on, bypass) {
 function paintBarEq(key) {
   paintEqButton($("#pb-eq"), eqEnabledFor(key), false);
 }
+// 阶段 island-player 切块先行件（2027-01-01，计划第二批）：播放器控制台引擎从岛包同步面
+// 切出为 /dist/island-player.js，islands.js 求值即发起抓取并把 promise 挂在 islandPlayerReady()。
+// boot 可达的开屏入口一律走 openPlayerLazy：先等引擎就位再按老名字调 openPlayer（引擎求值后
+// 符号即在全局，调用面不需要改名）；加载失败给一次可见提示，不留静默死按钮。
+function islandPlayerReady() {
+  const p = globalThis.islandPlayerReady && globalThis.islandPlayerReady();
+  return p && typeof p.then === "function" ? p : Promise.resolve();
+}
+function openPlayerLazy(key) {
+  // 快路径：引擎已在位（岛求值后、以及 vm harness 里直接装载引擎的唯一形态）就同步开屏，
+  // 切块不把主干与测试链的调用时机推后哪怕一个微任务；引擎未到才排队等 promise。
+  if (typeof openPlayer === "function") return openPlayer(key);
+  return islandPlayerReady().then(
+    () => { if (typeof openPlayer === "function") return openPlayer(key); },
+    () => { toast(appT("m896"), "err"); }
+  );
+}
+// 阶段 island-library 切块推广轮二（2027-01-01）：曲库引擎与屏幕壳退出 islands.js，
+// 成岛 /dist/island-library.js。与 player/favorites 不同，曲库 boot 不上屏，islands.js
+// 只登记 islandLibraryReady()——第一次有人等它才发起抓取（失败可重试，同 lazyBundle 语义）。
+// 所有会碰曲库符号的主干入口统一走 libraryGated：引擎已在位同步执行，时序与切块前逐拍
+// 一致（harness 直接装载 browse 源码即此形态）；未位则等岛落地再执行，期间用户已经换屏
+// 的话由各自的入口守卫消化，加载失败与 openPlayerLazy 同口径提示。
+function libraryGated(fn) {
+  if (typeof lbState === "function") return fn();
+  const p = globalThis.islandLibraryReady && globalThis.islandLibraryReady();
+  if (!p || typeof p.then !== "function") return undefined;
+  return p.then(
+    () => {
+      if (typeof lbState !== "function") return undefined;
+      const r = fn();
+      // P2-2：岛交棒即换页签，URL 跟一拍；fn 自身异步时再挂一尾。
+      if (r && typeof r.then === "function") return r.then(x => { syncViewURL(); return x; });
+      syncViewURL();
+      return r;
+    },
+    () => { toast(appT("m896"), "err"); }
+  );
+}
 function playerBarShell() {
   return `<section class="player-bar" id="player-bar" aria-label="${appH("m154")}">
     <div class="pb-left">
@@ -1945,7 +2057,7 @@ function playerBarShell() {
         ${volumePopoverHtml()}
         <button class="pb-eq-btn" id="pb-eq" data-act="pb-eq" aria-pressed="false" title="${appH("eqTitle")}" aria-label="${appH("eqTitle")}">${icon("sliders", 15)}</button>
         ${pbModeShell()}
-        ${sleepPopoverHtml("pb", "")}
+        ${typeof sleepPopoverHtml === "function" ? sleepPopoverHtml("pb", "") : '<span class="pb-sleep-slot"></span>'}
       </div>
     </div>
     <div class="pb-fav">${typeof favoritePlayerShell === "function" ? favoritePlayerShell() : ""}</div>
@@ -1957,7 +2069,7 @@ function initPlayerBar() {
   if (bar && typeof bar.addEventListener === "function") bar.addEventListener("click", e => {
     if (e.target.closest("button,input,select,label,a,summary")) return;
     if (!availablePlaybackDevice(PB.deviceKey)) { guidePlaybackDevice(""); return; }
-    if (PB.deviceKey && typeof openPlayer === "function") openPlayer(PB.deviceKey);
+    if (PB.deviceKey) openPlayerLazy(PB.deviceKey);
   });
   new ResizeObserver(entries => {
     document.documentElement.style.setProperty("--player-bar-height", Math.ceil(entries[0].target.getBoundingClientRect().height) + "px");
@@ -1967,7 +2079,7 @@ function initPlayerBar() {
 }
 function selectPlayerBar(deviceKey) {
   if (PLY.deviceKey && $("#ply-body") && PLY.deviceKey !== deviceKey) {
-    if (deviceKey) return openPlayer(deviceKey);
+    if (deviceKey) return openPlayerLazy(deviceKey);
     closeModal();
   }
   PB.chosen = true;
@@ -2106,7 +2218,9 @@ function paintPlayerBar() {
   for (const sel of ["#pb-prev", "#pb-next", "#pb-pause"]) { const b = $(sel); if (b) b.classList.toggle("busy", sel === busySel); }
   const ppLabel = active && p.playing ? appT("m183") : active && p.state === "paused" ? appT("m159") : appT("m868");
   if (pp && pp.title !== ppLabel) { pp.innerHTML = icon(active && p.playing ? "pause" : "play", 18); pp.title = ppLabel; pp.setAttribute("aria-label", ppLabel); }
-  paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
+  // 引擎未就位时浮层标记还是占位槽（playerBarShell），paintSleepPopover 无对象可画即空转；
+  // island-player 落地后岛侧补挂标记，本行从下一秒起照常生效。
+  if (typeof paintSleepPopover === "function") paintSleepPopover("pb", connected ? key : "", Number(p.sleep_stop_at) || 0);
   paintModePopover("pb", mode, connected);
   paintBarEq(key);
   const mqa = !!(active && p.mqa), mqaSoft = !!(active && p.mqa_degraded), dop = !!(active && p.dop), converted = !!(active && p.converted), strict = (mqa && !mqaSoft) || dop;
@@ -2121,7 +2235,7 @@ function paintPlayerBar() {
     else if (dop) mqaBadge.innerHTML = codecMark("dsd", "DSD");
     else if (mqa) mqaBadge.innerHTML = codecMark("mqa", "MQA");
     else if (fallbackTip) mqaBadge.innerHTML = codecMark("pcm", I18n.t("features.outputFallbackMark"), fallbackTip);
-    const convTip = converted ? [dsdConv ? appT("dsdConverted") : appT("formatConverted"), ratePairTip(p), fallbackTip].filter(Boolean).join(" · ") : "";
+    const convTip = converted ? [dsdConv ? appT("dsdConverted") : appT("formatConverted"), typeof ratePairTip === "function" ? ratePairTip(p) : "", fallbackTip].filter(Boolean).join(" · ") : "";
     const spTip = signalPathTip(p, { active, mqa, mqaSoft, dop, converted });
     const legacyTip = convTip || fallbackTip || (dop ? (p.bit_perfect ? appT("dopBitPerfect") : appT("dopBadge"))
       : (mqaSoft ? appT("mqaDegradedBadge") : (p.bit_perfect ? appT("mqaBitPerfect") : appT("mqaBadge"))));
@@ -2486,7 +2600,7 @@ async function queueRemove(deviceKey, idx) {
   await syncPlayUI();
 }
 async function queueClear(deviceKey) {
-  closeSleepPopovers();
+  if (typeof closeSleepPopovers === "function") closeSleepPopovers();
   const target = requirePlaybackDevice(deviceKey); if (!target) return;
   const prevQueue = S.nodeQueue[deviceKey];
   const prevPlay = S.play[deviceKey];
@@ -2569,7 +2683,7 @@ function plyClear(deviceKey, el) {
   }, PLY_CLEAR_DBL_MS);
 }
 async function queueClearPending(deviceKey) {
-  closeSleepPopovers();
+  if (typeof closeSleepPopovers === "function") closeSleepPopovers();
   const q = S.nodeQueue[deviceKey];
   const ids = ((q && q.tracks) || []).map(t => t.track_id);
   if (!ids.length) { toast(appT("m878"), "warn"); return; }
@@ -2992,12 +3106,15 @@ function codecBadge(c) {
   return badge(c || appT("m005"), kind);
 }
 function shellLibrary() { return shellLibraryBrowser(); }
-async function refreshLibrary() { await refreshLibraryBrowser(); }
+// 阶段 island-library 切块：这几个绘制/刷新入口会从轮询、同步与岛补画等多种来路被叫到，
+// 引擎未位一律静默跳过——切屏门控在岛落地后整壳重画，没什么可补的。
+async function refreshLibrary() { if (typeof refreshLibraryBrowser === "function") await refreshLibraryBrowser(); }
 async function refreshLibraryLive() {
-  if (S.libTab === "playlists") await refreshLibraryBrowser();
+  if (S.libTab === "playlists" && typeof refreshLibraryBrowser === "function") await refreshLibraryBrowser();
+  syncViewURL(); // P2-2 写侧兜底：岛内换页签不经主干，3s 拍把 tab 参数追平
 }
-function paintLibTabs() { paintLibraryBrowserHeader(); }
-function paintLibTab() { paintLibraryBrowserItems(); }
+function paintLibTabs() { if (typeof paintLibraryBrowserHeader === "function") paintLibraryBrowserHeader(); }
+function paintLibTab() { if (typeof paintLibraryBrowserItems === "function") paintLibraryBrowserItems(); }
 function plRow(p) {
   return `<div class="q-row">
     <span class="q-idx mono">${icon("layers", 12)}</span>
@@ -3471,6 +3588,9 @@ function albumFolderAdoptSource(frames, sourceID, source) {
 }
 async function openAlbumPage(artist, album) {
   if (!album && !artist) return;
+  // 阶段 island-library 切块：专辑页直接在曲库视图里铺，函数体裸用 LB/lbState，
+  // 引擎未位先等岛再从顶部重入（同步路径时序与切块前逐拍一致）。
+  if (typeof lbState !== "function") return libraryGated(() => openAlbumPage(artist, album));
   // Album to album through 相似专辑 keeps the origin of the first album, otherwise
   // 返回 would bounce the user into the album they just left. The page layer already
   // on the stack carries that same origin, so the drill reuses it instead of
@@ -3767,7 +3887,7 @@ async function plNewSubmit() {
     closeModal();
     await syncPlaylists();
     const re = PLNEW.reopen; PLNEW.reopen = "";
-    if (re) openPlayer(re);
+    if (re) openPlayerLazy(re);
   } catch (e) { toast(e.message, "err"); }
 }
 async function syncPlaylists() {
@@ -3781,6 +3901,8 @@ async function syncPlaylists() {
 const PLD = { id: "", detail: null, seq: 0, origin: null };
 function playlistPageActive() { return !!PLD.id; }
 async function openPlaylistPage(id) {
+  // 阶段 island-library 切块：同 openAlbumPage，歌单页体裸用 LB/lbState，先等岛再重入。
+  if (typeof lbState !== "function") return libraryGated(() => openPlaylistPage(id));
   if (!id) return;
   const here = navLocation();
   const drilled = playlistPageActive();
@@ -5250,7 +5372,7 @@ Object.assign(ACT, {
   "gs-history-clear": () => gsHistoryClear(),
   "pl-page-back": () => closePlaylistPage(),
   "pl-page-retry": () => playlistPageLoad(),
-  "pl-page-add": () => { toast(appT("plPageAddHint"), "info"); return openLibraryTab("tracks"); },
+  "pl-page-add": () => { toast(appT("plPageAddHint"), "info"); return libraryGated(() => openLibraryTab("tracks")); },
   "pl-item-send": ds => plItemSend(Number(ds.i)),
   "pl-push": ds => openPlPush(ds.id),
   "pl-item-up": ds => plItemMove(Number(ds.i), -1),
@@ -5266,7 +5388,7 @@ Object.assign(ACT, {
   "tp-goto-nodes": () => { closeModal(); setView("nodes"); },
   "track-play-go": () => trackPlayGo(),
   "play-stop": ds => playStop(ds.id),
-  "pb-device-pick": ds => { closeSleepPopovers(); return selectPlayerBar(ds.deviceKey || ""); },
+  "pb-device-pick": ds => { if (typeof closeSleepPopovers === "function") closeSleepPopovers(); return selectPlayerBar(ds.deviceKey || ""); },
   // 阶段 D2c 子轮一：ply-device-pick 与 sleep-set/sleep-cancel 随设备/睡眠浮层簇迁入
   // frontend/packages/control/player.js 的 Object.assign(ACT, …)；pb-device-pick 留在主干。
   "queue-prev": ds => queueMove(ds.id, "prev"),
@@ -5302,7 +5424,7 @@ Object.assign(ACT, {
       else if (S.nodeQueue[deviceKey]) S.nodeQueue[deviceKey].mode = ds.mode;
       if (ds.mode === "shuffle") toast(appT("plyShuffleLocked"), "ok");
       else toast(appT("queueModeChanged", { mode: appT(def[2]) }), "ok");
-      closeSleepPopovers();
+      if (typeof closeSleepPopovers === "function") closeSleepPopovers();
       await refreshPlayerBar();
       if (inConsole && PLY.deviceKey === deviceKey) paintPlayerLive();
     } catch (e) {
@@ -5437,7 +5559,7 @@ Object.assign(ACT, {
   "pb-eq": async () => {
     if (!PB.deviceKey) { toast(appT("m174"), "warn"); return; }
     PLY.eqOpen = true;
-    await openPlayer(PB.deviceKey);
+    await openPlayerLazy(PB.deviceKey);
   }
 });
 Object.assign(CHG, {
@@ -5546,7 +5668,12 @@ function paintSearch() {
   const v = S.view;
   if (v === "overview") { paintOvRecent(); paintOvPlaylists(); }
   else if (v === "devices") { if (typeof paintTopology === "function") paintTopology(); if (typeof paintTerminalSearch === "function") paintTerminalSearch(); }
-  else if (v === "library") libraryBrowserSearch(S.search);
+  else if (v === "library") {
+    // 阶段 island-library 切块：占位期间引擎未位，等岛落地后用当下的 S.search 补一次，
+    // 用户不必重新敲字。
+    if (typeof libraryBrowserSearch === "function") libraryBrowserSearch(S.search);
+    else libraryGated(() => { if (S.view === "library" && typeof libraryBrowserSearch === "function") libraryBrowserSearch(S.search); });
+  }
   // 阶段 D2c: the audit view keeps its own shell in the lazy admin bundle.
   else if (v === "audit" && typeof paintAudit === "function") paintAudit();
 }
@@ -5685,9 +5812,11 @@ async function gsSeeAll(cat) {
   const q = GS.q;
   gsClose();
   S.search = q;
-  if (typeof openLibraryTab === "function") await openLibraryTab(cat);
+  // 阶段 island-library 切块：原先的 typeof 静默跳过会在岛未位时把「直达分类」整个吞掉，
+  // 改走门控——岛落地后照常直达，词也照常接手。
+  await libraryGated(() => openLibraryTab(cat));
   const box = $("#global-search"); if (box) box.value = q;
-  if (typeof libraryBrowserSearch === "function") libraryBrowserSearch(q);
+  libraryGated(() => libraryBrowserSearch(q));
 }
 async function gsPick(i) {
   const it = GS.items[i];
@@ -5728,9 +5857,6 @@ function boot() {
   document.addEventListener("click", e => {
     const wrap = $("#pb-mode");
     if (wrap && wrap.open && !wrap.contains(e.target)) wrap.open = false;
-    if (e.target.closest && e.target.closest("#pb-mode summary")) {
-      const fav = $("#pb-favorite-menu"); if (fav) fav.open = false;
-    }
   });
   document.addEventListener("change", onChange);
   document.addEventListener("input", onInput);
@@ -5778,7 +5904,8 @@ function boot() {
     window.addEventListener("resize", () => { if (PLY.eqOpen && PLY.eq) { paintEqThumbs(); paintEqCurve(); } });
   }
   initPlayerBar();
-  setView("overview");
+  // P2-2：还原先行——URL 带着视图来,bottom 的 overview 默认就不能先把参数洗掉。
+  if (!restoreViewFromURL()) setView("overview");
   bootstrapExperience();
   // bootstrapExperience can skip its session read while another auth flow is in
   // flight, so the gate is also evaluated directly at boot.

@@ -134,23 +134,39 @@ test("finite precache covers index assets and controller additions, never server
   // 自身顶层的 Object.assign(ACT/CHG/globalThis, …) 才留在包里的；漏发布、被摇掉或
   // 岛没注册，症状都是离线壳照常装完、音乐库一片空白。这里钉住壳标签、宿主 id 句柄
   // 与几个只有引擎里才有的 ACT 键，让构建退化在测试里红，而不是在浏览器里。
+  // 阶段 island-library 切块推广轮二：引擎与壳退出 islands.js，改由 /dist/island-library.js
+  // 携带（islands.js 只登记 islandLibraryReady()，首次进曲库视图才抓），探针随之换载体；
+  // 反向钉与预缓存钉同 player/favorites 口径。
   const bundle = source("dist/islands.js");
+  const libraryBundle = source("dist/island-library.js");
   for (const needle of ["zephyr-library-browser", "lb-island", '"lb-open"', '"lb-album-select"', '"lb-artist-mode"']) {
-    assert.ok(bundle.includes(needle), `the islands bundle must carry the library engine (${needle})`);
+    assert.ok(libraryBundle.includes(needle), `the island-library bundle must carry the library engine (${needle})`);
   }
+  assert.equal(bundle.includes('"lb-album-select"'), false, "the islands bundle must no longer ship the library engine — the split would be cosmetic otherwise");
+  assert.ok(h.paths.includes("/dist/island-library.js"), "the library island must be precached; the lazy kick needs it offline too");
   // 收藏屏这一半更要钉住：它的岛没有自己的 Custom Element，宿主容器（#ov-favorites 与
-  // 「我喜欢的」页签区域）由主干 app.js 铺出，绘制逻辑全靠 islands.js 里那条纯副作用
-  // import 让 Rollup 认为可达。导入一旦被当成无用行删掉，离线壳照常装完、收藏屏一片空白。
-  // 宿主 id 与批量条/预览区/专辑墙的 ACT 键只存在于引擎里，拿它们当探针最稳。
+  // 「我喜欢的」页签区域）由主干 app.js 铺出。island-favorites 切块推广后引擎单独成
+  // /dist/island-favorites.js（islands.js 求值即动态导入），探针随之换载体。宿主 id 与
+  // 批量条/预览区/专辑墙的 ACT 键只存在于引擎里，拿它们当探针最稳；反向钉同样关键——
+  // 引擎若还赖在 islands.js 里，切块就只是文件名游戏，boot 同步面一点没瘦。
+  const favoritesBundle = source("dist/island-favorites.js");
   for (const needle of ['fav-list', '"favorite-preview-kind"', '"favorite-bulk-enqueue"', '"favorite-album-open"']) {
-    assert.ok(bundle.includes(needle), `the islands bundle must carry the favorites engine (${needle})`);
+    assert.ok(favoritesBundle.includes(needle), `the island-favorites bundle must carry the favorites engine (${needle})`);
   }
+  assert.equal(bundle.includes('"favorite-preview-kind"'), false, "the islands bundle must no longer ship the favorites engine");
+  assert.ok(h.paths.includes("/dist/island-favorites.js"), "the favorites island must be precached; it rides no script tag");
   // 阶段 D2c 子轮一：播放器控制台屏幕簇同样是「无壳岛 + 纯副作用 import」——#ov-player
   // 骨架仍由主干铺出，开屏/睡眠/队列拖排/加轨/交接逻辑全在 packages/control/player.js。
   // 这些 ACT 键与函数名只存在于岛源里，主干一旦被误当成仍自带该簇，探针就会红。
+  // 阶段 island-player 切块先行件：引擎退出 /dist/islands.js 的 boot 同步面，改由第二产物
+  // /dist/island-player.js 携带（islands.js 求值即动态导入）。探针随之换载体——放错包，
+  // 离线开屏就是一次 404 后彻底白屏。
+  const playerBundle = source("dist/island-player.js");
   for (const needle of ['"ply-q-fullscreen"', '"sleep-set"', '"ply-save"', "plyAddLoad"]) {
-    assert.ok(bundle.includes(needle), `the islands bundle must carry the player console engine (${needle})`);
+    assert.ok(playerBundle.includes(needle), `the island-player bundle must carry the player console engine (${needle})`);
   }
+  assert.equal(bundle.includes('"ply-q-fullscreen"'), false, "the islands bundle must no longer ship the player engine — the split would be cosmetic otherwise");
+  assert.ok(h.paths.includes("/dist/island-player.js"), "the split island must be precached; it ships on no script tag, so the index scan cannot pull it in");
   // 阶段 D2c 子轮二：频谱画布引擎是「无壳引擎伴侣」——没有 Custom Element，全靠
   // islands.js 的侧挂 import 保持可达，再由岛体调 globalThis.plyFxHostBind?.() 让主干
   // app.js 把 PLY_FX_* 别名与唯一实例接上。前两根探针证明引擎本体在包里，第三根证明
@@ -334,6 +350,9 @@ test("worker never intercepts data, endpoint config, arbitrary URLs, authenticat
   for (const [url, options] of exclusions) assert.equal((await h.request(url, options)).intercepted, false, url);
   assert.equal(h.fetched.length, 0);
   assert.equal(h.store.size, 0);
+  // P2-2 反向对照：视图查询（view/tab/pair）的根导航必须仍能拿壳——离线重载的还原入口。
+  assert.equal((await h.request("/?view=library&tab=artists", navigation)).intercepted, true, "view-query navigation keeps the offline shell");
+  assert.equal((await h.request("/?pair=123456", navigation)).intercepted, true, "pair deep links keep the offline shell");
 });
 
 class Element {

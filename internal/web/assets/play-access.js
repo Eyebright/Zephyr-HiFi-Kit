@@ -43,6 +43,8 @@ function pairDeepCode() {
       const u = new URL(location.href || (location.host || ""));
       u.searchParams.delete("pair");
       history.replaceState(null, "", u.pathname + (u.search || "") + (u.hash || ""));
+      // P2-2：洗码后视图同步补一拍——pair 优先只让到深链被消费为止。
+      if (typeof syncViewURL === "function") syncViewURL();
     }
   } catch (e) { /* a platform that refuses the scrub keeps the code usable */ }
   return code;

@@ -1113,8 +1113,9 @@ test('背景效果偏好从设置卡片往返：写盘、就地生效、重载�
   expect(round.select).toBe('curve');
 
   // 重载：岛包重新求值并绑定，风格从盘里回来，预览端（控制台实例）与设置端同步。
+  // P2-2 后重载按 URL 还原视图——这里停在设置面（?view=settings），不再是主页。
   await page.reload();
-  await expect(page.locator('#view')).toHaveAttribute('data-view', 'overview');
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'settings');
   await expect.poll(() => page.evaluate(() => typeof PLY_FX_STYLE_KEY === 'string' && plyFxStyle()),
     { timeout: 15_000 }).toBe('curve');
   const hw = await openPlayerConsole(page, seed);
@@ -1341,8 +1342,9 @@ test('随意听的两档偏好从设置卡片往返：存本机、开台就带�
     await page.evaluate(() => settingsT('随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。')));
 
   // 重载：档位从盘里回来，两个控件都落在本机存的那份上。
+  // P2-2 后重载按 URL 还原视图——这里停在设置面，openSettings 对已在位的设置页是幂等重入。
   await page.reload();
-  await expect(page.locator('#view')).toHaveAttribute('data-view', 'overview');
+  await expect(page.locator('#view')).toHaveAttribute('data-view', 'settings');
   await openSettings(page, 'profile');
   const again = page.locator('#settings-block-profile .settings-radio-card');
   expect(await again.locator('#radio-narrow-axis').inputValue()).toBe('genre');
