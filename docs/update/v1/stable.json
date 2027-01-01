@@ -1,14 +1,37 @@
 {
   "schema": "update/v1",
   "channel": "stable",
-  "sequence": 1798086704,
-  "generated_at": 1798721361,
-  "not_after": 1802609361,
+  "sequence": 1798086705,
+  "generated_at": 1798767158,
+  "not_after": 1802655158,
   "key_id": "zephyr-update-2026a",
   "server": {
-    "recommended": "1.25",
+    "recommended": "1.26",
     "min_supported": "1.10",
     "versions": [
+      {
+        "version": "1.26",
+        "artifacts": [
+          {
+            "name": "Zephyr-HiFi-Kit-server-1.26.tar.gz",
+            "os": "linux",
+            "arch": "amd64",
+            "format": "tar.gz",
+            "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-server-1.26.tar.gz",
+            "size": 80796314,
+            "sha256": "2aa68a8863b5bc0ad66379b94cbdf7ccb63fff2cd012ee5a9ea880a2dda7118b"
+          },
+          {
+            "name": "Zephyr-HiFi-Kit-server-1.26-windows-amd64.zip",
+            "os": "windows",
+            "arch": "amd64",
+            "format": "zip",
+            "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-server-1.26-windows-amd64.zip",
+            "size": 44357827,
+            "sha256": "778c8c8e66dc67890b98e684b08f8bc87bddf30f2236b17006e8fd083a6e443c"
+          }
+        ]
+      },
       {
         "version": "1.25",
         "artifacts": [
@@ -474,6 +497,97 @@
         "arm64-v8a",
         "armeabi-v7a"
       ]
+    },
+    {
+      "platform": "linux",
+      "arch": "amd64",
+      "flavor": "audio",
+      "format": "tar.gz",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-audio-amd64.tar.gz",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-audio-amd64.tar.gz",
+      "size": 18215897,
+      "sha256": "78c6235e2de9a3578495c58455e2433ee8ea9a24b4102afec3188b9ab276be6a"
+    },
+    {
+      "platform": "linux",
+      "arch": "amd64",
+      "flavor": "management",
+      "format": "deb",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-linux-amd64.deb",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-linux-amd64.deb",
+      "size": 4971100,
+      "sha256": "ec0e1c7a93e9efda85feeea2080eee110135433482962510ff20c9d07cbf4e02"
+    },
+    {
+      "platform": "linux",
+      "arch": "amd64",
+      "flavor": "management",
+      "format": "tar.gz",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-linux.tar.gz",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-linux.tar.gz",
+      "size": 27904374,
+      "sha256": "16ca1bc41fd921c9b30223888deb7a278b5b57456fcc427937d63cfbe2f220b1"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "flavor": "audio",
+      "format": "tar.gz",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-audio-arm64.tar.gz",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-audio-arm64.tar.gz",
+      "size": 16521709,
+      "sha256": "6a2bca9a290068ff30fc224fa2b5f182ce2d5a84ebf1e9185777ff5c567ed0fe"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "flavor": "management",
+      "format": "deb",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-linux-arm64.deb",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-linux-arm64.deb",
+      "size": 4496552,
+      "sha256": "c28269624eace0e41e836e04c622f716ef9b3696d58884de7d7e3ec1c6ac6523"
+    },
+    {
+      "platform": "linux",
+      "arch": "armhf",
+      "flavor": "audio",
+      "format": "tar.gz",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-audio-armhf.tar.gz",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-audio-armhf.tar.gz",
+      "size": 9502613,
+      "sha256": "b1d1d539ac46cb1fb44e5f969c9c6cb69ebbe89d05e10675fd58c5d354ca4e71"
+    },
+    {
+      "platform": "linux",
+      "arch": "armhf",
+      "flavor": "management",
+      "format": "deb",
+      "version": "1.26",
+      "min_server": "1.26",
+      "max_server": "1.26",
+      "name": "Zephyr-HiFi-Kit-terminal-1.26-linux-armhf.deb",
+      "url": "https://github.com/Eyebright/Zephyr-HiFi-Kit/releases/download/v1.26/Zephyr-HiFi-Kit-terminal-1.26-linux-armhf.deb",
+      "size": 4729850,
+      "sha256": "451da2903f57457d8f780373423a41e845a80f74e922b3ad08a6b1e0f6c53d74"
     },
     {
       "platform": "linux",
