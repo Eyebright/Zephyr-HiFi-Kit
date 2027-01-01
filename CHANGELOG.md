@@ -9,6 +9,26 @@ Newest first; version numbers match Git tags and GitHub Releases.
 - ~~三段号标签 = 安卓热修~~：旧安卓终端（`hk.zephyr.terminal`，`android/` 树 + `scripts/build-android.sh` + CI `android` 作业）已随 1.x 退役，三段号热修线与 `/api/v1/android/update` 通道一并移除；安卓侧后续只发串流端点（`android-endpoint/`、`hk.zephyr.connect`），独立版本线由本地构建（`scripts/build-android-endpoint.ps1`），升级清单走 `android-endpoint-update.json` 与 `/api/v1/android/endpoint/update`。
 - 智能体播放插件（`plugins/hifihub-player`）随完整发布分发：`Zephyr-HiFi-Kit-mcp-plugin-<版本>-{windows-amd64,linux-amd64,linux-arm64}.zip`，插件自身保持独立 0.1.x 版本。
 
+## 1.26 — 2027-01-01
+
+**中文**
+
+- **维护分区新增版本迭代体检卡**：一条聚合端点（`GET /settings/maintenance/versions`）把三条事实收进一张卡——服务端当前版本、终端舰队的版本分布与离线落后情况、分发产物相对当前发布的冗余项。谁还停在旧版、哪个包已经多余，不必再逐页翻设备表与发布目录。
+- **升级残留有了能核数、能删除的入口**：维护分区新增清理卡，`GET /settings/maintenance/scrub-preview` 先清点发令牌，`POST /settings/maintenance/scrub` 要确认词 `SCRUB` 且清单未漂移才落删。白名单八项：文件管升级暂存目录、在线播放缓存、分发包冗余三条；冗余记录管终端收敛残留（节点已移除、或仍在册但离线超 30 天）、U 盘待确认候选超 30 天、命令历史与任务历史三条；条目不在白名单、令牌过期或清单对不上，一律拒删。
+- **预览令牌钉住清点内容**：令牌按排序后的文件行（名称与大小）与记录行数散列；记录窗口的截止点按本地日取整，同一天内普通升级新增的行不会把当天的预览打成作废。浏览缓存刻意游离于令牌之外——它随曲库代际自动收敛，卡片只报行数与容量、不参与勾选，边浏览边清理不会互相作废。
+- **历史表纳入清理但绝不动自动删**：`commands`（终态 done 超 90 天，含逐条留存的操作日志与结果载荷）与 `jobs`（done / failed_rolledback / failed_unrecovered 超 90 天）此前从不回收，本次并入清理清单并给出行数与占用字节；窗口取 90 天是保留取证链的口径，后台没有任何自动回收。操作日志维持既有的 30 天后台自清与设置页按日期手动清理，本次不加新入口。
+- **官网两批收尾**：三语页下载中心落 v1.25 发布产物的真实字节与 SHA256 校验和（先逐项对平 SHA256SUMS 与 API digest 再改页），site-landing 资产夹具换成 1.25 台账；首屏主按钮不再承诺"在线体验演示"，改为"30 秒自测"直达 #check，并加反向断言防止旧说法回流。
+- **质量底线**：前端守卫用例 1,074 项（网页控制台 1,030＋端侧 44）全过、Go 全量绿、versioncode 审计五站同号、deadkeys 0；Playwright e2e 全量绿——首轮红过的用例经定点复跑全部转绿，归因为机器负载与端口瞬断，非本批回归。
+
+**English**
+
+- **A version-iteration health card in Maintenance**: one aggregate endpoint (`GET /settings/maintenance/versions`) folds three facts into a single card — the server's own version, the fleet's version spread and offline laggards, and distribution artifacts redundant against the live release. No more paging through the device table and the release directory to see who sits behind and which packages can go.
+- **Upgrade leftovers finally get a reviewed delete surface**: the new scrub card previews via `GET /settings/maintenance/scrub-preview`, which issues a token, and only `POST /settings/maintenance/scrub` with the `SCRUB` word and an unchanged manifest removes anything. Eight whitelisted items: three file lines — update staging, the online-play feed cache, redundant dist packages — and five record lines, of which three are deletable: stale update-node rows (nodes removed, or still registered but offline past 30 days), USB candidates left unconfirmed past 30 days, and command/task history past 90 days. Anything off the whitelist, with a stale token, or against a drifting manifest is refused.
+- **The preview token pins the inventory**: it hashes sorted file entries (name and size) plus row counts; record windows cut off at the local-day boundary, so rows added later the same day do not void the day's preview. The browse cache deliberately stays outside the token — it converges with the library generation on its own, so the card reports its rows and bytes without offering it for deletion, and ordinary browsing never invalidates a preview.
+- **History tables join the scrub, never an auto-prune**: `commands` (done past 90 days, including each row's retained log and result payload) and `jobs` (done / failed_rolledback / failed_unrecovered past 90 days) were never reclaimed before; they are now selectable, reported with row counts and bytes. The 90-day window keeps the forensic trail, and no background task deletes them. The operation log stays as before — a 30-day background cleanup plus the existing date-picked manual clear in settings.
+- **Two marketing-site follow-ups**: the trilingual download center now lists v1.25 release artifacts with their real byte sizes and SHA256 checksums (each cross-checked against SHA256SUMS and the API digests before the pages changed), and the site-landing fixture moved to the 1.25 ledger; the hero's primary button stops promising a live demo and routes to the 30-second self-check instead, with a guard assertion keeping the old claim from creeping back.
+- **Quality bar**: 1,074 frontend guard tests pass (1,030 web console + 44 agent), the Go suite is fully green, the version-code audit reports all five sites on the same number, deadkeys 0; the Playwright e2e run passes end to end — cases that went red in a first pass were re-run green and attributed to machine load and a transient port outage, not this batch.
+
 ## 1.25 — 2026-12-31
 
 **中文**

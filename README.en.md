@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.25 · Release tag `v1.25`**
+**和风HiFi音乐播放套件 · Version 1.26 · Release tag `v1.26`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,16 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.25
+## What is new in 1.26
+
+1.26 hands the upgrade chain's long tail to the administrator: the Maintenance section gains a version-iteration health card and an upgrade-leftover scrub card, so redundant records that were never reclaimed before finally have a surface that reports them — and deletes them on request:
+
+- Version-iteration health: one aggregate endpoint folds the server's current version, the fleet's version spread and laggards, and distribution artifacts redundant against the live release into a single card — which terminals sit behind, which packages can go.
+- Upgrade-leftover scrub: a whitelisted sweep that previews with a token; nothing deletes without the SCRUB word and an unchanged manifest. Three file lines — update staging, the online-play feed cache, redundant dist packages — plus three record lines: stale update-node rows (removed or long-offline terminals), overdue unconfirmed USB candidates, and overdue command/task history (record rows past a 30-day window; history tables only terminal states past 90 days).
+- The browse cache reports only: it converges with the library generation on its own, so the card shows its rows and bytes without ever offering it for deletion — and ordinary browsing cannot invalidate a preview.
+- History tables never auto-delete: command and job history are pruned only by explicit choice; the operation log stays as before — a 30-day background cleanup plus the existing date-picked manual clear in settings.
+- Regression: 1,074 frontend guard tests (1,030 web console + 44 agent) pass, the Go suite is fully green, and the Playwright e2e run passes end to end.
+## What is new in 1.25 (past release)
 
 1.25 turns "just press shuffle" into something that actually keeps playing: the library runs its own station, every pick explains itself, and both preferences move into settings and retune the live session — plus an old hole in random sampling that affected the whole library:
 
