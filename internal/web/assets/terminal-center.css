@@ -1,5 +1,6 @@
 #terminal-center { min-width: 0; }
-.tc-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--soft); padding-bottom: 10px; }
+/* 分隔线归位到页签行上方：拓扑/列表那排头与 终端/任务记录+高级维护 这排之间断行，行下不再压线（工作区首张卡自带边界）。 */
+.tc-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; border-top: 1px solid var(--soft); padding-top: 10px; }
 .tc-tabs .btn { min-height: 36px; border-radius: 8px; }
 .tc-tabs .btn.active { color: var(--gold); background: rgba(var(--amber-rgb),.09); border-color: rgba(var(--amber-rgb),.28); }
 /* 高级维护并入页签行：靠右贴边，与终端/任务记录同排；换行时整组落到下一行右侧。 */
