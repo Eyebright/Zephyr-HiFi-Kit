@@ -410,6 +410,11 @@ func (a *API) routes() {
 	a.adminScope("POST /api/v1/update/check", a.updateCheck)
 	a.adminScope("POST /api/v1/update/apply", a.updateApply)
 	a.adminScope("POST /api/v1/update/auto", a.updateAuto)
+	// The upgrade policy the administrator answers once, plus the two controls the
+	// overview offers on top of it.
+	a.adminScope("POST /api/v1/update/follow", a.updateFollowSet)
+	a.adminScope("POST /api/v1/update/follow/freeze", a.updateFollowFreeze)
+	a.adminScope("POST /api/v1/update/follow/retry", a.updateFollowRetry)
 	a.adminScope("GET /api/v1/update/fleet", a.updateFleet)
 	a.adminScope("POST /api/v1/update/fleet/policy", a.updateFleetPolicy)
 	a.adminScope("POST /api/v1/update/fleet/converge", a.updateFleetConverge)

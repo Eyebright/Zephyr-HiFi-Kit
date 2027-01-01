@@ -11279,6 +11279,490 @@
     },
     {
       "indent": "  ",
+      "key": "m1049",
+      "quoted": true,
+      "values": [
+        "自动跟随升级",
+        "自動跟隨升級",
+        "Auto-follow upgrades"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1050",
+      "quoted": true,
+      "values": [
+        "还没有选择升级策略，服务端不会自行重启。",
+        "還沒有選擇升級策略，伺服器不會自行重啟。",
+        "No upgrade policy has been chosen, so the server will not restart on its own."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1051",
+      "quoted": true,
+      "values": [
+        "选择策略",
+        "選擇原則",
+        "Choose policy"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1052",
+      "quoted": true,
+      "values": [
+        "改策略",
+        "改原則",
+        "Change policy"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1053",
+      "quoted": true,
+      "values": [
+        "一键重试",
+        "一鍵重試",
+        "Retry now"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1054",
+      "quoted": true,
+      "values": [
+        "冻结自动升级",
+        "凍結自動升級",
+        "Pause auto-upgrades"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1055",
+      "quoted": true,
+      "values": [
+        "恢复自动升级",
+        "恢復自動升級",
+        "Resume auto-upgrades"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1056",
+      "quoted": true,
+      "values": [
+        "终端会自动跟随服务端版本。",
+        "終端會自動跟隨伺服器版本。",
+        "Terminals still follow the server's version."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1057",
+      "quoted": true,
+      "values": [
+        "终端升级也已一起暂停。",
+        "終端升級也已一起暫停。",
+        "Terminal upgrades are paused as well."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1058",
+      "quoted": true,
+      "values": [
+        "升级策略",
+        "升級原則",
+        "Upgrade policy"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1059",
+      "quoted": true,
+      "values": [
+        "这个选择只需做一次，之后可随时在总览页调整。",
+        "這個選擇只需做一次，之後可隨時在總覽頁調整。",
+        "This choice is made once; the overview lets you change it any time."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1060",
+      "quoted": true,
+      "values": [
+        "自动跟随",
+        "自動跟隨",
+        "Auto-follow"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1061",
+      "quoted": true,
+      "values": [
+        "新版本先观察一段时间，终端空闲时自动升级，失败即停手等待处理。",
+        "新版本先觀察一段時間，終端空閒時自動升級，失敗即停手等待處理。",
+        "A new release waits out its observation window, then upgrades idle terminals and stops after a failure."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1062",
+      "quoted": true,
+      "values": [
+        "仅提示",
+        "僅提示",
+        "Notify only"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1063",
+      "quoted": true,
+      "values": [
+        "发现新版本只告诉你，服务端与终端都等你点头。",
+        "發現新版本只告訴你，伺服器與終端都等你點頭。",
+        "New releases are reported and nothing moves until you say so."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1064",
+      "quoted": true,
+      "values": [
+        "固定版本",
+        "固定版本",
+        "Stay on this version"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1065",
+      "quoted": true,
+      "values": [
+        "不再查询更新源，只有手动检查时才动。",
+        "不再查詢更新源，只有手動檢查時才動。",
+        "The release feed is not polled; only a manual check moves anything."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1066",
+      "quoted": true,
+      "values": [
+        "观察期",
+        "觀察期",
+        "Waiting period"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1067",
+      "quoted": true,
+      "values": [
+        "新版本先放多久再自动升级；选「不等待」即立即生效。",
+        "新版本先放多久再自動升級；選「不等待」即立即生效。",
+        "How long a new release is held back before it is applied; “No wait” applies it at once."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1068",
+      "quoted": true,
+      "values": [
+        "不等待",
+        "不等待",
+        "No wait"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1069",
+      "quoted": true,
+      "values": [
+        "{count} 小时",
+        "{count} 小時",
+        "{count} hours"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1070",
+      "quoted": true,
+      "values": [
+        "保存策略",
+        "儲存原則",
+        "Save policy"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1071",
+      "quoted": true,
+      "values": [
+        "待选择",
+        "待選擇",
+        "Awaiting choice"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1072",
+      "quoted": true,
+      "values": [
+        "观察中",
+        "觀察中",
+        "Observing"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1073",
+      "quoted": true,
+      "values": [
+        "已停手",
+        "已停手",
+        "Halted"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1074",
+      "quoted": true,
+      "values": [
+        "已冻结",
+        "已凍結",
+        "Paused"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1075",
+      "quoted": true,
+      "values": [
+        "已固定",
+        "已固定",
+        "Pinned"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1076",
+      "quoted": true,
+      "values": [
+        "未检查",
+        "未檢查",
+        "Not checked yet"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1077",
+      "quoted": true,
+      "values": [
+        "未启用",
+        "未啟用",
+        "Not enabled"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1078",
+      "quoted": true,
+      "values": [
+        "就绪",
+        "就緒",
+        "Ready"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1079",
+      "quoted": true,
+      "values": [
+        "将在终端空闲时自动升级到 v{version}。",
+        "將在終端空閒時自動升級到 v{version}。",
+        "Will upgrade to v{version} once the fleet is idle."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1080",
+      "quoted": true,
+      "values": [
+        "观察期还剩 {time}，之后自动升级到 v{version}。",
+        "觀察期還剩 {time}，之後自動升級到 v{version}。",
+        "v{version} is applied after {time} left in the observation window."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1081",
+      "quoted": true,
+      "values": [
+        "v{version} 自动升级失败，已停手等待处理。",
+        "v{version} 自動升級失敗，已停手等待處理。",
+        "The automatic upgrade to v{version} failed and was halted for you."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1082",
+      "quoted": true,
+      "values": [
+        "发现新版本 v{version}，按当前策略只提示、不自动升级。",
+        "發現新版本 v{version}，依目前原則只提示、不自動升級。",
+        "Release v{version} is available; the policy reports it without applying it."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1083",
+      "quoted": true,
+      "values": [
+        "服务端自升级未启用（例如容器化部署），终端仍会自动收敛。",
+        "伺服器自我更新未啟用（例如容器化部署），終端仍會自動收斂。",
+        "Server self-update is off, for example in a container; terminals still converge on their own."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1084",
+      "quoted": true,
+      "values": [
+        "尚未检查更新源，下一次轮询会给出结果。",
+        "尚未檢查更新源，下一次輪詢會給出結果。",
+        "The release feed has not been polled yet; the next check will report."
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1085",
+      "quoted": true,
+      "values": [
+        "策略来自部署设置",
+        "原則來自部署設定",
+        "Set by the deployment"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1086",
+      "quoted": true,
+      "values": [
+        "升级策略已保存",
+        "升級原則已儲存",
+        "Upgrade policy saved"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1087",
+      "quoted": true,
+      "values": [
+        "已重试，{count} 台终端重新排队",
+        "已重試，{count} 台終端重新排隊",
+        "Retried; {count} terminals went back to the queue"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1088",
+      "quoted": true,
+      "values": [
+        "已冻结自动升级",
+        "已凍結自動升級",
+        "Auto-upgrades paused"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1089",
+      "quoted": true,
+      "values": [
+        "已恢复自动升级",
+        "已恢復自動升級",
+        "Auto-upgrades resumed"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1090",
+      "quoted": true,
+      "values": [
+        "{hours} 小时 {minutes} 分",
+        "{hours} 小時 {minutes} 分",
+        "{hours} h {minutes} min"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1091",
+      "quoted": true,
+      "values": [
+        "{minutes} 分钟",
+        "{minutes} 分鐘",
+        "{minutes} min"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
+      "key": "m1092",
+      "quoted": true,
+      "values": [
+        "已最新",
+        "已最新",
+        "Up to date"
+      ],
+      "sep": ","
+    },
+    {
+      "indent": "  ",
       "key": "m943",
       "quoted": true,
       "values": [

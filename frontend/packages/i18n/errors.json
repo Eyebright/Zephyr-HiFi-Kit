@@ -2294,6 +2294,15 @@
     },
     {
       "indent": "  ",
+      "key": "update_follow_invalid",
+      "values": [
+        "无法保存跟随策略，请选择自动跟随、仅提示或固定版本，观察期需在 0 到 168 小时之间。",
+        "無法儲存跟隨原則，請選擇自動跟隨、僅提示或固定版本，觀察期須介於 0 至 168 小時。",
+        "Unable to save the follow policy. Choose auto-follow, notify only, or pinned, and keep the soak window between 0 and 168 hours."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "registration_token_not_found",
       "values": [
         "注册令牌不存在。",

@@ -470,6 +470,81 @@ type ServerUpdateState struct {
 	Source     string `json:"source,omitempty"`
 	Trust      string `json:"trust,omitempty"`
 	ManualFrom string `json:"manual_from,omitempty"`
+
+	// PendingVersion is the release the auto-follow waiting room is holding back, and
+	// PendingSince the moment the feed first offered it. Together they give a new
+	// release a soak window instead of letting it restart the server the minute it is
+	// published; a manual apply ignores the window because an operator asked for it.
+	PendingVersion string `json:"pending_version,omitempty"`
+	PendingSince   int64  `json:"pending_since,omitempty"`
+	// AutoFailedVersion records the release an unattended apply gave up on. It is
+	// kept per version so "stop after a failure" cannot turn into a restart loop,
+	// while a later release still gets its own unattended try.
+	AutoFailedVersion string `json:"auto_failed_version,omitempty"`
+}
+
+// Update policy modes chosen once by the administrator.
+const (
+	// FollowAuto follows the release feed: the server soaks, applies when idle and
+	// lets terminals converge behind it.
+	FollowAuto = "auto"
+	// FollowNotify checks the feed and reports what it finds, but applies nothing
+	// without an explicit click. Terminals still follow the server's own version.
+	FollowNotify = "notify"
+	// FollowPinned stops polling the feed altogether: this instance moves when the
+	// operator says so, not when a release appears.
+	FollowPinned = "pinned"
+)
+
+// UpdateFollow is the instance-wide upgrade policy: what the admin chose, whether
+// they have been asked yet, and the controls that pause the choice temporarily.
+// It is persisted apart from ServerUpdateState because the latter is rewritten by
+// every check and apply, and an in-flight upgrade must never overwrite a decision.
+type UpdateFollow struct {
+	// Mode is FollowAuto, FollowNotify or FollowPinned.
+	Mode string `json:"mode"`
+	// Decided records that an administrator (or an explicit deployment setting)
+	// answered the one-time question. Undecided means the derived default is only
+	// being shown, so nothing automatic runs yet.
+	Decided bool `json:"decided"`
+	// Source is "admin" for a console choice, "config" for a deployment default.
+	Source string `json:"source,omitempty"`
+	// DecidedAt and FrozenAt are unix seconds for the audit trail.
+	DecidedAt int64 `json:"decided_at,omitempty"`
+	FrozenAt  int64 `json:"frozen_at,omitempty"`
+	// SoakHours is how long a new release waits before auto-follow applies it. Zero
+	// means no waiting room.
+	SoakHours int `json:"soak_hours"`
+	// Frozen parks the automatic half of the policy without discarding it, so a
+	// listening season or a maintenance window can be honoured and then resumed.
+	Frozen bool `json:"frozen"`
+}
+
+// FollowView is UpdateFollow as the console sees it: the stored choice plus the
+// state the update loop derives from it. Reason is a stable token so the interface
+// can translate it instead of echoing server-side sentences.
+type FollowView struct {
+	UpdateFollow
+	// Enabled says the self-update subsystem is switched on at all. A deployment
+	// that upgrades by container image turns it off, and the console must say so
+	// rather than offer a policy that can never act.
+	Enabled bool `json:"enabled"`
+	// FleetActive reports that terminals converge to the server version on their own.
+	FleetActive bool `json:"fleet_active"`
+	// Active is the resolved answer for the server itself: a newer release inside its
+	// window will be applied unattended once the fleet is idle.
+	Active bool   `json:"active"`
+	Reason string `json:"reason"`
+	// PendingVersion/ReadyAt describe the soak window for the release currently held
+	// back; Waiting is true while ReadyAt is still in the future.
+	PendingVersion string `json:"pending_version,omitempty"`
+	// ManualFrom is the floor version the signed chain demands for the pending
+	// release, present only while the policy reason is "manual".
+	ManualFrom string `json:"manual_from,omitempty"`
+	ReadyAt    int64  `json:"ready_at,omitempty"`
+	Waiting    bool   `json:"waiting,omitempty"`
+	CheckedAt      int64  `json:"checked_at,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
 }
 
 // FleetUpdatePolicy controls server-driven terminal convergence.
