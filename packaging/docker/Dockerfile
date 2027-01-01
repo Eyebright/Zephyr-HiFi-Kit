@@ -3,7 +3,7 @@
 # enforce-mode signature verification. No systemd/apt assumptions: the binary
 # runs directly, all state lives in the /data volume.
 # syntax=docker/dockerfile:1
-FROM golang:1.28-bookworm AS build
+FROM golang:1.27-bookworm AS build
 ARG TARGETARCH
 ARG VERSION=0.88
 RUN apt-get update \
