@@ -363,8 +363,10 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	}
 	s.radio.mu.Unlock()
 	// Starting radio must make sound even on an empty queue, so this one call may start
-	// playback; a device that is already playing is never idle and stays untouched.
-	s.radioTopUp(ctx, target, true)
+	// playback; a device that is already playing is never idle and stays untouched. What it
+	// starts is the oldest unplayed row, so a queue with runway keeps hearing itself out
+	// before the first radio entry.
+	s.radioTopUp(ctx, target, startQueuedRow)
 	// The snapshot is a copy, since the caller hands what it returns straight to JSON.
 	snap := s.RadioSnapshot(target.DeviceKey)
 	q, err := s.QueueDevice(nodeID, deviceKey)
@@ -435,7 +437,7 @@ func (s *Server) RadioSetPrefs(ctx context.Context, nodeID, deviceKey string, sc
 	}
 	// Same fill rule as at start, but never auto-playing: retuning an idle device is still
 	// just queue maintenance. A pool the new scope emptied surfaces here as a stall.
-	s.radioTopUp(ctx, target, false)
+	s.radioTopUp(ctx, target, noAutoStart)
 	return s.RadioSnapshot(target.DeviceKey), nil
 }
 
@@ -554,9 +556,10 @@ func (s *Server) radioFace(seed string, sess *RadioSession, scope library.RadioS
 // session is on. With no session it costs one map read, so ordinary playback sees no
 // library traffic at all.
 //
-// allowStart is true only for RadioStart: a top-up runs inside a step, and letting it
-// start playback would race the track that step is about to begin.
-func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowStart bool) {
+// start is startQueuedRow only for RadioStart: a top-up runs inside a step, and letting it
+// pick the next track would race the one that step is about to begin. Even on that path the
+// rows already queued play before the batch does.
+func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, start autoStart) {
 	if s.lib == nil {
 		return
 	}
@@ -631,7 +634,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, allowSta
 	for _, p := range picked {
 		ids = append(ids, p.ID)
 	}
-	if _, _, err := s.enqueueManyDevice(ctx, target, ids, false, allowStart); err != nil {
+	if _, _, err := s.enqueueManyDevice(ctx, target, ids, false, start); err != nil {
 		s.markRadioErr(target.DeviceKey, radioStallQueue, err)
 		return
 	}

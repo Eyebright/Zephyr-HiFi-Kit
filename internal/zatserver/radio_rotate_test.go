@@ -113,7 +113,7 @@ func TestRadioTopUpServesFromTheNewFace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.srv.radioTopUp(context.Background(), target, false)
+	h.srv.radioTopUp(context.Background(), target, noAutoStart)
 
 	live := h.srv.RadioSnapshot(target.DeviceKey)
 	if live == nil {
@@ -179,7 +179,7 @@ func TestRadioStallNamesAPoolTheListenerCanWiden(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, queued, len(face)-1); err != nil {
 		t.Fatal(err)
 	}
-	h.srv.radioTopUp(context.Background(), target, false)
+	h.srv.radioTopUp(context.Background(), target, noAutoStart)
 
 	stalled := h.srv.RadioSnapshot(target.DeviceKey)
 	if stalled.LastErr == "" {
