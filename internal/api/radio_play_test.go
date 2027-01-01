@@ -392,6 +392,7 @@ func TestRadioEndpointsPlayScope(t *testing.T) {
 		{"POST", "/nodes/" + nodeID + "/radio/start"},
 		{"POST", "/nodes/" + nodeID + "/radio/draft"},
 		{"POST", "/nodes/" + nodeID + "/radio/commit"},
+		{"POST", "/nodes/" + nodeID + "/radio/block"},
 		{"GET", "/nodes/" + nodeID + "/radio/status"},
 		{"POST", "/nodes/" + nodeID + "/radio/settings"},
 		{"POST", "/nodes/" + nodeID + "/radio/stop"},
@@ -949,5 +950,56 @@ func TestRadioDraftAlbumsOverHTTP(t *testing.T) {
 	if committed.Radio.Served != total || len(committed.Queue.Tracks) != total {
 		t.Fatalf("album commit served %d/%d rows, want the whole %d: %s",
 			committed.Radio.Served, len(committed.Queue.Tracks), total, b)
+	}
+}
+
+// The row-level 「不再推荐」 over HTTP: the vetoed row leaves the preview, the batch comes back
+// topped up, and the reply carries the radio/draft shape so the panel stores one shape whichever
+// way the batch moved. The queue poll — the panel's other source — agrees.
+func TestRadioDraftBlockVetoOverHTTP(t *testing.T) {
+	base, _, dir, _ := setupFullAPI(t, "dev")
+	nodeID := registerNode(t, base, "radio-block")
+	seedRadioLibrary(t, dir, 40)
+	s, b := doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/draft", map[string]any{"track_id": radioTrackID(0)})
+	if s != http.StatusOK {
+		t.Fatalf("draft: %d %s", s, b)
+	}
+	var drafted, vetoed struct {
+		Draft []zatserver.QueueTrack `json:"draft"`
+	}
+	if err := json.Unmarshal(b, &drafted); err != nil || len(drafted.Draft) != 5 {
+		t.Fatalf("draft reply: %d %s", s, b)
+	}
+	refused := drafted.Draft[0].TrackID
+
+	s, b = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/block", map[string]any{"track_ids": []string{refused}})
+	if s != http.StatusOK {
+		t.Fatalf("block: %d %s", s, b)
+	}
+	if err := json.Unmarshal(b, &vetoed); err != nil || len(vetoed.Draft) != 5 {
+		t.Fatalf("veto reply: %d %s", s, b)
+	}
+	for _, row := range vetoed.Draft {
+		if row.TrackID == refused {
+			t.Fatalf("the vetoed row is still on the board: %s", b)
+		}
+	}
+	if s, b = doJSON(t, "GET", base+"/nodes/"+nodeID+"/queue", nil); s != http.StatusOK {
+		t.Fatalf("queue after veto: %d %s", s, b)
+	}
+	var view struct {
+		Radio *zatserver.RadioStatus `json:"radio"`
+	}
+	if err := json.Unmarshal(b, &view); err != nil || view.Radio == nil || len(view.Radio.Draft) != 5 {
+		t.Fatalf("the queue poll lost the vetoed batch: %s", b)
+	}
+	for _, row := range view.Radio.Draft {
+		if row.TrackID == refused {
+			t.Fatalf("the poll re-served the vetoed row: %s", b)
+		}
+	}
+	// An empty id list is a caller bug, not a silent no-op.
+	if s, _ = doJSON(t, "POST", base+"/nodes/"+nodeID+"/radio/block", map[string]any{"track_ids": []string{}}); s != http.StatusBadRequest {
+		t.Fatalf("empty veto: %d, want 400", s)
 	}
 }

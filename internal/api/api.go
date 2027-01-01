@@ -503,6 +503,7 @@ func (a *API) routes() {
 	a.playScope("POST /api/v1/nodes/{id}/radio/start", a.startRadio)
 	a.playScope("POST /api/v1/nodes/{id}/radio/draft", a.draftRadio)
 	a.playScope("POST /api/v1/nodes/{id}/radio/commit", a.commitRadio)
+	a.playScope("POST /api/v1/nodes/{id}/radio/block", a.blockRadio)
 	a.playScope("GET /api/v1/nodes/{id}/radio/status", a.radioStatus)
 	a.playScope("POST /api/v1/nodes/{id}/radio/settings", a.setRadioPrefs)
 	a.playScope("POST /api/v1/nodes/{id}/radio/stop", a.stopRadio)

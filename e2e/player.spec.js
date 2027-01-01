@@ -1315,17 +1315,28 @@ test('主页的随意听页签先排一批再确认，窄屏靠换行不出血',
   expect(next.filter(id => shown.includes(id)), "换一批不许重复上一批里任何一首").toEqual([]);
   await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "换完仍是五首").toHaveCount(5);
 
+  // 行级「不再推荐」：被拉黑的那行从板上下去，同一张脸补回一首新的，批仍是五首。
+  const refused = next[0];
+  const vetoed = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/block'));
+  await page.locator('#ov-radio-draft .ov-radio-drow').first().locator('[data-act="ov-radio-block"]').click();
+  expect((await vetoed).request().postDataJSON().track_ids, "曲目档否决只带走那一首").toEqual([refused]);
+  await expect.poll(draftIDs, { timeout: 15_000 }).not.toContain(refused, "被否决的曲目当场从清单下去");
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "否决补位后仍是五首").toHaveCount(5);
+
+  const landed = await draftIDs();
   const committed = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/commit'));
   await page.locator('[data-act="ov-radio-commit"]').click();
   await committed;
-  await expect.poll(queueIDs, { timeout: 15_000 }).toEqual([...before, ...next]);
-  await expect(page.locator('#ov-radio-draft'), "确认后清单让位").toHaveCount(0);
+  await expect.poll(queueIDs, { timeout: 15_000 }).toEqual([...before, ...landed]);
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "推送落地当场再排下一批，主页不空窗").toHaveCount(5);
+  await expect.poll(draftIDs, { timeout: 15_000 }).not.toEqual(landed, "新批与刚确认那批彻底错开");
+  expect(await draftIDs(), "拉黑不随换批与新批还魂").not.toContain(refused);
   await expect(page.locator('#ov-radio-toggle'), "主页这面不给开关").toHaveCount(0);
   await expect(page.locator('#ov-radio-stats'), "主页这面不给读数砖").toHaveCount(0);
   await expect(page.locator('[data-act="ov-radio-queue"]'), "主页这面不给「打开队列」").toHaveCount(0);
   await expect(page.locator('#ply-qlist .q-row'), "推送落地自动掀开队列：确认前那首加刚排入的五首").toHaveCount(6);
   await expect(page.locator('#ply-radio-toggle'), "开台与否只由队列里那枚开关说").toHaveClass(/active/);
-  await expect(page.locator('#ov-radio-note'), "开着又没见底时无话可播，这一行不占位").toBeHidden();
+  await expect(page.locator('#ov-radio-note'), "新批只是预览，那句实况照说").toContainText(await page.evaluate(() => appT('ovRadioDraftNote', { count: 5 })));
   const stopped = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/stop'));
   await page.locator('#ply-radio-toggle').click();
   await stopped;

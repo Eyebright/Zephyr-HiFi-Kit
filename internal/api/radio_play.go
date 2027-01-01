@@ -143,6 +143,41 @@ func (a *API) commitRadio(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"radio": sess, "queue": a.radioQueueView(q)})
 }
 
+// radioBlockBody is the preview's row-level veto: the refused ids — an album card sends its whole
+// id list, which the console already holds — and the undo flag for taking a veto back.
+type radioBlockBody struct {
+	DeviceKey string   `json:"device_key"`
+	TrackIDs  []string `json:"track_ids"`
+	Undo      bool     `json:"undo"`
+}
+
+// blockRadio lands the row-level 「不再推荐」 on the candidate pool: the veto stands across batches,
+// and with a preview live the refused rows leave it and the same face backfills the batch. It
+// answers exactly like radio/draft, so the panel stores one shape whichever way the batch moved.
+func (a *API) blockRadio(w http.ResponseWriter, r *http.Request) {
+	if a.zat == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "zat_unavailable", "ZAT 服务未启用")
+		return
+	}
+	var body radioBlockBody
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error(), "")
+		return
+	}
+	// The cap is the veto list's own ceiling; one press is a batch at most, and anything beyond
+	// that reads as a caller that lost track of what it was sending.
+	if len(body.TrackIDs) == 0 || len(body.TrackIDs) > zatserver.RadioBlockMax() {
+		writeErr(w, http.StatusBadRequest, "bad_tracks", "一次处理的曲目数须在 1 到整张否决名单的容量之间", "")
+		return
+	}
+	unit, rows, albums, err := a.zat.RadioBlock(r.PathValue("id"), body.DeviceKey, body.TrackIDs, body.Undo)
+	if err != nil {
+		radioFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draftReply{Draft: rows, DraftUnit: unit, DraftAlbums: albums})
+}
+
 // radioStatus is a poll target, so it stays read-only and cheap: one queue row and a
 // copy of the session, no library read.
 func (a *API) radioStatus(w http.ResponseWriter, r *http.Request) {

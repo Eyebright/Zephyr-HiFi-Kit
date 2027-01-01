@@ -828,11 +828,15 @@ img.cover.big { object-fit: cover; background: none; }
 /* 待确认的候选清单：行形沿用同一张卡的播放记录行，两列在窄屏也不会挤；理由徽标复用队列那枚
    .q-reason，让「确认前读到的话」和「确认后队列里的话」长得一样。 */
 .ov-radio-draft { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.ov-radio-drow { display: grid; grid-template-columns: auto minmax(0,1.2fr) minmax(0,1fr); align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
+.ov-radio-drow { display: grid; grid-template-columns: auto minmax(0,1.2fr) minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; }
 .ov-radio-dname { color: var(--text); }
 .ov-radio-dmeta { font-size: 11.5px; min-width: 0; }
+/* 行尾的「不再推荐」：平时贴着不显眼， hover 才说得出它是可以按的——否决是有后果的动作，
+   按钮不该抢清单的话，但也别藏到找不到。 */
+.ov-radio-veto { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 7px; background: none; color: var(--faint); cursor: pointer; opacity: .55; }
+.ov-radio-veto:hover { opacity: 1; color: var(--muted); background: var(--soft); }
 /* 专辑档一行是一张碟：勾选框后多一格小封面，封面键形沿用队列行的缩略图口径。 */
-.ov-radio-alb { grid-template-columns: auto 34px minmax(0,1.1fr) minmax(0,1fr); }
+.ov-radio-alb { grid-template-columns: auto 34px minmax(0,1.1fr) minmax(0,1fr) auto; }
 .ov-radio-acover { display: flex; align-items: center; justify-content: center; color: var(--gold); }
 .ov-radio-acover img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; display: block; }
 /* 曲目/专辑两档切换组：贴在行首，其余键位照旧顺排。 */

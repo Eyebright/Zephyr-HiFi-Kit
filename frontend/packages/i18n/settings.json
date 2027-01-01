@@ -6952,10 +6952,10 @@
     },
     {
       "indent": "  ",
-      "key": "决定开启随意听时按哪一轴选曲、排进多少没听过的曲目，只影响此浏览器发起的播放。",
+      "key": "决定开启随意听时从哪个范围选曲、排进多少没听过的曲目，只影响此浏览器发起的播放。",
       "values": [
-        "決定開啟隨意聽時按哪一軸選曲、排進多少沒聽過的曲目，僅影響此瀏覽器發起的播放。",
-        "Sets which axis radio narrows by and how many unheard tracks it leans toward. Applies only to playback started from this browser."
+        "決定開啟隨意聽時從哪個範圍選曲、排進多少沒聽過的曲目，僅影響此瀏覽器發起的播放。",
+        "Sets the track pool radio draws from and how many unheard tracks it leans toward. Applies only to playback started from this browser."
       ]
     },
     {

@@ -1877,8 +1877,8 @@ function ovRadioNote(st) {
   const widen = sess.stall === "pool" && radioScopeKey(sess.scope) !== "library";
   return { text: widen ? appT("radioStalledNarrowTip") : sess.hints ? appT("radioHintsTip") : "", stall: widen };
 }
-// 预览清单的行跟队列行同一口径：勾选框、曲名、藝人 · 專輯 · 時長，再加那枚电台理由徽标。
-// 确认前读到的理由和确认后队列里的理由是同一份服务端字段，所以这话不会在两处之间变。
+// 预览清单的行跟队列行同一口径：勾选框、曲名、藝人 · 專輯 · 時長，再加那枚电台理由徽标，行尾一枚
+// 「不再推荐」。确认前读到的理由和确认后队列里的理由是同一份服务端字段，所以这话不会在两处之间变。
 function ovRadioSelBox(key, label) {
   return `<label class="check"><input type="checkbox" data-change="ov-radio-sel" data-key="${esc(key)}" aria-label="${esc(label)}"${RADIOUI.sel.has(key) ? " checked" : ""}><span class="box"></span></label>`;
 }
@@ -1888,7 +1888,8 @@ function ovRadioDraftRows(rows) {
     const meta = [artistLabel(t.artist) || appT("m117"), t.album || ""].filter(Boolean).join(" · ");
     return `<div class="ov-radio-drow">${ovRadioSelBox(t.track_id, name)}`
       + `<span class="ov-radio-dname truncate" title="${esc(name)}">${esc(name)}</span>`
-      + `<span class="ov-radio-dmeta truncate txt-faint">${esc(meta)}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${radioReasonSuffix(t.reason)}</span></div>`;
+      + `<span class="ov-radio-dmeta truncate txt-faint">${esc(meta)}${t.duration_ms ? " · " + fmtDur(t.duration_ms) : ""}${radioReasonSuffix(t.reason)}</span>`
+      + `<button class="ov-radio-veto" data-act="ov-radio-block" data-key="${esc(t.track_id)}" title="${appH("ovRadioVetoTrack")}" aria-label="${appH("ovRadioVetoTrack")}">${icon("x", 11)}</button></div>`;
   }).join("");
 }
 // 专辑批一行是一张碟：封面、碟名、藝人 · n首 · 总时长。行上的 id 集就是这张卡的整副曲目，
@@ -1900,7 +1901,8 @@ function ovRadioAlbumRows(albums) {
     return `<div class="ov-radio-drow ov-radio-alb">${ovRadioSelBox(ovRadioAlbumKey(a), name)}`
       + `<span class="ov-radio-acover">${a.cover_hash ? `<img src="${esc(coverURL(a.cover_hash, 96))}" alt="" loading="lazy">` : icon("disc", 26)}</span>`
       + `<span class="ov-radio-dname truncate" title="${esc(name)}">${esc(name)}</span>`
-      + `<span class="ov-radio-dmeta truncate txt-faint">${esc(meta)}${a.duration_ms ? " · " + fmtDur(a.duration_ms) : ""}${radioReasonSuffix(a.reason)}</span></div>`;
+      + `<span class="ov-radio-dmeta truncate txt-faint">${esc(meta)}${a.duration_ms ? " · " + fmtDur(a.duration_ms) : ""}${radioReasonSuffix(a.reason)}</span>`
+      + `<button class="ov-radio-veto" data-act="ov-radio-block" data-key="${esc(ovRadioAlbumKey(a))}" title="${appH("ovRadioVetoAlbum")}" aria-label="${appH("ovRadioVetoAlbum")}">${icon("x", 11)}</button></div>`;
   }).join("");
 }
 function ovRadioBatchRows(st) {
@@ -2025,12 +2027,14 @@ async function radioCommitDraft(deviceKey) {
   const pushed = st.albums.length ? st.albums.reduce((n, a) => n + (Number(a.track_count) || 0), 0) : st.draft.length;
   PB.radioBusy = deviceKey;
   paintTransit(deviceKey);
+  let landed = false;
   try {
     const r = await api("POST", `/nodes/${enc(target.id)}/radio/commit`, { device_key: deviceKey });
     if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
     if (prev && prev.active) toast(appT("ovRadioPushedToast", { count: pushed }), "ok");
     else toast(appT("radioStartedToast", { count: Number(r && r.radio && r.radio.served) || 0 }), "ok");
     RADIOUI.sel.clear();
+    landed = true;
     // 推送落地直接掀开队列：这批曲目就排在里面，停下来对一眼比回主页再点「打开队列」少一步。
     await openPlayerLazy(deviceKey);
     await refreshPlayerBar();
@@ -2041,6 +2045,8 @@ async function radioCommitDraft(deviceKey) {
     PB.radioBusy = null;
     paintTransit(deviceKey);
   }
+  // 推完这面不空窗：当场再排一批新的——服务端把刚进队的连同上一批一起排掉，退回主页时看到的是下一批。
+  if (landed) await radioDraftBatch(deviceKey);
 }
 // 推送选中：只把勾上的曲目（专辑模式算整碟）排到队列末尾，电台开关与播放状态都不碰。批量入队
 // 的回执与队列轮询同形（服务端把电台块一并带回），所以直接落缓存再开队列，不再有半截 radio
@@ -2052,15 +2058,51 @@ async function radioPushSelected(deviceKey) {
   if (!ids.length) return;
   PB.radioBusy = deviceKey;
   paintTransit(deviceKey);
+  let landed = false;
   try {
     const r = await api("POST", `/nodes/${enc(target.id)}/queue/batch`, { track_ids: ids, next: false, device_key: deviceKey });
     if (r && r.queue && Array.isArray(r.queue.tracks)) S.nodeQueue[deviceKey] = r.queue;
     RADIOUI.sel.clear();
     toast(appT("ovRadioPushedToast", { count: ids.length }), "ok");
+    landed = true;
     await openPlayerLazy(deviceKey);
     await refreshPlayerBar();
   } catch (e) {
     toast(e.message, "err");
+  } finally {
+    PB.radioBusy = null;
+    paintTransit(deviceKey);
+  }
+  // 同上：推走的已进队列，旧清单留着也只让人重挑，当场换一批新的顶上。
+  if (landed) await radioDraftBatch(deviceKey);
+}
+// 行级「不再推荐」：把否决的曲目 id（专辑模式是整碟的 id 集）交给服务端拉黑。服务端当场把清单里
+// 那行剔掉、从同一张脸补回一批，回的是预览同形的清单——这边照抄回执即可；补不回来（池见底）就留
+// 下短一批，那也是诚实的样子。写失败滚回旧清单，不让按钮说谎。
+async function radioVeto(deviceKey, key) {
+  const target = requirePlaybackDevice(deviceKey);
+  if (!target || PB.radioBusy) return;
+  const st = radioPanelState();
+  const ids = [];
+  if (st.albums.length) {
+    const a = st.albums.find(x => ovRadioAlbumKey(x) === key);
+    if (a && Array.isArray(a.track_ids)) ids.push(...a.track_ids);
+  } else if (st.draft.some(t => t.track_id === key)) ids.push(key);
+  if (!ids.length) return;
+  const q = S.nodeQueue[deviceKey] || null;
+  const prev = q ? q.radio : undefined;
+  PB.radioBusy = deviceKey;
+  paintTransit(deviceKey);
+  try {
+    const r = await api("POST", `/nodes/${enc(target.id)}/radio/block`, { device_key: deviceKey, track_ids: ids });
+    if (q) q.radio = Object.assign({}, prev, {
+      draft: r && Array.isArray(r.draft) ? r.draft : [],
+      draft_unit: (r && r.draft_unit) || "", draft_albums: (r && r.draft_albums) || []
+    });
+    await refreshPlayerBar();
+  } catch (e) {
+    toast(e.message, "err");
+    if (q) q.radio = prev;
   } finally {
     PB.radioBusy = null;
     paintTransit(deviceKey);
@@ -5826,6 +5868,7 @@ Object.assign(ACT, {
     return busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey));
   },
   "ov-radio-push-sel": (ds, el) => busyAct(el, () => radioPushSelected(ds.id || PB.deviceKey)),
+  "ov-radio-block": (ds, el) => busyAct(el, () => radioVeto(ds.id || PB.deviceKey, ds.key)),
   "ov-resume": () => ovResumePlay(),
   "ov-history-open": () => { HIST.open = true; HIST.sel.clear(); histLoad(true); },
   "ov-hist-back": () => { HIST.open = false; HIST.sel.clear(); paintOvRecent(); },

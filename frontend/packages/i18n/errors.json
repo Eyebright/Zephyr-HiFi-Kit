@@ -1421,6 +1421,15 @@
     },
     {
       "indent": "  ",
+      "key": "bad_tracks",
+      "values": [
+        "要处理的曲目清单为空或一次送得太多，重新排一批再试。",
+        "要處理的曲目清單為空或一次送得太多，重新排一批再試。",
+        "The track list to process is empty or too large for one request. Line up a new batch and try again."
+      ]
+    },
+    {
+      "indent": "  ",
       "key": "dsp_preset_invalid",
       "values": [
         "预设名称需为 1-40 个字符，且不含控制字符。",

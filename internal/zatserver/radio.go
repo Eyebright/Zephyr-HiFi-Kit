@@ -80,6 +80,10 @@ const (
 	// radioRotateHold stops a pool barely larger than the read cap — where a new face buys
 	// nothing — from paying a second candidate read on every single fill.
 	radioRotateHold = 30 * time.Minute
+	// radioBlockMax caps the 「不再推荐」 veto list. The rows ride the same server_state marker
+	// as the sessions, so the ceiling is about the marker staying a rounding error in the
+	// backup: a few hundred ids is years of refusals for a home library.
+	radioBlockMax = 300
 )
 
 // Why a fill stopped. The console can only offer one remedy — widening the selection back to
@@ -267,20 +271,25 @@ type DraftAlbum struct {
 }
 
 // radioStore guards the in-memory session map, the drafted batches waiting for a confirm, the
-// top-up single-flight flag and the lazy read of the persisted marker. There is at most one
-// session and one draft per playing device, so the whole map is re-marshalled whenever it
-// changes.
+// veto list, the top-up single-flight flag and the lazy read of the persisted marker. There is
+// at most one session and one draft per playing device, so the whole map is re-marshalled
+// whenever it changes.
 type radioStore struct {
 	mu       sync.Mutex
 	loaded   bool
 	sessions map[string]*RadioSession
 	drafts   map[string]*radioDraft
-	busy     map[string]bool
+	// blocked is the 「不再推荐」 veto list, library-wide rather than per-device: refusing a
+	// track is a statement about taste, and the listener means it for every speaker. The values
+	// are the veto's unix time, which is what the size cap evicts on.
+	blocked map[string]int64
+	busy    map[string]bool
 }
 
 type radioStateFile struct {
-	Sessions []*RadioSession `json:"sessions"`
-	Drafts   []*radioDraft   `json:"drafts,omitempty"`
+	Sessions []*RadioSession  `json:"sessions"`
+	Drafts   []*radioDraft    `json:"drafts,omitempty"`
+	Blocked  map[string]int64 `json:"blocked,omitempty"`
 }
 
 // load reads the server_state marker once per process. A malformed marker is logged and
@@ -299,6 +308,9 @@ func (st *radioStore) load(s *Server) {
 	}
 	if st.busy == nil {
 		st.busy = map[string]bool{}
+	}
+	if st.blocked == nil {
+		st.blocked = map[string]int64{}
 	}
 	var raw string
 	err := s.db.QueryRow(`SELECT value FROM server_state WHERE key=?`, radioStateKey).Scan(&raw)
@@ -325,6 +337,10 @@ func (st *radioStore) load(s *Server) {
 		}
 		st.sessions[sess.DeviceKey] = sess
 	}
+	// Vetoes outlive the sessions they were refused from: a stop closes a face, not a taste.
+	if file.Blocked != nil {
+		st.blocked = file.Blocked
+	}
 	// A draft that outlived the process it was made in has usually outlived the mood too, so
 	// the freshness rule is applied on the way in rather than trusting the stored timestamp.
 	now := time.Now().Unix()
@@ -341,6 +357,12 @@ func (st *radioStore) persist(s *Server) error {
 	file := radioStateFile{
 		Sessions: make([]*RadioSession, 0, len(st.sessions)),
 		Drafts:   make([]*radioDraft, 0, len(st.drafts)),
+	}
+	if len(st.blocked) > 0 {
+		file.Blocked = make(map[string]int64, len(st.blocked))
+		for id, ts := range st.blocked {
+			file.Blocked[id] = ts
+		}
 	}
 	for _, sess := range st.sessions {
 		file.Sessions = append(file.Sessions, sess)
@@ -605,14 +627,14 @@ type radioDraft struct {
 	Anchor    radioAnchor `json:"anchor"`
 	// Hints carries the widened face a genre-narrowed draft fell back to, so the session the
 	// confirm starts keeps reading from it instead of stalling on the dry pool next fill.
-	Hints     bool        `json:"hints,omitempty"`
+	Hints bool `json:"hints,omitempty"`
 	// Unit is "album" when the batch was cut album-granular; the Picks are then the best
 	// representative track of each album and Albums carries each one's full membership.
 	// Empty means the plain track batch. Old persisted drafts simply read as track mode.
-	Unit   string            `json:"unit,omitempty"`
-	Albums []radioDraftAlbum `json:"albums,omitempty"`
-	CreatedAt int64       `json:"created_at"`
-	Picks     []radioPick `json:"picks"`
+	Unit      string            `json:"unit,omitempty"`
+	Albums    []radioDraftAlbum `json:"albums,omitempty"`
+	CreatedAt int64             `json:"created_at"`
+	Picks     []radioPick       `json:"picks"`
 }
 
 // radioDraftAlbum is the persisted form of one previewed album: the card the console
@@ -688,6 +710,9 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 			queued = append(queued, p.ID)
 		}
 	}
+	// Vetoed rows never come back at all: unlike the queue's exclusions, a 「不再推荐」 id is a
+	// hard out for as long as the veto stands.
+	queued = append(queued, s.radioBlockedCopy()...)
 	now := time.Now().Unix()
 	poolScope := library.RadioScope{
 		SourceID: sess.Scope.SourceID, Artist: sess.Scope.Artist,
@@ -807,6 +832,251 @@ func (s *Server) radioAlbumBatch(prev *radioDraft, queued []string, scored []rad
 }
 
 func radioAlbumKey(artist, album string) string { return artist + "\x00" + album }
+
+// RadioBlock records the row-level 「不再推荐」 vetoes, or removes them again when undo is set.
+// A veto is library-wide rather than queue-scoped, and it lands on the live preview at once: the
+// refused rows leave the batch and the same face backfills a fresh row, because a one-row veto
+// should not leave a half-empty board. Every backfill failure — a read error, a dry pool, a
+// confirm that landed meanwhile — simply returns the smaller batch: the veto itself is already
+// persisted and this verb never fails on account of the fill.
+func (s *Server) RadioBlock(nodeID, deviceKey string, trackIDs []string, undo bool) (string, []QueueTrack, []DraftAlbum, error) {
+	if s.lib == nil {
+		return "", nil, nil, ErrNoSession
+	}
+	target, err := s.resolveTarget(nodeID, deviceKey)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	now := time.Now().Unix()
+	s.radio.mu.Lock()
+	s.radio.load(s)
+	if s.radio.blocked == nil {
+		s.radio.blocked = map[string]int64{}
+	}
+	for _, id := range trackIDs {
+		if id == "" {
+			continue
+		}
+		if undo {
+			delete(s.radio.blocked, id)
+			continue
+		}
+		s.radio.blocked[id] = now
+	}
+	if !undo {
+		radioEvictBlocked(s.radio.blocked)
+	}
+	var draft *radioDraft
+	if !undo {
+		draft = s.radio.drafts[target.DeviceKey]
+		if draft != nil && !radioDraftFresh(draft, now) {
+			delete(s.radio.drafts, target.DeviceKey)
+			draft = nil
+		}
+		if draft != nil {
+			if trimmed := radioDraftWithoutBlocked(draft, s.radio.blocked); trimmed != draft {
+				if len(trimmed.Picks) == 0 && len(trimmed.Albums) == 0 {
+					delete(s.radio.drafts, target.DeviceKey)
+					draft = nil
+				} else {
+					s.radio.drafts[target.DeviceKey] = trimmed
+					draft = trimmed
+				}
+			}
+		}
+	}
+	if err := s.radio.persist(s); err != nil {
+		slog.Warn("radio state persist failed", "err", err)
+	}
+	s.radio.mu.Unlock()
+	if draft != nil {
+		s.radioFillDraft(target, draft, now)
+	}
+	rows, unit, albums := s.RadioDraftRows(target.DeviceKey)
+	return unit, rows, albums, nil
+}
+
+// radioEvictBlocked caps the veto list by its oldest timestamps: a veto aged far enough is more
+// likely a mood the listener grew out of than a standing refusal, and the marker has to stay a
+// rounding error in the backup.
+func radioEvictBlocked(blocked map[string]int64) {
+	if len(blocked) <= radioBlockMax {
+		return
+	}
+	type veto struct {
+		id string
+		ts int64
+	}
+	all := make([]veto, 0, len(blocked))
+	for id, ts := range blocked {
+		all = append(all, veto{id, ts})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].ts != all[j].ts {
+			return all[i].ts < all[j].ts
+		}
+		return all[i].id < all[j].id
+	})
+	for _, v := range all[:len(all)-radioBlockMax] {
+		delete(blocked, v.id)
+	}
+}
+
+// radioBlockedCopy snapshots the veto list in stable order for an exclusion parameter. Sorted so
+// a rescoring under the same face stays byte-identical between reads.
+func (s *Server) radioBlockedCopy() []string {
+	s.radio.mu.Lock()
+	defer s.radio.mu.Unlock()
+	s.radio.load(s)
+	if len(s.radio.blocked) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.radio.blocked))
+	for id := range s.radio.blocked {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// RadioBlockMax is the veto list's ceiling, exported so the API layer can cap a request at the
+// storage's own limit rather than a second number that can drift.
+func RadioBlockMax() int { return radioBlockMax }
+
+// radioDraftWithoutBlocked copies a drafted batch minus the vetoed rows. An album card is
+// whole-record semantics: one vetoed id drops the entire card, because backfilling a half-
+// refused record would queue rows the listener never previewed.
+func radioDraftWithoutBlocked(d *radioDraft, blocked map[string]int64) *radioDraft {
+	out := *d
+	touched := false
+	picks := make([]radioPick, 0, len(d.Picks))
+	for _, p := range d.Picks {
+		if blocked[p.ID] > 0 {
+			touched = true
+			continue
+		}
+		picks = append(picks, p)
+	}
+	if touched {
+		out.Picks = picks
+	}
+	if len(d.Albums) > 0 {
+		albums := make([]radioDraftAlbum, 0, len(d.Albums))
+		for _, a := range d.Albums {
+			blockedCard := false
+			for _, id := range a.TrackIDs {
+				if blocked[id] > 0 {
+					blockedCard = true
+					break
+				}
+			}
+			if blockedCard {
+				touched = true
+				continue
+			}
+			albums = append(albums, a)
+		}
+		if touched {
+			out.Albums = albums
+		}
+	}
+	if !touched {
+		return d
+	}
+	return &out
+}
+
+// radioFillDraft brings a vetoed preview back to a full batch off the face the batch was cut
+// from. It writes nothing but the draft itself, and a draft that vanished or was swapped while
+// the pool was being read is left alone — the fresh batch on screen is not ours to top up.
+func (s *Server) radioFillDraft(target playbackTarget, draft *radioDraft, now int64) {
+	need := radioBatch - len(draft.Picks)
+	if draft.Unit == "album" {
+		need = radioBatch - len(draft.Albums)
+	}
+	if need <= 0 {
+		return
+	}
+	blockedList := s.radioBlockedCopy()
+
+	s.qmu.Lock()
+	row, err := s.loadQueue(target.DeviceKey)
+	s.qmu.Unlock()
+	if err != nil {
+		return
+	}
+	sess := &RadioSession{
+		DeviceKey: target.DeviceKey, NodeID: target.NodeID, Seed: draft.Seed, Scope: draft.Scope,
+		Novelty: draft.Novelty, Frac: radioDefaultFrac, FreshPct: radioFreshShare,
+		AnchorID: draft.AnchorID, Anchor: draft.Anchor, Hints: draft.Hints,
+		CreatedAt: draft.CreatedAt, UpdatedAt: now,
+	}
+	excl := append([]string(nil), row.IDs...)
+	excl = append(excl, blockedList...)
+	for _, p := range draft.Picks {
+		excl = append(excl, p.ID)
+	}
+	for _, a := range draft.Albums {
+		excl = append(excl, a.TrackIDs...)
+	}
+	poolScope := library.RadioScope{
+		SourceID: sess.Scope.SourceID, Artist: sess.Scope.Artist,
+		Album: sess.Scope.Album, Genre: sess.Scope.Genre,
+		AllowHints: sess.Hints,
+	}
+	cands, err := s.lib.RadioCandidates(sess.Seed, poolScope, radioPoolMax)
+	if err != nil {
+		return
+	}
+	scored := radioScoreAll(cands, sess, excl, now)
+	if len(scored) == 0 && !sess.Hints && poolScope.Genre != "" {
+		// The same §14.5 mode B widening the draft and the fill paths fall back to.
+		widened := poolScope
+		widened.AllowHints = true
+		if picks, ok := s.radioFace(sess.Seed, sess, widened, excl, now); ok {
+			scored = picks
+		}
+	}
+	if len(scored) == 0 {
+		return
+	}
+	var picked []radioPick
+	var albums []radioDraftAlbum
+	if draft.Unit == "album" {
+		picked, albums, err = s.radioAlbumBatch(draft, excl, scored)
+		if err != nil || len(albums) == 0 {
+			return
+		}
+		// The batch builder cuts a full batch; the board only has room for the vetoed card's
+		// place. reps and cards stay index-aligned, so one cut serves both.
+		if len(albums) > need {
+			picked, albums = picked[:need], albums[:need]
+		}
+	} else {
+		picked = radioSample(scored, need, radioArtistCap(need, sess.Frac), sess, radioFloat64)
+		if len(picked) == 0 {
+			return
+		}
+	}
+	for i := range picked {
+		if t, err := s.lib.GetTrack(picked[i].ID); err == nil {
+			picked[i].Title = t.Title
+		}
+	}
+	s.radio.mu.Lock()
+	defer s.radio.mu.Unlock()
+	s.radio.load(s)
+	if cur := s.radio.drafts[target.DeviceKey]; cur != draft || !radioDraftFresh(cur, now) {
+		return
+	}
+	draft.Picks = append(draft.Picks, picked...)
+	if draft.Unit == "album" {
+		draft.Albums = append(draft.Albums, albums...)
+	}
+	if err := s.radio.persist(s); err != nil {
+		slog.Warn("radio state persist failed", "err", err)
+	}
+}
 
 // RadioCommit queues the drafted batch and opens the session it was previewed from, so the next
 // tail keeps filling on its own. A batch that aged out or vanished reports ErrRadioNoDraft: the
@@ -1152,10 +1422,13 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, start au
 		return
 	}
 	now := time.Now().Unix()
-	scored := radioScoreAll(cands, sess, row.IDs, now)
+	// Vetoed rows are hard exclusions for the fill too: unlike the queue's own ids, they stay
+	// out across a seed re-roll and the widening fallback alike.
+	excl := append(append([]string(nil), row.IDs...), s.radioBlockedCopy()...)
+	scored := radioScoreAll(cands, sess, excl, now)
 	if radioShouldRotate(len(cands), len(scored), sess, now) {
 		// This face is used up; roll the seed and read a different slice.
-		if fresh, ok := s.radioReroll(sess, scope, row.IDs, now); ok {
+		if fresh, ok := s.radioReroll(sess, scope, excl, now); ok {
 			scored = fresh
 		}
 	}
@@ -1166,7 +1439,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, start au
 		// flag is what the console needs to say the face went past the genre it was given.
 		widened := scope
 		widened.AllowHints = true
-		if picks, ok := s.radioFace(sess.Seed, sess, widened, row.IDs, now); ok && len(picks) > 0 {
+		if picks, ok := s.radioFace(sess.Seed, sess, widened, excl, now); ok && len(picks) > 0 {
 			scored, sess.Hints = picks, true
 		}
 	}

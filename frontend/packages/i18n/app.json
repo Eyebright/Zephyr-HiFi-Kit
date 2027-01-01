@@ -14150,6 +14150,28 @@
     },
     {
       "indent": "  ",
+      "key": "ovRadioVetoTrack",
+      "quoted": true,
+      "values": [
+        "不再推荐这首歌",
+        "不再推薦這首歌",
+        "Don't recommend this track again"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
+      "key": "ovRadioVetoAlbum",
+      "quoted": true,
+      "values": [
+        "不再推荐这张专辑",
+        "不再推薦這張專輯",
+        "Don't recommend this album again"
+      ],
+      "sep": ", "
+    },
+    {
+      "indent": "  ",
       "key": "ovRadioReshuffle",
       "quoted": true,
       "values": [

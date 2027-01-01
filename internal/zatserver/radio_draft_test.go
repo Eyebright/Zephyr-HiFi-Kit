@@ -409,3 +409,151 @@ func TestRadioCommitWhileOnPushesToTheTail(t *testing.T) {
 		t.Fatal("the tail push did not consume the drafted batch")
 	}
 }
+
+// draftRowIDs projects a preview's rows onto their track ids.
+func draftRowIDs(rows []QueueTrack) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.TrackID)
+	}
+	return out
+}
+
+// The row-level veto of 「不再推荐」: the refused row leaves the board, the same face backfills
+// the batch in its place's stead, and the veto stands across every later batch — swaps included.
+// Undo lifts the veto without resurrecting the row on screen.
+func TestRadioBlockVetoesTheRowAndStandsAcrossBatches(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-block", true)
+	a, _, _, _ := h.addTwoTracks(t)
+	radioSeedRows(t, h.st, 40)
+	if err := h.srv.SetQueue(nodeID, []string{a}, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, rows, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
+	if err != nil {
+		t.Fatalf("draft: %v", err)
+	}
+	vetoed, rest := rows[0].TrackID, rows[1:]
+
+	unit, after, _, err := h.srv.RadioBlock(nodeID, "", []string{vetoed}, false)
+	if err != nil {
+		t.Fatalf("block: %v", err)
+	}
+	if unit != "track" || len(after) != radioBatch {
+		t.Fatalf("the veto returned unit %q with %d rows, want a full track batch", unit, len(after))
+	}
+	if containsID(draftRowIDs(after), vetoed) {
+		t.Fatal("the vetoed row is still on the board")
+	}
+	for i, old := range rest {
+		if after[i].TrackID != old.TrackID {
+			t.Fatalf("row %d moved under the veto: %s -> %s", i, old.TrackID, after[i].TrackID)
+		}
+	}
+	// The veto stands through every swap the listener presses afterwards.
+	for i := 0; i < 4; i++ {
+		_, again, _, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "track")
+		if err != nil {
+			t.Fatalf("swap %d: %v", i, err)
+		}
+		if containsID(draftRowIDs(again), vetoed) {
+			t.Fatalf("swap %d re-served the vetoed row", i)
+		}
+	}
+	// The veto list rides the persisted marker: a restart must not forget refusals.
+	var raw string
+	if err := h.st.DB.QueryRow(`SELECT value FROM server_state WHERE key=?`, radioStateKey).Scan(&raw); err != nil || !strings.Contains(raw, vetoed) {
+		t.Fatalf("the veto list never persisted: %q err=%v", raw, err)
+	}
+	if _, _, _, err := h.srv.RadioBlock(nodeID, "", []string{vetoed}, true); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	h.srv.radio.mu.Lock()
+	_, stood := h.srv.radio.blocked[vetoed]
+	h.srv.radio.mu.Unlock()
+	if stood {
+		t.Fatal("the undo left the veto standing")
+	}
+}
+
+// The veto list is capped, evicting the oldest refusals: an uncapped marker would join every
+// backup and the feature promises bounded storage, not a growing tombstone pile.
+func TestRadioBlockListIsCappedAtItsCeiling(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-block-cap", true)
+	radioSeedRows(t, h.st, radioBlockMax+10)
+	ids := make([]string, 0, radioBlockMax+10)
+	for i := 0; i < radioBlockMax+10; i++ {
+		ids = append(ids, fmt.Sprintf("vx%04d", i))
+	}
+	if _, _, _, err := h.srv.RadioBlock(nodeID, "", ids, false); err != nil {
+		t.Fatalf("block: %v", err)
+	}
+	h.srv.radio.mu.Lock()
+	n := len(h.srv.radio.blocked)
+	h.srv.radio.mu.Unlock()
+	if n != radioBlockMax {
+		t.Fatalf("the veto list holds %d ids, want the cap of %d", n, radioBlockMax)
+	}
+}
+
+// An album card is whole-record semantics: vetoing it drops the card, backfills another record,
+// and the refused album is gone from every later batch because its full membership is vetoed.
+func TestRadioBlockAlbumCardDropsTheRecord(t *testing.T) {
+	h := setup(t)
+	nodeID, _ := h.register(t, "radio-block-album", true)
+	a, b, _, _ := h.addTwoTracks(t)
+	radioSeedRows(t, h.st, 40)
+	for i := 0; i < 30; i++ {
+		id := fmt.Sprintf("blk%03d", i)
+		artist := fmt.Sprintf("Act%02d", i%10)
+		if _, err := h.st.DB.Exec(`INSERT INTO tracks(id,source_id,path,rel_path,title,artist,album_artist,album,genre,duration_ms,year,scanned_at,decodable)
+			VALUES(?,'rsrc',?,?,?,?,?,?,?,180000,2001,1,1)`,
+			id, "/radio/"+id+".flac", id+".flac", "Track "+id, artist, artist, artist+" LP", "Electronic;Ambient"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, _, albums, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "album")
+	if err != nil {
+		t.Fatalf("album draft: %v", err)
+	}
+	vetoed := albums[0]
+	rest := albums[1:]
+
+	unit, _, after, err := h.srv.RadioBlock(nodeID, "", vetoed.TrackIDs, false)
+	if err != nil {
+		t.Fatalf("album block: %v", err)
+	}
+	if unit != "album" || len(after) != radioBatch {
+		t.Fatalf("the veto returned unit %q with %d cards, want a full album batch", unit, len(after))
+	}
+	vetoKey := radioAlbumKey(vetoed.Artist, vetoed.Album)
+	for _, al := range after {
+		if radioAlbumKey(al.Artist, al.Album) == vetoKey {
+			t.Fatal("the vetoed album is still on the board")
+		}
+		if containsID(al.TrackIDs, vetoed.TrackIDs[0]) {
+			t.Fatal("the vetoed record's tracks leaked into a kept card")
+		}
+	}
+	for i, old := range rest {
+		if radioAlbumKey(after[i].Artist, after[i].Album) != radioAlbumKey(old.Artist, old.Album) {
+			t.Fatalf("card %d moved under the veto", i)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		_, _, again, err := h.srv.RadioDraft(context.Background(), nodeID, "", "", RadioScope{}, 5, "album")
+		if err != nil {
+			t.Fatalf("album swap %d: %v", i, err)
+		}
+		for _, al := range again {
+			if radioAlbumKey(al.Artist, al.Album) == vetoKey {
+				t.Fatalf("album swap %d returned the vetoed record", i)
+			}
+		}
+	}
+}
