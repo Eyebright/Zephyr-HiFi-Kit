@@ -4943,8 +4943,8 @@ test("停顿只在候选见底那种情形指路去设置，另两种不劝", as
   assert.equal(note().classList.contains("ply-radio-stall"), false, "不指路时警示色也一并撤掉");
 });
 
-// 批二：随意听、最近听过、常听收进主页同一张卡的同一排页签，面板就地给开关与读数。
-const ovRadioKpi = (html, label) => ((html.match(new RegExp('k-lbl">' + label + '</span></div><div class="k-num">([^<]*)')) || [])[1] || "").trim();
+// 批二：随意听、最近听过、常听收进主页同一张卡的同一排页签。面板只管排曲——开关、读数砖与
+// 「打开队列」都不在这面上，开台就是推送本身，停台与看队列归队列操作条。
 
 test("主页把随意听并进最近听过那排页签，四项同处一张卡", async t => {
   const h = harness(t); await h.live();
@@ -4963,11 +4963,12 @@ test("主页把随意听并进最近听过那排页签，四项同处一张卡",
   assert.ok(h.el("ov-radio"), "退回来之后电台面板当场在场");
 });
 
-test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", async t => {
+test("主页电台面只管排曲，开关、读数砖与打开队列都不在这面上", async t => {
   const h = harness(t); await h.live();
   const key = deviceKey("a");
   h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
-  assert.ok(!h.el("ov-radio-toggle"), "一批都没排过，主页这面不给一键开台");
+  assert.ok(!h.el("ov-radio-toggle"), "一批都没排过，这面不给一键开台");
+  assert.ok(!h.el("ov-radio-stats"), "读数砖已撤，跑道那数归队列自己说");
   assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "开局只递一枚「先排一批」");
   assert.ok(h.el("ov-recent").innerHTML.includes(h.run("appT('ovRadioAppend')")), "跑道还在时先说清电台排在哪儿");
   h.queues[key] = {
@@ -4976,21 +4977,11 @@ test("主页电台读数跟着队列轮询走，开关按的是同一颗 verb", 
     radio: { active: true, queue_len: 4, tail: 2, session: { served: 6, novelty: 5, scope: { artist: "歌手" } } }
   };
   await h.tick();
-  const stats = () => h.el("ov-radio-stats").innerHTML;
-  assert.equal(ovRadioKpi(stats(), h.run("appT('radioScopeTitle')")), h.run("appT('radioScopeArtist')"), "范围报服务端解析后的那一轴，不是本机存的选择");
-  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioServed')")), "6");
-  assert.equal(ovRadioKpi(stats(), h.run("appT('ovRadioRunway')")), "2", "剩余未播从游标之后数");
-  assert.equal(h.el("ov-radio-toggle").classList.contains("active"), true, "开关随同一趟轮询点亮，不另起请求");
-  assert.equal(h.el("ov-radio-toggle").title, h.run("appT('radioOnTip')"));
+  // 假 DOM 不把子节点写入回灌父串：壳的 markup 就是这面重描后的样子。
+  const panel = () => h.el("ov-radio").innerHTML || h.el("ov-recent").innerHTML;
+  assert.ok(!panel().includes("ov-radio-stats") && !panel().includes("ov-radio-toggle") && !panel().includes('data-act="ov-radio-queue"'),
+    "台开着也不给这三样——停台与看队列都在队列操作条");
   assert.equal(h.el("ov-radio-note").dataset.shown, "0", "开着又没见底时无话可播，这一行不占位");
-  h.calls.length = 0;
-  await h.run(`ACT['ov-radio-toggle']({ id: '${key}' }, null)`);
-  const stop = h.calls.find(c => c.route === "/nodes/a/radio/stop");
-  assert.ok(stop && stop.method === "POST", "再按一次关的是同一台会话，写的是队列操作条那颗同样的 verb");
-  assert.equal(h.run(`!!S.nodeQueue["${key}"].radio`), false, "关掉后已排入的行留在队列里，会话读数跟着撤");
-  assert.ok(!h.el("ov-radio-toggle"), "停了就回到没排过的样子，不留一枚按下去没反应的开关");
-  assert.ok(h.el("ov-recent").innerHTML.includes('data-act="ov-radio-draft"'), "回到主页这面还是先排一批");
-  assert.ok(!h.el("ov-radio-stats"), "台停了读数砖整排退场，跑道那数归队列自己说");
 });
 
 // 主页这面把开台拆成两步：先排一批给你看，看清了才确认。用例钉的是这三步各自的边界——预览一字
@@ -5014,8 +5005,8 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   const draftHtml = () => h.el("ov-radio").innerHTML;
   assert.equal(draftHtml().includes('data-act="ov-radio-reshuffle"'), true, "清单顶上给换一批");
   assert.equal(draftHtml().includes('data-act="ov-radio-commit"'), true, "清单顶上给就播这些");
-  assert.ok(!h.el("ov-radio-toggle"), "预览态不给开台键，免得看清单时顺手开掉");
-  assert.ok(!h.el("ov-radio-stats"), "预览态让清单占地方，不摆一排还没有数的读数砖");
+  assert.ok(!h.el("ov-radio-toggle"), "预览态不给开台键，清单看仔细再推");
+  assert.ok(!h.el("ov-radio-stats"), "读数砖已撤，地方留给清单");
   // 假 DOM 不把子节点的写入回灌进父串：首描的行落在壳的 markup 上，改写后的行落在清单节点上。
   const listed = () => h.el("ov-radio-draft").innerHTML || draftHtml();
   const rowCount = () => (listed().match(/ov-radio-drow/g) || []).length;
@@ -5041,9 +5032,8 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   assert.ok(commit && commit.method === "POST" && commit.body.device_key === key, "就播这些写 radio/commit");
   assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id).join(',')`), "song-a,song-b,song-c," + again, "确认的那批按原顺序落在队尾");
   assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), true, "确认之后电台就开着，尾巴由服务端续排");
-  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位给读数");
-  assert.equal(ovRadioKpi(h.el("ov-radio-stats").innerHTML, h.run("appT('ovRadioServed')")), "5", "已排入就是刚确认的那几首");
-  assert.ok(h.el("ov-radio-toggle"), "开台之后这面才有开关，再按一次即停");
+  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位");
+  assert.ok(!h.el("ov-radio-stats") && !h.el("ov-radio-toggle"), "开台之后这面也不长出读数砖与开关");
   assert.ok(h.actions.some(a => a[1] === "ok"), "确认当场说一句排入了几首");
   assert.equal(h.run("PLY.deviceKey"), key, "推送成功当场掀开队列，不用再回主页点打开");
 });
@@ -5087,7 +5077,7 @@ test("猜你喜欢开箱自动排一批，切专辑档换整碟，勾选只落�
   await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
   assert.equal(h.run(`S.nodeQueue["${key}"].tracks.length`), 18, "台没开时全部推送整碟开台：三首原队加五张碟十五首");
   assert.equal(h.run(`S.nodeQueue["${key}"].radio.session.served`), 12, "已排入按展开后没在队里的曲目数计，推过的三首不重排");
-  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位给读数");
+  assert.ok(!h.el("ov-radio-draft"), "确认后清单让位");
 });
 
 // 台开着不挡预览：面板继续给可换可推的清单，全部推送落到队尾只加计数，绝不再开第二台。
@@ -5100,12 +5090,12 @@ test("台开着时预览照旧可换，全部推送落队尾不开二台", async
   };
   h.run(`setView("overview"); OV.recentTab = "radio"; RADIOUI.tried.add("${key}|track"); paintOvRecent()`);
   await h.tick();
-  assert.ok(h.el("ov-radio-toggle"), "台开着开关在场");
+  assert.ok(!h.el("ov-radio-toggle") && !h.el("ov-radio-stats"), "台开着这面也不长出开关与读数砖");
   h.calls.length = 0;
   await h.run(`ACT['ov-radio-draft']({ id: '${key}' }, null)`);
   assert.equal(h.run(`S.nodeQueue["${key}"].radio.active`), true, "预览不把开着的台说成关了");
   assert.ok(h.el("ov-radio-draft"), "开着台也先排一批看清单");
-  assert.ok(h.el("ov-radio-stats"), "运行中的读数留在清单顶上");
+  assert.ok(!h.el("ov-radio-stats"), "读数砖不在清单顶上");
   await h.run(`ACT['ov-radio-commit']({ id: '${key}' }, null)`);
   assert.equal(h.json(`S.nodeQueue["${key}"].tracks.map(t => t.track_id).join(',')`),
     "song-a,song-b,song-c,draft-1,draft-2,draft-3,draft-4,draft-5", "确认的一批接在队尾");
@@ -5113,7 +5103,7 @@ test("台开着时预览照旧可换，全部推送落队尾不开二台", async
   assert.equal(h.count("/nodes/a/radio/start"), 0, "尾推不碰开台 verb");
   assert.ok(h.actions.some(a => a[1] === "ok" && a[0] === h.run("appT('ovRadioPushedToast', { count: 5 })")),
     "弹语说的是排进队尾，不是电台开始");
-  assert.ok(!h.el("ov-radio-draft"), "推送完清单收起，读数与开关留下");
+  assert.ok(!h.el("ov-radio-draft"), "推送完清单收起，开关与读数都不留");
   assert.equal(h.run("PLY.deviceKey"), key, "尾推成功也直接进队列核对尾巴");
 });
 
@@ -5142,6 +5132,7 @@ test("队列空着与没有可用输出时，主页面板说的是接下来会�
   h.run("availablePlaybackDevice = () => null");
   await h.tick();
   assert.equal(h.el("ov-radio-toggle"), null, "输出认不出了就整块退成提示，不留一颗按不动的键");
+  assert.equal(h.el("ov-radio-stats"), null, "退成提示时读数砖也不在场");
   assert.ok(h.el("ov-radio").innerHTML.includes(h.run("appT('radioNeedDevice')")), "提示说的是先选输出，不是电台坏了");
 });
 

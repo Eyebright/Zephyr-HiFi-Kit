@@ -14128,39 +14128,6 @@
     },
     {
       "indent": "  ",
-      "key": "ovRadioServed",
-      "quoted": true,
-      "values": [
-        "已排入",
-        "已排入",
-        "Queued by radio"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "ovRadioRunway",
-      "quoted": true,
-      "values": [
-        "剩余未播",
-        "剩餘未播",
-        "Still to play"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
-      "key": "ovRadioOpenQueue",
-      "quoted": true,
-      "values": [
-        "打开队列",
-        "打開佇列",
-        "Open the queue"
-      ],
-      "sep": ", "
-    },
-    {
-      "indent": "  ",
       "key": "ovRadioDraftBtn",
       "quoted": true,
       "values": [

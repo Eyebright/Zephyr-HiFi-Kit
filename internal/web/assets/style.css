@@ -820,11 +820,9 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-kpis .kpi { padding: 18px; background: linear-gradient(135deg, rgba(var(--amber-rgb),.055), var(--card) 75%); }
 .ov-kpis .k-num { font-family: var(--sans); font-size: clamp(18px, 1.6vw, 27px); line-height: 1.5; overflow-wrap: anywhere; }
 .ov-kpis .k-lbl { letter-spacing: .04em; }
-/* 主页「随意听」页签：开关与读数同处一面。键形沿用队列操作条那枚（ply-radio），见底那句也共用
-   .ply-radio-stall 的琥珀；读数砖沿用 ov-kpis 的形，只把列数收到三格。 */
+/* 主页「随意听」页签：只管排曲，开关与读数砖都已撤下；见底那句仍共用 .ply-radio-stall 的琥珀。 */
 .ov-radio { min-width: 0; }
 .ov-radio-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.ov-kpis.ov-radio-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; }
 .ov-radio-note { margin: 0; }
 .ov-radio-note[data-shown="0"] { display: none; }
 /* 待确认的候选清单：行形沿用同一张卡的播放记录行，两列在窄屏也不会挤；理由徽标复用队列那枚
@@ -1004,7 +1002,6 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-filters .chips { gap: 5px; }
 .ov-filters .chip { padding: 6px 10px; font-size: 12px; }
 .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.ov-kpis.ov-radio-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ov-kpis .kpi { padding: 12px; }
 .ov-kpis .k-num { font-size: 20px; }
 .ov-section { padding: 14px; }

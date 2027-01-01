@@ -1287,7 +1287,7 @@ test('主页的随意听页签先排一批再确认，窄屏靠换行不出血',
   await expect(page.locator('#ov-recent .ov-album'), "电台面不铺专辑砖").toHaveCount(0);
   await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioColdStart')),
     "队列里只有正在播的那一首，面板说的是先排一批、确认后第一首就播起来");
-  await expect(page.locator('#ov-radio-toggle'), "主页这面不再有一键开台").toHaveCount(0);
+  await expect(page.locator('#ov-radio-toggle'), "主页这面没有开关").toHaveCount(0);
   const queueIDs = () => page.evaluate(k => (S.nodeQueue[k] || {}).tracks.map(t => t.track_id), key);
   const before = await queueIDs();
   const drafted = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/draft'));
@@ -1319,26 +1319,20 @@ test('主页的随意听页签先排一批再确认，窄屏靠换行不出血',
   await page.locator('[data-act="ov-radio-commit"]').click();
   await committed;
   await expect.poll(queueIDs, { timeout: 15_000 }).toEqual([...before, ...next]);
-  await expect(page.locator('#ov-radio-draft'), "确认后清单让位给读数").toHaveCount(0);
-  const sw = page.locator('#ov-radio-toggle');
-  await expect(sw, "确认之后电台就是开着的").toHaveClass(/active/);
-  const tile = label => page.evaluate(text => {
-    const box = [...document.querySelectorAll('#ov-radio-stats .kpi')]
-      .find(k => k.querySelector('.k-lbl').textContent === text);
-    return box ? box.querySelector('.k-num').textContent.trim() : '';
-  }, label);
-  expect(await tile(await page.evaluate(() => appT('ovRadioServed')))).toBe('5 首');
-  expect(await tile(await page.evaluate(() => appT('ovRadioRunway')))).toBe('5 首', "跑道从游标之后数，含刚确认的那几首");
-  expect(await tile(await page.evaluate(() => appT('radioScopeTitle')))).toBe(await page.evaluate(() => appT('radioScopeLibrary')));
+  await expect(page.locator('#ov-radio-draft'), "确认后清单让位").toHaveCount(0);
+  await expect(page.locator('#ov-radio-toggle'), "主页这面不给开关").toHaveCount(0);
+  await expect(page.locator('#ov-radio-stats'), "主页这面不给读数砖").toHaveCount(0);
+  await expect(page.locator('[data-act="ov-radio-queue"]'), "主页这面不给「打开队列」").toHaveCount(0);
+  await expect(page.locator('#ply-qlist .q-row'), "推送落地自动掀开队列：确认前那首加刚排入的五首").toHaveCount(6);
+  await expect(page.locator('#ply-radio-toggle'), "开台与否只由队列里那枚开关说").toHaveClass(/active/);
   await expect(page.locator('#ov-radio-note'), "开着又没见底时无话可播，这一行不占位").toBeHidden();
   const stopped = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/stop'));
-  await sw.click();
+  await page.locator('#ply-radio-toggle').click();
   await stopped;
+  await expect(page.locator('#ply-radio-toggle'), "停台当场灭").not.toHaveClass(/active/);
+  await closePlayerConsole(page);
   await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioAppend')),
-    "停下后队列还有五首没播，面板改说续排接在最后那首之后");
-  await page.locator('[data-act="ov-radio-queue"]').click();
-  await expect(page.locator('#ply-qlist .q-row')).toHaveCount(6, "打开队列走的是同一份服务端快照");
-  await expect(page.locator('#ply-radio-toggle')).not.toHaveClass(/active/, "两处开关读的是同一台会话");
+    "停下后队列还有五首没播，退回主页后面板改说续排接在最后那首之后");
 });
 
 // 清空全部是「这条串我不想再听了」，服务端为此顺手停台（zatserver.setQueueDevice 整表为空时
