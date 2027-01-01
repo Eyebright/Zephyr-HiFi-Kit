@@ -101,17 +101,17 @@ test("settings render translated labels without changing section identifiers", (
 });
 
 test("settings section jump is repeated after async layout and explicit anchors cancel it", async () => {
-  const h = harness(); h.open("authorization");
-  assert.equal(h.run("SETTINGS.pendingJump"), "authorization");
-  h.elements.get("#settings-block-authorization").scrollIntoView = options => h.scrolls.push({ id: "authorization", options });
+  const h = harness(); h.open("packages");
+  assert.equal(h.run("SETTINGS.pendingJump"), "packages");
+  h.elements.get("#settings-block-packages").scrollIntoView = options => h.scrolls.push({ id: "packages", options });
   h.run(`settingsRefreshSession=async()=>{SETTINGS.session={authenticated:false}};
-    refreshKeys=async()=>{}; refreshCatalog=async()=>{}; settingsRefreshAbout=async()=>{};
+    refreshKeys=async()=>{}; refreshCatalog=async()=>{}; settingsRefreshAptSources=async()=>{}; settingsRefreshAbout=async()=>{};
     settingsRefreshFolders=async()=>{}; settingsRefreshMaintenance=async()=>{};
     refreshUpdate=async()=>{}; refreshTerminalCenter=async()=>{};`);
   await h.run("refreshSettings()");
   assert.equal(h.run("SETTINGS.pendingJump"), "");
   assert.equal(h.scrolls.length, 1);
-  assert.equal(h.scrolls[0].id, "authorization");
+  assert.equal(h.scrolls[0].id, "packages");
   assert.equal(h.scrolls[0].options.behavior, "auto");
   assert.equal(h.scrolls[0].options.block, "start");
   h.frames.shift()();
@@ -131,7 +131,7 @@ test("settings section jump is repeated after async layout and explicit anchors 
 
 test("the anchor chip follows the section that scrolled under the header", () => {
   const h = harness(); h.open("profile");
-  const tops = { profile: 0, folders: 400, authorization: 900, maintenance: 1500, about: 2500 };
+  const tops = { profile: 0, folders: 400, packages: 900, maintenance: 1500, about: 2500 };
   for (const id of Object.keys(tops)) h.elements.get("#settings-block-" + id).getBoundingClientRect = () => ({ top: tops[id] });
   h.run("settingsSyncSpy()");
   assert.equal(h.run("SETTINGS.section"), "profile");
@@ -437,9 +437,9 @@ test("the maintenance shell offers one repair card with two fill/repair actions"
   assert.match(shell, /补齐缺失标签/);
   assert.match(shell, /修复乱码标签/);
   assert.equal((shell.match(/先预览，确认后才写曲库/g) || []).length, 1, "the preview-then-write note is stated once");
-  assert.equal(shell.split('<section class="card').length - 1, 10, "ten cards remain in the maintenance section");
+  assert.equal(shell.split('<section class="card').length - 1, 9, "nine cards remain in the maintenance section");
   let at = -1;
-  for (const title of ["音乐数据概况", "版本迭代体检", "升级残留清理", "封面管理", "歌词管理", "曲库信息修复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
+  for (const title of ["音乐数据概况", "版本迭代体检", "升级残留清理", "封面管理", "歌词管理", "曲库信息修复", "备份与恢复", "音乐数据备份", "从备份恢复", "数据清理", "播放记录清理"]) {
     const found = shell.indexOf(title);
     assert.ok(found > at, title + " opens after the previous card");
     at = found;
@@ -498,42 +498,45 @@ test("damaged-tag repair does not write while an endpoint is playing", async () 
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /正在播放/);
 });
 
-test("authorization is last and removed account/protocol sections fall back safely", () => {
+test("about carries the licensing material and removed sections fall back safely", () => {
   const h = harness();
   const sections = JSON.parse(h.run("JSON.stringify(SETTINGS_SECTIONS.map(s => s[0]))"));
-  assert.deepEqual(sections, ["profile", "folders", "packages", "maintenance", "about", "authorization"]);
+  assert.deepEqual(sections, ["profile", "folders", "packages", "maintenance", "about"], "授权信息并入关于我们后分区表以关于我们收尾");
   assert.equal(h.run("typeof settingsAccountsShell"), "undefined");
   assert.equal(h.run("typeof settingsProtocolsShell"), "undefined");
-  for (const section of ["accounts", "protocols"]) {
+  for (const section of ["accounts", "protocols", "authorization"]) {
     h.open(section);
     assert.equal(h.run("SETTINGS.section"), "profile");
     assert.doesNotMatch(h.html, /音乐服务账号|协议说明/);
   }
   const shell = h.run("shellSettings()");
   assert.match(shell, /settings-block-packages/);
+  assert.doesNotMatch(shell, /settings-(block|content)-authorization/, "the retired section leaves no anchor chip or block behind");
   h.open("about");
   assert.match(h.html, /关于我们/);
   assert.match(h.html, /id="upd-body"/);
   assert.doesNotMatch(h.html, /settings-about-version/);
   const aboutShell = h.run("settingsSectionShell('about')");
-  // 「关于我们」的三段顺序：产品介绍在前（回答这是什么），怎么连接居中（回答怎么用
-  // 上它），许可与免责声明垫底。顺序由 settings.js 的 about 分支拼装，这里钉住
-  // 它，免得下一次改版把连接卡又顶回最前或沉到声明之后。
+  // 「关于我们」的六段顺序：产品介绍在前（回答这是什么），怎么连接居中（回答怎么用
+  // 上它），原「授权信息」分区的验签说明与许可证、公钥卡垫在免责声明之前。顺序由
+  // settings.js 的 about 分支拼装，这里钉住它，免得下一次改版把材料卡又顶回最前或沉到声明之后。
   assert.match(aboutShell, /^<section class="card"><h3>/, "the product card leads the about section");
   const intro = aboutShell.indexOf("Zephyr HiFi Kit");
   const connect = aboutShell.indexOf('id="connect-card"');
+  const keyNote = aboutShell.indexOf("公钥仅用于验签");
+  const lic = aboutShell.indexOf('id="lic-card"');
+  const gpg = aboutShell.indexOf('id="gpg-card"');
   const disclaimer = aboutShell.indexOf("settings-disclaimer");
   assert.ok(intro > -1 && connect > intro, "the connect card renders below the product intro");
-  assert.ok(disclaimer > connect, "the connect card renders above the disclaimer card");
+  assert.ok(keyNote > connect && lic > keyNote && gpg > lic, "the licensing note and key cards render between the connect card and the disclaimer");
+  assert.ok(disclaimer > gpg, "the disclaimer still closes the about section");
   h.open("playback");
   assert.equal(h.run("SETTINGS.section"), "profile", "the retired playback section falls back to profile");
-  h.open("authorization");
-  assert.doesNotMatch(h.html, /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
-  assert.doesNotMatch(h.run("settingsSectionShell('authorization')"), /id="connect-card"/, "the connect card sits only in the about section");
+  assert.doesNotMatch(h.run("settingsSectionShell('about')"), /play-auth-host|remote-auth-card/, "遥控设备列表 moved to the device list, so settings keeps no second entry");
   h.open("profile");
   assert.doesNotMatch(h.run("settingsSectionShell('profile')"), /id="connect-card"/, "the connect card left the profile section");
   assert.ok(h.html.indexOf('id="connect-card"') > h.html.indexOf('id="settings-content-profile"'), "the connect card renders after the profile block");
-  assert.ok(h.html.indexOf('id="connect-card"') < h.html.indexOf('id="settings-content-authorization"'), "the connect card renders before the authorization block");
+  assert.ok(h.html.indexOf('id="connect-card"') < h.html.indexOf("settings-disclaimer"), "the connect card renders before the disclaimer card");
   assert.equal(h.calls.length, 0);
 });
 
@@ -557,8 +560,7 @@ test("the connect-info card reads the console TLS facts and offers one-click cop
   assert.equal(h.run("window.copied"), "https://hifi.local:8443");
   assert.equal(JSON.stringify(h.run("window.toasts")), JSON.stringify(["已复制接入地址。"]));
   assert.equal(h.run("SETTINGS_SECTION_LOADERS.profile.length"), 1, "profile keeps only its admin profile reader");
-  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 3, "the about block reads connect addresses, agent tokens and update status");
-  assert.equal(h.run("SETTINGS_SECTION_LOADERS.authorization.length"), 1, "authorization keeps only its key reader");
+  assert.equal(h.run("SETTINGS_SECTION_LOADERS.about.length"), 4, "the about block reads connect addresses, agent tokens, license keys and update status");
 });
 
 test("a failing connect-address read stays inside the card", async () => {
@@ -1640,7 +1642,7 @@ test("a settings block below the fold reads its data when it comes into view", a
   // Forgetting the blocks makes the ones the operator can see (the top of the page and the
   // section the anchors last landed on) read again, while a block that was never shown stays
   // unread.
-  assert.equal(JSON.stringify(h.run("RAN").slice().sort()), JSON.stringify(["about", "profile"]), "what is on screen reads again: " + h.run("RAN"));
+  assert.equal(JSON.stringify(h.run("RAN").slice().sort()), JSON.stringify(["about", "authorization", "profile"]), "what is on screen reads again, keys cards riding the about block: " + h.run("RAN"));
   assert.equal(h.run("SETTINGS.loaded.has('about')"), true);
   assert.equal(h.run("SETTINGS.loaded.has('folders')"), false, "an unfilled block stays unfilled");
 });
@@ -1657,8 +1659,8 @@ test("a page without intersection support reads every block, as before", async (
   assert.equal(h.run("RAN.length"), 5, "no observer means nothing is deferred: " + h.run("RAN"));
 });
 
-test("the authorization card shares one terminal read across overlapping refreshes", async () => {
-  const h = harness(); h.open("authorization");
+test("the licensing cards inside about share one terminal read across overlapping refreshes", async () => {
+  const h = harness(); h.open("about");
   h.run("SETTINGS.session={authenticated:true};toast=()=>{}");
   h.fetchHandler = route => {
     if (route === "/api/v1/license") return response(null);
@@ -2677,6 +2679,22 @@ test("each maintenance cleanup confirms with its own numbers and posts its own k
   const orphanBody = orphan.run("POSTS[0]");
   assert.equal(orphanBody.kind, "orphan-covers");
   assert.equal(orphanBody.confirm, "CLEAN");
+
+  // The message center ages by its own input and shares the audit's refusal of the idle gate.
+  const alerts = harness(); alerts.open("maintenance");
+  alerts.run(stubs);
+  alerts.elements.get("#settings-msg-before").value = "2026-12-01";
+  alerts.fetchHandler = cleanupHandler(alerts, 13);
+  await alerts.run("ACT['settings-cleanup']({ kind: 'alerts' })");
+  assert.equal(alerts.run("PREVIEWS"), 0, "cleaning the message center never reads the orphan preview");
+  assert.equal(alerts.run("IDLE"), 0, "pruning old notices is safe while something plays");
+  const alertBody = alerts.run("POSTS[0]");
+  assert.equal(alertBody.kind, "alerts");
+  assert.equal(alertBody.confirm, "CLEAN");
+  assert.equal(alertBody.before, Math.floor(new Date("2026-12-01T00:00:00").getTime() / 1000), "the message cutoff travels as local epoch seconds too");
+  assert.match(alerts.run("CONFIRM.title"), /清理消息中心/, "the dialog speaks of the message center");
+  assert.match(alerts.run("CONFIRM.message"), /2026-12-01/, "and repeats the chosen date");
+  assert.ok(alerts.run("TOASTS.some(t => t.includes('删除 13 条记录') && t.endsWith('|ok'))"), "the toast reports the deleted notices");
 });
 
 // An invalid cutoff never sends a request, a cancelled dialog never writes, and a receipt the
@@ -2688,6 +2706,10 @@ test("the cleanup guard refuses invalid dates, cancelled dialogs and untrusted r
   await h.run("ACT['settings-cleanup']({ kind: 'audit' })");
   assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请选择早于今天的有效操作日志截止日期/);
   assert.equal(h.calls.filter(c => c.route.includes("cleanup") || c.route.includes("orphan-covers-preview")).length, 0, "an invalid cutoff sends no request at all");
+
+  await h.run("ACT['settings-cleanup']({ kind: 'alerts' })");
+  assert.match(h.elements.get("#settings-maintenance-error").innerHTML, /请选择早于今天的有效消息截止日期/, "the message row refuses with its own sentence");
+  assert.equal(h.calls.filter(c => c.route.includes("cleanup") || c.route.includes("orphan-covers-preview")).length, 0, "and it sends no request either");
 
   h.elements.get("#settings-audit-before").value = "2026-12-01";
   h.run("confirmDlg=async()=>false");

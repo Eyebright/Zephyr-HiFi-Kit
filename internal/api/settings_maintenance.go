@@ -149,13 +149,13 @@ func (a *API) cleanupSettingsLibrary(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if errors.Is(err, library.ErrInvalidLibraryCleanup) {
-				writeErrorCode(w, http.StatusBadRequest, "cleanup_invalid", "清理类型无效，或审计截止时间必须大于0且严格早于今天")
+				writeErrorCode(w, http.StatusBadRequest, "cleanup_invalid", "清理类型无效，或截止时间必须大于0且严格早于今天")
 				return
 			}
 			writeErrorCode(w, http.StatusInternalServerError, "cleanup_failed", "清理失败，数据未更改")
 			return
 		}
-		// "audit" means database audit records only, never filesystem logs.
+		// "audit" and "alerts" delete database records only, never filesystem logs.
 		writeJSON(w, http.StatusOK, map[string]any{"kind": req.Kind, "deleted": n})
 	})(w, r)
 }

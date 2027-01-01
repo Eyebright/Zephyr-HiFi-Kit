@@ -9,7 +9,6 @@
 // interpolated names, paths, URLs, commands and server data are never searched.
 const SETTINGS_I18N_ENTRIES = {
   "管理员与偏好": ["管理員與偏好", "Administrator & preferences"],
-  "授权信息": ["授權資訊", "Licensing"],
   "音乐文件夹": ["音樂資料夾", "Music folders"],
   "更多…": ["更多…", "More…"],
   "备份与维护": ["備份與維護", "Backup & maintenance"],
@@ -120,12 +119,14 @@ const SETTINGS_I18N_ENTRIES = {
   "吊销": ["吊銷", "Revoke"],
   "（": ["（", " ("],
   "）": ["）", ")"],
+  "免责声明": ["免責聲明", "Disclaimer"],
   "服务端自升级": ["伺服器自我更新", "Server updates"],
   "曲目": ["曲目", "Tracks"],
   "音乐源": ["音樂來源", "Music sources"],
   "播放列表": ["播放清單", "Playlists"],
   "封面": ["封面", "Covers"],
   "操作日志": ["操作記錄", "Audit logs"],
+  "消息中心": ["訊息中心", "Message center"],
   "管理员与安全": ["管理員與安全", "Administrator & security"],
   "连接播放终端": ["連接播放終端", "Connect playback endpoints"],
   "主导航": ["主導覽", "Main navigation"],
