@@ -5020,3 +5020,46 @@ test("重调在途只压这一台，失败当场滚回并把服务端原话说�
   assert.deepEqual(h.actions.at(-1), ["没有正在运行的电台会话", "err"], "服务端那句中文原文就是提示");
   assert.equal(h.count("/nodes/b/radio/settings"), 1, "失败也不重试刷屏");
 });
+
+test("pause settles from the POST echo under the overlay and re-reads fresh after the stale poll", async t => {
+  const h = harness(t); await h.live();
+  const playRoute = deviceRoute("a", "play");
+  const pause = deferred(), firstPlay = deferred();
+  let playReads = 0;
+  h.override = (method, route) => {
+    if (method === "POST" && route === deviceRoute("a", "pause")) return pause.promise;
+    if (method === "GET" && route === playRoute) { playReads++; return playReads === 1 ? firstPlay.promise : h.play({ playing: false, state: "paused" }); }
+    return undefined;
+  };
+  const stale = h.run("refreshPlayerBar()"); await flush();
+  assert.equal(playReads, 1, "the pre-write poll read is on the wire");
+  const work = h.run("playPause(PB.deviceKey)"); await flush();
+  assert.equal(h.run("transitOp(PB.deviceKey)"), "pause");
+  h.plays[deviceKey("a")] = h.play({ playing: false, state: "paused" });
+  pause.resolve({ ok: true, state: "paused" }); await flush();
+  assert.equal(h.run("S.play[PB.deviceKey].state"), "paused", "the POST echo lands in place before the readback");
+  assert.equal(playReads, 1, "the fresh read waits for the on-the-wire one");
+  firstPlay.resolve(h.play()); await stale;
+  assert.equal(playReads, 2, "a new read opens once the stale one lands");
+  await work;
+  assert.equal(h.run("transitOp(PB.deviceKey)"), "");
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+});
+
+test("a POST echo without a state answer falls back to the expected state", async t => {
+  const h = harness(t); await h.live();
+  const playRoute = deviceRoute("a", "play");
+  const gate = deferred();
+  let reads = 0;
+  h.override = (method, route) => {
+    if (method === "POST") return Promise.resolve({ ok: true });
+    if (method === "GET" && route === playRoute && ++reads === 1) return gate.promise;
+    return undefined;
+  };
+  const work = h.run("playPause(PB.deviceKey)");
+  await flush(); await flush();
+  assert.equal(h.run("S.play[PB.deviceKey].state"), "paused", "the expected-state fallback lands before the readback");
+  assert.equal(h.el("pb-pause").getAttribute("aria-label"), "继续播放");
+  gate.resolve(h.play({ playing: false, state: "paused" }));
+  await work;
+});

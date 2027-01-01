@@ -4255,10 +4255,19 @@ async function playPause(deviceKey) {
   if (transitOp(deviceKey)) return;
   const p = S.play[deviceKey] || {};
   const begin = op => { transitSet(deviceKey, op); paintTransit(deviceKey); };
+  let settled = "";
   try {
-    if (p.playing) { begin("pause"); await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`); toast(appT("m181"), "ok"); }
-    else if (p.state === "paused") { begin("resume"); await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`); toast(appT("m159"), "ok"); }
-    else {
+    if (p.playing) {
+      begin("pause");
+      const r = await api("POST", `/nodes/${enc(target.id)}/pause?device_key=${enc(deviceKey)}`);
+      settled = r && (r.state === "playing" || r.state === "paused") ? r.state : "paused";
+      toast(appT("m181"), "ok");
+    } else if (p.state === "paused") {
+      begin("resume");
+      const r = await api("POST", `/nodes/${enc(target.id)}/resume?device_key=${enc(deviceKey)}`);
+      settled = r && (r.state === "playing" || r.state === "paused") ? r.state : "playing";
+      toast(appT("m159"), "ok");
+    } else {
       const q = S.nodeQueue[deviceKey], tracks = (q && q.tracks) || [];
       if (!p.connected || !tracks.length) return;
       begin("start");
@@ -4267,11 +4276,22 @@ async function playPause(deviceKey) {
       toast(appT("m819"), "ok");
     }
   } catch (e) { toast(e.message, "err"); }
-  finally { transitClear(deviceKey); }
-  await syncPlayUI();
+  if (!settled) { transitClear(deviceKey); await syncPlayUI(); await settlePlaying(deviceKey); return; }
+  /* 传输写的 POST 本就带回服务端落定态，就地写回让图标即刻交回真值；成功路径把在途覆写
+     延到新鲜回读落地再撤——合流入旧轮拿的是写前读数，早撤覆写会让图标回跳一拍才由
+     补刷或下一轮询翻回来。失败与起播路径维持旧收尾，起播态仍由 settlePlaying 确认。 */
+  const cur = S.play[deviceKey];
+  if (cur) S.play[deviceKey] = { ...cur, state: settled, playing: settled === "playing" };
+  paintTransit(deviceKey);
+  await syncPlayUI(true);
+  transitClear(deviceKey);
+  paintTransit(deviceKey);
   await settlePlaying(deviceKey);
 }
-async function syncPlayUI() {
+async function syncPlayUI(fresh) {
+  // 传输写后的回读要先等在途那轮收尾、再起新的一轮：合流进旧轮拿到的是写前快照，
+  // 图标要等补刷或下一拍才翻对，看起来就是"按了没反应"。
+  if (fresh && PB.busy) await PB.busy.catch(() => null);
   await refreshPlayerBar();
   if (PLY.deviceKey && $("#ply-body")) paintPlayerLive();
 }

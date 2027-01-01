@@ -1,9 +1,9 @@
 {
-  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 auto-follow landing: the upgrade-policy card in app.js and its 44 app-dict keys are legitimate growth (/app.js +3056B, /api.js +16B endpoint table, locale chunks +~700B), measured on local Node 26.",
-  "totalGz": 303496,
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 transport-key response round: playPause applies the POST's state echo under the overlay and syncPlayUI(fresh) serialises the readback, a bounded growth in app.js only (/app.js +423B gz); measured on local Node 26.",
+  "totalGz": 303863,
   "assets": {
     "/api.js": 4844,
-    "/app.js": 117073,
+    "/app.js": 117496,
     "/controller.css": 1479,
     "/dist/islands.css": 97,
     "/dist/islands.js": 25761,
