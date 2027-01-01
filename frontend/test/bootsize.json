@@ -1,0 +1,32 @@
+{
+  "_note": "Boot synchronous payload baseline, gzip level 9 over the repo bytes (frontend/test/bootsize.test.cjs). Covers index.html, every static eager <script>/<link stylesheet> it references, and the heaviest single-locale i18n chunk the boot writer injects via runtime-concatenated src attributes (invisible to static scanning — never drop it from the budget). Ratchet: only-downwards; refresh deliberately when a feature round legitimately grows the shell. Baseline 2027-01-01 after the island splits, refreshed for the P2-2 view-URL routing round (syncViewURL/restoreViewFromURL in app.js, post-scrub sync in play-access.js).",
+  "totalGz": 299204,
+  "assets": {
+    "/api.js": 4812,
+    "/app.js": 114017,
+    "/controller.css": 1471,
+    "/dist/islands.css": 97,
+    "/dist/islands.js": 25761,
+    "/experience.css": 2437,
+    "/experience.js": 18018,
+    "/favorites.css": 817,
+    "/i18n-settings.js": 15332,
+    "/i18n.js": 4399,
+    "/index.html": 6207,
+    "/library-browser.css": 4056,
+    "/play-access.css": 2113,
+    "/play-access.js": 8735,
+    "/pwa.js": 3345,
+    "/qrcode.js": 2869,
+    "/realtime.js": 3260,
+    "/settings-kernel.js": 10130,
+    "/settings.css": 6748,
+    "/style.css": 22745,
+    "/theme.js": 1733
+  },
+  "localeChunks": {
+    "/i18n/zh-CN.js": 39677,
+    "/i18n/zh-TW.js": 40102,
+    "/i18n/en.js": 38197
+  }
+}
