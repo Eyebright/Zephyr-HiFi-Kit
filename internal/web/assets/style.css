@@ -840,7 +840,6 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-radio-acover { display: flex; align-items: center; justify-content: center; color: var(--gold); }
 .ov-radio-acover img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; display: block; }
 /* 曲目/专辑两档切换组：贴在行首，其余键位照旧顺排。 */
-.ov-radio-unit { display: inline-flex; gap: 6px; margin-right: auto; }
 
 .ov-section { padding: 18px 20px; min-width: 0; }
 .ov-album-row { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(126px, calc((100% - 36px) / 4), 190px); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; }
@@ -1054,7 +1053,6 @@ img.cover.big { object-fit: cover; background: none; }
 .ov-hist-row.selected { background: rgba(var(--gold-rgb),.06); border-color: rgba(var(--gold-rgb),.4); }
 .ov-hist-acts { display: flex; align-items: center; gap: 6px; }
 .ov-hist-name { color: var(--text); }
-.ov-hist-flag { margin-left: 6px; padding: 1px 6px; border-radius: 6px; border: 1px solid rgba(var(--gold-rgb),.45); background: rgba(var(--gold-rgb),.1); color: var(--gold); font-size: 10px; font-style: normal; }
 .ov-hist-meta { color: var(--muted); font-size: 11.5px; }
 .ov-hist-ago { white-space: nowrap; font-size: 11px; }
 .ov-hist-foot { margin-top: 10px; display: flex; justify-content: center; }

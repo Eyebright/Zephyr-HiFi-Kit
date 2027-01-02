@@ -77,9 +77,11 @@ async function mockHardware(page, node) {
     }
   };
   // 预览与服务端同口径（radio.RadioDraft）：只选人不动队列，换一批时把上一批连同已在队里的一起排掉，
+  // 台开着照样能排（确认落地后的再排走的就是这条路），被否决的曲目永久靠边；
   // 种子曲库用尽后同样拿合成行占位，好让一批真的能凑满五首。
   const radioDraft = st => {
-    const taken = new Set(st.queue.tracks.map(t => t.track_id).concat((st.draft || []).map(t => t.track_id)));
+    st.blocked = st.blocked || new Set();
+    const taken = new Set(st.queue.tracks.map(t => t.track_id).concat((st.draft || []).map(t => t.track_id), st.blocked));
     const rows = [];
     for (let i = 0; i < 5; i++) {
       const fresh = TRACK_POOL.find(t => !taken.has(t.track_id));
@@ -92,11 +94,12 @@ async function mockHardware(page, node) {
   const queueView = st => {
     const rows = st.queue.tracks.map(t => (st.radio && radioReasons.has(t.track_id)) ? { ...t, reason: radioReasons.get(t.track_id) } : t);
     const view = { ...st.queue, tracks: rows };
+    const drafted = { draft: st.draft || null, draft_unit: st.draft ? 'track' : undefined };
     // 只有预览、会话还没开：队列字段照旧，radio 块带 active:false 与那批待确认的行。
-    if (!st.radio) return st.draft ? { ...view, radio: { active: false, draft: st.draft, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } } : view;
+    if (!st.radio) return st.draft ? { ...view, radio: { active: false, ...drafted, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } } : view;
     // last_error 与真服务端同形：候选见底时会话带中文原句，前端只据此转停顿态、不把原句上屏。
     // stall 是同形的另一半——见底、读错、队列装满是三种停顿，界面只在第一种上指路。
-    return { ...view, radio: { active: true, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error, stall: st.radio.stall || 'pool' } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
+    return { ...view, radio: { active: true, ...drafted, session: { served: st.radio.served, novelty: st.radio.novelty, scope: st.radio.scope, anchor: st.radio.anchor, ...(st.radio.error ? { last_error: st.radio.error, stall: st.radio.stall || 'pool' } : {}) }, queue_len: rows.length, tail: Math.max(rows.length - st.queue.position - 1, 0) } };
   };
   const install = (st, index) => {
     const track = st.queue.tracks[index];
@@ -229,8 +232,24 @@ async function mockHardware(page, node) {
       return route.fulfill({ json: { radio: st.radio, queue: queueView(st) } });
     }
     if (action === 'radio/draft') {
-      if (st.radio) return route.fulfill({ status: 409, json: { error: { code: 'radio_already_on' } } });
+      // 台开着照样能预览：确认落地后的再排就靠这条路，already-on 拒绝早已随 v1.28 退役。
       return route.fulfill({ json: { draft: radioDraft(st), queue: queueView(st) } });
+    }
+    if (action === 'radio/block') {
+      // 行级否决与 radio.RadioBlock 同口径：名单立住跨批有效，板上那批剔掉被拒的行、同一张脸补满。
+      st.blocked = st.blocked || new Set();
+      for (const id of body.track_ids || []) st.blocked.add(id);
+      if (st.draft) {
+        const kept = st.draft.filter(t => !st.blocked.has(t.track_id));
+        const taken = new Set(st.queue.tracks.map(t => t.track_id).concat(kept.map(t => t.track_id), st.blocked));
+        while (kept.length < 5) {
+          const fresh = TRACK_POOL.find(t => !taken.has(t.track_id));
+          if (fresh) { taken.add(fresh.track_id); kept.push({ ...fresh, reason: 'artist' }); continue; }
+          kept.push({ track_id: `draft-${++st.draftSeq}`, title: `候选 ${st.draftSeq}`, artist: 'Vela Ensemble', album: 'Drafting', duration_ms: 45000, reason: 'loose' });
+        }
+        st.draft = kept;
+      }
+      return route.fulfill({ json: { draft: st.draft || [], draft_unit: st.draft ? 'track' : undefined, queue: queueView(st) } });
     }
     if (action === 'radio/commit') {
       // 确认才落地：这批按原顺序接到队尾，会话随之开台，预览清掉——与 radio.RadioCommit 同形。
@@ -1215,8 +1234,8 @@ test('随意听开关落在队列操作条：开时带锚点、补入的行有�
   const started = page.waitForRequest(r => r.method() === 'POST' &&
     new URL(r.url()).pathname === `/api/v1/nodes/${seed.node.node_id}/radio/start`);
   await sw.click();
-  expect((await started).postDataJSON(), '锚点之外只交轴名与新曲倾向，取值归服务端读')
-    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5 });
+  expect((await started).postDataJSON(), '锚点之外只交轴名、新曲倾向与批数，取值归服务端读')
+    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5, batch: 5 });
   await expect(sw).toHaveClass(/active/);
   await expect(sw).toHaveAttribute('aria-pressed', 'true');
   expect(await sw.getAttribute('title')).toBe(await page.evaluate(() => appT('radioOnTip')));
@@ -1282,19 +1301,16 @@ test('主页的随意听页签先排一批再确认，窄屏靠换行不出血',
       `整页在 ${width}px 不该横向滚动`).toBeLessThanOrEqual(1);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.locator('#ov-recent [data-act="ov-recent-tab"][data-tab="radio"]').click();
-  await expect(page.locator('#ov-radio')).toBeVisible();
-  await expect(page.locator('#ov-recent .ov-album'), "电台面不铺专辑砖").toHaveCount(0);
-  await expect(page.locator('#ov-radio-note')).toContainText(await page.evaluate(() => appT('ovRadioColdStart')),
-    "队列里只有正在播的那一首，面板说的是先排一批、确认后第一首就播起来");
-  await expect(page.locator('#ov-radio-toggle'), "主页这面没有开关").toHaveCount(0);
   const queueIDs = () => page.evaluate(k => (S.nodeQueue[k] || {}).tracks.map(t => t.track_id), key);
   const before = await queueIDs();
   const drafted = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === nodePath('radio/draft'));
-  await page.locator('[data-act="ov-radio-draft"]').click();
-  expect((await drafted).postDataJSON(), "先排一批写的是 radio/draft，锚点与本机偏好一起下去")
-    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5 });
-  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "预览铺开一批").toHaveCount(5);
+  await page.locator('#ov-recent [data-act="ov-recent-tab"][data-tab="radio"]').click();
+  await expect(page.locator('#ov-radio')).toBeVisible();
+  await expect(page.locator('#ov-recent .ov-album'), "电台面不铺专辑砖").toHaveCount(0);
+  expect((await drafted).postDataJSON(), "开面即自动代排一批：radio/draft 带锚点、本机偏好、粒度与批数下去")
+    .toEqual({ device_key: key, track_id: seed.tracks[0].id, narrow: 'library', novelty: 5, unit: 'track', batch: 5 });
+  await expect(page.locator('#ov-radio-draft .ov-radio-drow'), "开面自动排好的一批当场铺开").toHaveCount(5);
+  await expect(page.locator('#ov-radio-toggle'), "主页这面没有开关").toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 760 });
   await expect(page.locator('#ov-radio-draft .ov-radio-drow').first(), "预览行在窄屏在场").toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
@@ -1415,7 +1431,7 @@ test('见底且收窄着时队列里只留一句指路去设置的话，退回�
   const narrowed = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
   await card.locator('#radio-narrow-axis').selectOption('artist');
   expect((await narrowed).postDataJSON(), '只交轴名与新曲倾向，取值由服务端对着种子曲读')
-    .toEqual({ device_key: key, narrow: 'artist', novelty: 5 });
+    .toEqual({ device_key: key, narrow: 'artist', novelty: 5, batch: 5 });
   expect(st.radio.scope.artist, '艺人这一轴在服务端落到了种子曲的艺人名上').toBe('Vela Ensemble');
 
   await backToConsole(page, hw);
@@ -1434,7 +1450,7 @@ test('见底且收窄着时队列里只留一句指路去设置的话，退回�
   const widened = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
   await page.locator('#settings-block-profile .settings-radio-card').locator('#radio-narrow-axis').selectOption('library');
   expect((await widened).postDataJSON(), '退回整库就是把轴名换成 library')
-    .toEqual({ device_key: key, narrow: 'library', novelty: 5 });
+    .toEqual({ device_key: key, narrow: 'library', novelty: 5, batch: 5 });
   expect(st.radio.scope, '整库就是四份收窄字段全空').toEqual({ source_id: '', artist: '', album: '', genre: '' });
   st.radio.error = '';
   await backToConsole(page, hw);
@@ -1467,7 +1483,7 @@ test('随意听的两档偏好从设置卡片往返：存本机、开台就带�
 
   // 没有会话时改偏好只是本机的一次写，服务端一条都不挨问。
   await card.locator('#radio-narrow-axis').selectOption('genre');
-  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), 'zephyr-radio-pref')).toBe('genre|5');
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), 'zephyr-radio-pref')).toBe('genre|5|track|5');
   await expect(card.locator('[data-xp-radio-feedback]'), '没得重调就说存下了').toContainText(
     await page.evaluate(() => settingsT('随意听偏好已保存到此浏览器。')));
   expect(posts, '偏好本身不发服务端写').toEqual([]);
@@ -1492,7 +1508,7 @@ test('随意听的两档偏好从设置卡片往返：存本机、开台就带�
   const retuned = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/radio/settings'));
   await page.locator('#settings-block-profile .settings-radio-card').locator('#radio-novelty-dial').selectOption('10');
   expect((await retuned).postDataJSON(), '只动旋钮也把轴名带回，否则服务端读成没收窄')
-    .toEqual({ device_key: key, narrow: 'genre', novelty: 10 });
+    .toEqual({ device_key: key, narrow: 'genre', novelty: 10, batch: 5 });
   // waitForRequest 在请求发出那一刻就返回，假端还没落笔——等它写进会话再读。
   await expect.poll(() => st.radio.novelty, { timeout: 15_000,
     message: '会话被就地改了而不是重开' }).toBe(10);

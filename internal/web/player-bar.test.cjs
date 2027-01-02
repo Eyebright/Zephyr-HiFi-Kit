@@ -4802,7 +4802,7 @@ test("pressing the radio switch anchors the session on the playing track", async
   await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   const call = h.calls.find(c => c.route === "/nodes/a/radio/start");
   assert.ok(call, "the write goes to the radio start verb");
-  assert.deepEqual(call.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5 }, "在播那首当种子，偏好跟着一起下去，第一批就按存的轴选");
+  assert.deepEqual(call.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5, batch: 5 }, "在播那首当种子，偏好跟着一起下去，第一批就按存的轴选");
   assert.equal(h.run("S.nodeQueue['a::hw:1'].radio.active"), true, "the response queue view owns the lit state");
   assert.deepEqual(h.actions.at(-1), [h.run("appT('radioStartedToast', { count: 4 })"), "ok"], "跑道只剩一首，回执按补入的条数说");
   assert.deepEqual(queueIds(h), ["song-a", "song-b", "radio-1", "radio-2", "radio-3", "radio-4"], "电台曲目接在未播尾部之后");
@@ -4827,7 +4827,7 @@ test("the radio starts unanchored while the bar is idle", async t => {
   await h.tick();
   h.calls.length = 0;
   await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
-  assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "", narrow: "library", novelty: 5 }, "no anchor means the pool picks its own opener");
+  assert.deepEqual(h.calls.find(c => c.route === "/nodes/a/radio/start").body, { device_key: key, track_id: "", narrow: "library", novelty: 5, batch: 5 }, "no anchor means the pool picks its own opener");
 });
 
 test("a second press stops the filler and leaves the queued rows alone", async t => {
@@ -5032,7 +5032,7 @@ test("主页先排一批只出清单不动队列，确认后才开台续排", as
   const draft = h.calls.find(c => c.route === "/nodes/a/radio/draft");
   assert.ok(draft && draft.method === "POST", "先排一批写的是 radio/draft");
   assert.equal(h.count("/nodes/a/radio/start"), 0, "主页这面没有一键开台，预览更不该开台");
-  assert.deepEqual(draft.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5, unit: "track" }, "锚点用正在放的那首，偏好与粒度随预览一起下去");
+  assert.deepEqual(draft.body, { device_key: key, track_id: "song-a", narrow: "library", novelty: 5, unit: "track", batch: 5 }, "锚点用正在放的那首，偏好、粒度与批数随预览一起下去");
   assert.equal(h.run(`S.nodeQueue["${key}"].tracks.map(t => t.track_id)` + ".join(',')"), JSON.parse(before).join(","), "预览一字不动队列");
   // 面板重描是写在 #ov-radio 这块壳上的，父卡的 markup 不会跟着变——断言取得是这面自己的 HTML。
   const draftHtml = () => h.el("ov-radio").innerHTML;
@@ -5101,8 +5101,10 @@ test("猜你喜欢开箱自动排一批，切专辑档换整碟，勾选只落�
   assert.equal((listed().match(/ov-radio-drow/g) || []).length, 5, "曲目档一批五首");
   await h.tick();
   assert.equal(h.count("/nodes/a/radio/draft"), 1, "同一台同一档只代排一次，写没写都不循环重试");
-  await h.run(`ACT['ov-radio-unit']({ id: '${key}', unit: 'album' }, null)`);
-  assert.ok(h.calls.some(c => c.route === "/nodes/a/radio/draft" && c.body.unit === "album"), "切专辑档当场按新粒度重排");
+  // 粒度钮已收进设置的随意听偏好：换档走 radioPrefSet，板上那批旧形态由 radioRedraftPreviews 当场重排。
+  h.run("radioPrefSet({ unit: 'album' })");
+  await h.run("radioRedraftPreviews()");
+  assert.ok(h.calls.some(c => c.route === "/nodes/a/radio/draft" && c.body.unit === "album"), "设置里切专辑档当场按新粒度重排板上草稿");
   assert.equal(h.run(`S.nodeQueue["${key}"].radio.draft_unit`), "album");
   assert.equal((listed().match(/ov-radio-alb/g) || []).length, 5, "专辑档一批五张碟");
   assert.equal((listed().match(/data-change="ov-radio-sel"/g) || []).length, 5, "碟卡上也带勾选框");
@@ -5199,37 +5201,43 @@ test("队列空着与没有可用输出时，主页面板说的是接下来会�
   assert.ok(h.el("ov-radio").innerHTML.includes(h.run("appT('radioNeedDevice')")), "提示说的是先选输出，不是电台坏了");
 });
 
-test("随意听偏好存本机一条轴名与档位，认不得的值当没设过", async t => {
+test("随意听偏好存本机一条轴名、档位、粒度与批数，认不得的值当没设过", async t => {
   const h = harness(t); await h.live();
   const key = h.run("RADIO_PREF_KEY");
-  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5 }, "没设过就是整个曲库加中档新曲倾向");
+  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5, unit: "track", batch: 5 }, "没设过就是整个曲库、中档新曲倾向、按曲目五条一批");
   installFxStorage(h, { [key]: "album|10" });
-  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 10 }, "存着的两档原样读回");
+  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 10, unit: "track", batch: 5 }, "老记录前两档原样读回，粒度落默认");
+  installFxStorage(h, { [key]: "album|10", "zephyr-radio-unit": "album" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 10, unit: "album", batch: 5 }, "旧粒度键的值一次性搬进偏好，不用重设");
+  installFxStorage(h, { [key]: "genre|0|album|8" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "genre", novelty: 0, unit: "album", batch: 8 }, "四段齐全就四档都照存读");
+  installFxStorage(h, { [key]: "genre|0|mood|7" });
+  assert.deepEqual(h.json("radioPref()"), { scope: "genre", novelty: 0, unit: "track", batch: 5 }, "轴名、粒度与批数都是闭集，认不得的段不算设过");
   installFxStorage(h, { [key]: "mood|7" });
-  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5 }, "轴名与档位都是闭集，认不得的值不算设过");
+  assert.deepEqual(h.json("radioPref()"), { scope: "library", novelty: 5, unit: "track", batch: 5 }, "整条坏记录退回默认");
   installFxStorage(h, { [key]: "album|" });
-  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 5 }, "半截的值只丢那一档，不牵连另一档");
+  assert.deepEqual(h.json("radioPref()"), { scope: "album", novelty: 5, unit: "track", batch: 5 }, "半截的值只丢那一档，不牵连另一档");
   const written = h.json(`(function () {
     var first = radioPrefSet({ scope: 'genre', novelty: 10 });
-    var junk = radioPrefSet({ scope: 'mood', novelty: 3 });
+    var junk = radioPrefSet({ scope: 'mood', novelty: 3, unit: 'single', batch: 99 });
     return { first: first, junk: junk, stored: localStorage.getItem(RADIO_PREF_KEY) };
   })()`);
-  assert.deepEqual(written.first, { pref: { scope: "genre", novelty: 10 }, saved: true });
-  assert.equal(written.stored, "genre|10", "写成一条 axis|novelty");
-  assert.deepEqual(written.junk, { pref: { scope: "genre", novelty: 10 }, saved: true }, "认不得的补丁不覆盖已存的那档");
+  assert.deepEqual(written.first, { pref: { scope: "genre", novelty: 10, unit: "track", batch: 5 }, saved: true });
+  assert.equal(written.stored, "genre|10|track|5", "写成一条 axis|novelty|unit|batch");
+  assert.deepEqual(written.junk, { pref: { scope: "genre", novelty: 10, unit: "track", batch: 5 }, saved: true }, "认不得的补丁不覆盖已存的那档");
 });
 
 test("存不下的偏好留在页内备份，本页再开电台仍按新轴", async t => {
   const h = harness(t); await h.live();
   installFxStorage(h, {}, { set: true });
-  assert.deepEqual(h.json("radioPrefSet({ scope: 'artist' })"), { pref: { scope: "artist", novelty: 5 }, saved: false }, "写失败要说实话：没存下");
-  assert.deepEqual(h.json("radioPref()"), { scope: "artist", novelty: 5 }, "但页内留了备份，这一趟照样算数");
+  assert.deepEqual(h.json("radioPrefSet({ scope: 'artist' })"), { pref: { scope: "artist", novelty: 5, unit: "track", batch: 5 }, saved: false }, "写失败要说实话：没存下");
+  assert.deepEqual(h.json("radioPref()"), { scope: "artist", novelty: 5, unit: "track", batch: 5 }, "但页内留了备份，这一趟照样算数");
   const key = deviceKey("a");
   h.calls.length = 0;
   await h.run(`ACT['ply-radio-toggle']({ id: '${key}' }, null)`);
   assert.equal(h.calls.find(c => c.route === "/nodes/a/radio/start").body.narrow, "artist", "开启用的是页内那份值，不是退回默认档");
   const g = harness(t); await g.live();
-  assert.deepEqual(g.json("radioPref()"), { scope: "library", novelty: 5 }, "另开一页读不到就是没设过，不拿别人的值糊上去");
+  assert.deepEqual(g.json("radioPref()"), { scope: "library", novelty: 5, unit: "track", batch: 5 }, "另开一页读不到就是没设过，不拿别人的值糊上去");
 });
 
 test("开启随意听把本机存的轴与新曲倾向一起下发", async t => {

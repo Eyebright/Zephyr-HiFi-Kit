@@ -347,7 +347,7 @@ const SETTINGS_I18N_ENTRIES = {
   "复制": ["複製", "Copy"],
   "重新授权": ["重新授權", "Re-authorize"],
   "随意听偏好": ["隨意聽偏好", "Radio preferences"],
-  "决定开启随意听时从哪个范围选曲、排进多少没听过的曲目，只影响此浏览器发起的播放。": ["決定開啟隨意聽時從哪個範圍選曲、排進多少沒聽過的曲目，僅影響此瀏覽器發起的播放。", "Sets the track pool radio draws from and how many unheard tracks it leans toward. Applies only to playback started from this browser."],
+  "决定开启随意听时从哪个范围选曲、排进多少没听过的曲目、按曲目还是整碟排、每批排几条，只影响此浏览器发起的播放。": ["決定開啟隨意聽時從哪個範圍選曲、排進多少沒聽過的曲目、按曲目還是整碟排、每批排幾條，僅影響此瀏覽器發起的播放。", "Sets the track pool radio draws from, how many unheard tracks it leans toward, whether batches are cut per track or per whole album, and how many rows each batch holds. Applies only to playback started from this browser."],
   "随意听偏好已保存到此浏览器。": ["隨意聽偏好已儲存到此瀏覽器。", "Radio preference saved in this browser."],
   "随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。": ["隨意聽偏好已儲存到此瀏覽器，正在隨意聽的播放裝置已一併重調。", "Radio preference saved in this browser, and every device on radio was retuned."],
   "浏览器无法保存随意听偏好，本次改动仍已生效；关闭页面后可能恢复原设置。": ["瀏覽器無法儲存隨意聽偏好，本次改動仍已生效；關閉頁面後可能恢復原設定。", "The browser could not save the radio preference. It still applies now, but may revert after closing this page."],

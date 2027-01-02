@@ -31,6 +31,9 @@ import (
 const (
 	// radioBatch tops the unplayed tail up to this many entries.
 	radioBatch = 5
+	// radioCountMax caps a listener-set batch size: the console offers a closed dial, and a
+	// caller that sends more than this is treated as having lost track of what it meant.
+	radioCountMax = 12
 	// radioLowWater is how much runway must stay ahead of the cursor: filling only when
 	// the tail is empty would race the end-of-track advance and lose that race.
 	radioLowWater = 2
@@ -85,6 +88,15 @@ const (
 	// backup: a few hundred ids is years of refusals for a home library.
 	radioBlockMax = 300
 )
+
+// radioBatchOf turns a caller's batch-size wish into one the engine can serve: unset or
+// unknown values fall back to the default batch, anything past the cap is clamped.
+func radioBatchOf(n int) int {
+	if n <= 0 {
+		return radioBatch
+	}
+	return min(n, radioCountMax)
+}
 
 // Why a fill stopped. The console can only offer one remedy — widening the selection back to
 // the whole library — and that is only true for a used-up pool: a failed read and a queue at
@@ -171,7 +183,10 @@ type RadioSession struct {
 	Seed      string      `json:"seed"`
 	Scope     RadioScope  `json:"scope"`
 	Novelty   int         `json:"novelty"`
-	Frac      float64     `json:"max_artist_fraction"`
+	// Batch is how many rows one fill aims to leave ahead of the cursor. Zero means the
+	// engine default: sessions persisted before the dial existed simply read as default.
+	Batch    int         `json:"batch,omitempty"`
+	Frac     float64     `json:"max_artist_fraction"`
 	FreshPct  int         `json:"fresh_share"`
 	AnchorID  string      `json:"anchor_id,omitempty"`
 	Anchor    radioAnchor `json:"anchor"`
@@ -422,7 +437,7 @@ func (s *Server) radioSessionFor(target playbackTarget, anchorTrackID string, sc
 // RadioStart opens (or reopens) radio for one playback target and seeds the queue.
 // anchorTrackID may be empty for a library-wide mix; when it names a track, that track's
 // stored snapshot becomes the coherence anchor and the track itself is not requeued.
-func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackID string, scope RadioScope, novelty int) (*RadioSession, QueueState, error) {
+func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackID string, scope RadioScope, novelty, batch int) (*RadioSession, QueueState, error) {
 	if s.lib == nil {
 		return nil, QueueState{}, ErrNoSession
 	}
@@ -435,6 +450,7 @@ func (s *Server) RadioStart(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	if err != nil {
 		return nil, QueueState{}, err
 	}
+	sess.Batch = radioBatchOf(batch)
 	s.radio.mu.Lock()
 	s.radio.load(s)
 	s.radio.sessions[target.DeviceKey] = sess
@@ -510,12 +526,12 @@ func (s *Server) RadioReasons(deviceKey string) map[string]string {
 // the reason table, so the entries already sitting in the queue would lose their "why
 // this track" without the tracks themselves moving. The anti-cluster carry stays too —
 // the artist spacing describes what the listener just heard, not which filter produced it.
-func (s *Server) RadioSetPrefs(ctx context.Context, nodeID, deviceKey string, scope RadioScope, novelty int) (*RadioSession, error) {
+func (s *Server) RadioSetPrefs(ctx context.Context, nodeID, deviceKey string, scope RadioScope, novelty, batch int) (*RadioSession, error) {
 	target, err := s.resolveTarget(nodeID, deviceKey)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.radioRetune(target.DeviceKey, scope, novelty); err != nil {
+	if err := s.radioRetune(target.DeviceKey, scope, novelty, batch); err != nil {
 		return nil, err
 	}
 	// Same fill rule as at start, but never auto-playing: retuning an idle device is still
@@ -524,7 +540,7 @@ func (s *Server) RadioSetPrefs(ctx context.Context, nodeID, deviceKey string, sc
 	return s.RadioSnapshot(target.DeviceKey), nil
 }
 
-func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty int) error {
+func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty, batch int) error {
 	s.radio.mu.Lock()
 	defer s.radio.mu.Unlock()
 	s.radio.load(s)
@@ -540,6 +556,11 @@ func (s *Server) radioRetune(deviceKey string, scope RadioScope, novelty int) er
 	}
 	sess.Scope = scope
 	sess.Novelty = min(max(novelty, 0), 10)
+	// A caller that sends no batch keeps the size the session already runs on: retuning one
+	// dial must not silently reset another.
+	if batch > 0 {
+		sess.Batch = radioBatchOf(batch)
+	}
 	sess.UpdatedAt = time.Now().Unix()
 	if err := s.radio.persist(s); err != nil {
 		slog.Warn("radio state persist failed", "err", err)
@@ -632,6 +653,9 @@ type radioDraft struct {
 	// representative track of each album and Albums carries each one's full membership.
 	// Empty means the plain track batch. Old persisted drafts simply read as track mode.
 	Unit      string            `json:"unit,omitempty"`
+	// Count is the batch size this preview was cut at, so 换一批 and veto backfill keep the
+	// same rows-on-board the listener agreed to. Zero reads as the engine default.
+	Count     int               `json:"count,omitempty"`
 	Albums    []radioDraftAlbum `json:"albums,omitempty"`
 	CreatedAt int64             `json:"created_at"`
 	Picks     []radioPick       `json:"picks"`
@@ -662,7 +686,7 @@ func radioDraftFresh(d *radioDraft, now int64) bool {
 // 换一批 moves to different rows instead of reshuffling the same five. Behind a running session
 // the preview adopts the session's own face rather than the request's — the list stays swappable
 // while radio is on, and the confirm there queues to the tail instead of opening a second session.
-func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackID string, scope RadioScope, novelty int, unit string) (string, []QueueTrack, []DraftAlbum, error) {
+func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackID string, scope RadioScope, novelty int, unit string, batch int) (string, []QueueTrack, []DraftAlbum, error) {
 	if s.lib == nil {
 		return "", nil, nil, ErrNoSession
 	}
@@ -690,6 +714,12 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	live := s.radio.sessions[target.DeviceKey]
 	prev := s.radio.drafts[target.DeviceKey]
 	s.radio.mu.Unlock()
+	// Behind a live session the preview keeps the batch size that session tops up at, the
+	// same way it adopts the session's face: one dial, one meaning.
+	size := radioBatchOf(batch)
+	if live != nil {
+		size = radioBatchOf(live.Batch)
+	}
 	var sess *RadioSession
 	if live != nil {
 		// A value copy: the hint widening below writes through sess, and a preview read
@@ -736,7 +766,7 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	var picked []radioPick
 	var albums []radioDraftAlbum
 	if unit == "album" {
-		picked, albums, err = s.radioAlbumBatch(prev, queued, scored)
+		picked, albums, err = s.radioAlbumBatch(prev, queued, scored, size)
 		if err != nil {
 			return unit, nil, nil, err
 		}
@@ -744,7 +774,7 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 		if len(scored) == 0 {
 			return unit, nil, nil, fmt.Errorf("%w：这个范围内没有可排的曲目", ErrRadioEmpty)
 		}
-		picked = radioSample(scored, radioBatch, radioArtistCap(radioBatch, sess.Frac), sess, radioFloat64)
+		picked = radioSample(scored, size, radioArtistCap(size, sess.Frac), sess, radioFloat64)
 		if len(picked) == 0 {
 			return unit, nil, nil, fmt.Errorf("%w：这个范围内没有可排的曲目", ErrRadioEmpty)
 		}
@@ -759,7 +789,7 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 	draft := &radioDraft{
 		DeviceKey: target.DeviceKey, NodeID: target.NodeID, Seed: sess.Seed,
 		Scope: sess.Scope, Novelty: sess.Novelty, AnchorID: sess.AnchorID, Anchor: sess.Anchor,
-		Hints: sess.Hints, Unit: unit, Albums: albums, CreatedAt: now, Picks: picked,
+		Hints: sess.Hints, Unit: unit, Count: size, Albums: albums, CreatedAt: now, Picks: picked,
 	}
 	s.radio.mu.Lock()
 	s.radio.load(s)
@@ -776,7 +806,7 @@ func (s *Server) RadioDraft(ctx context.Context, nodeID, deviceKey, anchorTrackI
 // batch from turning into a discography crawl, and the previous batch's albums are skipped
 // so 换一批 lands on different records. Each chosen album is then expanded through the
 // library — the card queues the whole record, not just the slice the pool happened to hold.
-func (s *Server) radioAlbumBatch(prev *radioDraft, queued []string, scored []radioPick) ([]radioPick, []radioDraftAlbum, error) {
+func (s *Server) radioAlbumBatch(prev *radioDraft, queued []string, scored []radioPick, size int) ([]radioPick, []radioDraftAlbum, error) {
 	seenAlbums := make(map[string]bool)
 	seenArtists := make(map[string]bool)
 	if prev != nil && prev.Unit == "album" && radioDraftFresh(prev, time.Now().Unix()) {
@@ -788,10 +818,10 @@ func (s *Server) radioAlbumBatch(prev *radioDraft, queued []string, scored []rad
 	for _, id := range queued {
 		skip[id] = true
 	}
-	reps := make([]radioPick, 0, radioBatch)
-	out := make([]radioDraftAlbum, 0, radioBatch)
+	reps := make([]radioPick, 0, size)
+	out := make([]radioDraftAlbum, 0, size)
 	for _, p := range scored {
-		if len(out) >= radioBatch {
+		if len(out) >= size {
 			break
 		}
 		if p.Album == "" || seenAlbums[radioAlbumKey(p.Artist, p.Album)] || seenArtists[p.Artist] {
@@ -990,9 +1020,10 @@ func radioDraftWithoutBlocked(d *radioDraft, blocked map[string]int64) *radioDra
 // from. It writes nothing but the draft itself, and a draft that vanished or was swapped while
 // the pool was being read is left alone — the fresh batch on screen is not ours to top up.
 func (s *Server) radioFillDraft(target playbackTarget, draft *radioDraft, now int64) {
-	need := radioBatch - len(draft.Picks)
+	size := radioBatchOf(draft.Count)
+	need := size - len(draft.Picks)
 	if draft.Unit == "album" {
-		need = radioBatch - len(draft.Albums)
+		need = size - len(draft.Albums)
 	}
 	if need <= 0 {
 		return
@@ -1043,7 +1074,7 @@ func (s *Server) radioFillDraft(target playbackTarget, draft *radioDraft, now in
 	var picked []radioPick
 	var albums []radioDraftAlbum
 	if draft.Unit == "album" {
-		picked, albums, err = s.radioAlbumBatch(draft, excl, scored)
+		picked, albums, err = s.radioAlbumBatch(draft, excl, scored, size)
 		if err != nil || len(albums) == 0 {
 			return
 		}
@@ -1115,6 +1146,7 @@ func (s *Server) RadioCommit(ctx context.Context, nodeID, deviceKey string) (*Ra
 	sess := &RadioSession{
 		DeviceKey: target.DeviceKey, NodeID: target.NodeID, Seed: draft.Seed, Scope: draft.Scope,
 		Novelty: draft.Novelty, Frac: radioDefaultFrac, FreshPct: radioFreshShare,
+		Batch: radioBatchOf(draft.Count),
 		AnchorID: draft.AnchorID, Anchor: draft.Anchor, Hints: draft.Hints,
 		CreatedAt: time.Now().Unix(), UpdatedAt: time.Now().Unix(),
 	}
@@ -1447,7 +1479,7 @@ func (s *Server) radioTopUp(ctx context.Context, target playbackTarget, start au
 		s.markRadioErr(target.DeviceKey, radioStallPool, errors.New("候选池已空"))
 		return
 	}
-	need := max(1, radioBatch-max(tail, 0))
+	need := max(1, radioBatchOf(sess.Batch)-max(tail, 0))
 	picked := radioSample(scored, need, radioArtistCap(need, sess.Frac), sess, radioFloat64)
 	if len(picked) == 0 {
 		s.markRadioErr(target.DeviceKey, radioStallPool, errors.New("没有可选曲目"))

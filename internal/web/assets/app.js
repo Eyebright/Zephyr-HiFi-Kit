@@ -1340,14 +1340,9 @@ if (typeof window !== "undefined" && window.addEventListener) {
 // HIST is the single-track history drill inside the recent-listening card: the
 // album grid is the surface view, this is the second level backed by the
 // offset-paged GET /history. Rows carry the same actions as the library track
-// rows (加列表 / 推送) plus a checkbox for batch pushes; pin and hide stay as
-// compact icon keys. Hide is deliberately one row at a time so the listener
-// tidies the list without ever touching the taste aggregations. Pin marks the
-// row's track in the recent_pins shortlist; the server answers pinned-first, so
-// the rendered order already carries the shortlist to the top and the front end
-// never re-sorts locally. Selection is keyed by track_id: a track played twice
-// is one tick, and rows that lost their file (or never had a track id) are
-// neither tickable nor pushable.
+// rows (加列表 / 推送) plus a checkbox for batch pushes. Selection is keyed by
+// track_id: a track played twice is one tick, and rows that lost their file (or
+// never had a track id) are neither tickable nor pushable.
 const HIST = { open: false, rows: [], offset: 0, done: false, busy: false, error: "", sel: new Set() };
 const HIST_PAGE = 20;
 async function histLoad(reset) {
@@ -1413,10 +1408,8 @@ function ovHistoryList() {
       : `<span class="lb-check-space"></span>`;
     const acts = `<span class="ov-hist-acts">` +
       `<button class="btn xs ghost" data-act="ov-hist-pl" data-track="${esc(r.track_id || "")}" ${usable ? "" : "disabled"} title="${esc(featT("libAddPlaylist"))}">${icon("layers", 12)}<span class="btn-label">${esc(featT("libAddPlaylistShort"))}</span></button>` +
-      `<button class="btn xs primary" data-act="ov-hist-push" data-track="${esc(r.track_id || "")}" ${usable ? "" : "disabled"} title="${esc(featT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(featT("libPushShort"))}</span></button>` +
-      `<button class="btn xs ghost" data-act="ov-hist-pin" data-track="${esc(r.track_id || "")}" aria-pressed="${r.pinned ? "true" : "false"}" title="${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}" aria-label="${appH(r.pinned ? "ovHistUnpin" : "ovHistPin")}">${icon("pin", 12)}</button>` +
-      `<button class="btn xs ghost" data-act="ov-hist-hide" data-id="${esc(r.id)}" title="${appH("ovHistHide")}" aria-label="${appH("ovHistHide")}">${icon("eyeOff", 12)}</button></span>`;
-    return `<div class="ov-hist-row${on ? " selected" : ""}">${check}<span class="ov-hist-name truncate">${esc(name)}${r.pinned ? `<i class="ov-hist-flag">${appH("ovHistPinned")}</i>` : ""}</span>` +
+      `<button class="btn xs primary" data-act="ov-hist-push" data-track="${esc(r.track_id || "")}" ${usable ? "" : "disabled"} title="${esc(featT("libPush"))}">${icon("send", 12)}<span class="btn-label">${esc(featT("libPushShort"))}</span></button></span>`;
+    return `<div class="ov-hist-row${on ? " selected" : ""}">${check}<span class="ov-hist-name truncate">${esc(name)}</span>` +
       `<span class="ov-hist-meta truncate" title="${appH("m130", { value: r.album || appT("m128") })}">${esc(meta)}</span>` +
       `<span class="hint ov-hist-ago" title="${esc(fmtTime(r.started_at))}">${ago(r.started_at)}</span>` +
       acts + `</div>`;
@@ -1433,34 +1426,6 @@ function ovHistoryList() {
   const foot = HIST.busy ? `<span class="hint">${appT("m149")}</span>`
     : HIST.done ? "" : `<button class="btn xs ghost" data-act="ov-hist-more">${appH("ovHistMore")}</button>`;
   return head + note + bar + `<div class="ov-hist-list">${rows}</div><div class="ov-hist-foot">${foot}</div>`;
-}
-async function histHide(id) {
-  if (!id || HIST.busy) return;
-  try {
-    await api("POST", "/history/hide", { ids: [id] });
-    HIST.rows = HIST.rows.filter(r => r.id !== id);
-    toast(appT("ovHistHidden"), "ok");
-    paintOvRecent();
-  } catch (e) {
-    toast(e.message, "err");
-  }
-}
-// histPin toggles the track behind a drill row on the recent_pins shortlist.
-// The flag flips on every row of that track at once (the pin is track-scoped,
-// not row-scoped), but the list order is left exactly as the server returned
-// it — the pinned-first re-sort arrives with the next GET /history.
-async function histPin(trackID) {
-  if (!trackID || HIST.busy) return;
-  const row = HIST.rows.find(r => r.track_id === trackID);
-  const on = !(row && row.pinned);
-  try {
-    await api("POST", "/history/pin", { track_id: trackID, on });
-    HIST.rows.forEach(r => { if (r.track_id === trackID) r.pinned = on; });
-    toast(appT(on ? "ovHistPinnedToast" : "ovHistUnpinnedToast"), "ok");
-    paintOvRecent();
-  } catch (e) {
-    toast(e.message, "err");
-  }
 }
 // histPushRow sends one drill row through the same push picker the library rows
 // use; the track snapshot carries what the modal shows for a single play.
@@ -1691,7 +1656,7 @@ async function radioToggle(deviceKey) {
       const active = p.playing || p.state === "paused";
       // 偏好随开启一起下去：第一批曲目就得按听众存的轴选，不能先宽着排几首再改口。
       const pref = radioPref();
-      const r = await api("POST", `/nodes/${enc(target.id)}/radio/start`, { device_key: deviceKey, track_id: active ? p.track_id || "" : "", narrow: pref.scope, novelty: pref.novelty });
+      const r = await api("POST", `/nodes/${enc(target.id)}/radio/start`, { device_key: deviceKey, track_id: active ? p.track_id || "" : "", narrow: pref.scope, novelty: pref.novelty, batch: pref.batch });
       if (r && r.queue) S.nodeQueue[deviceKey] = r.queue;
       const served = Number(r && r.radio && r.radio.served) || 0;
       // 队列跑道还长时开启一首都不塞，回执 served 为 0：这时说「播完后续排」，别报「排入 0 首」。
@@ -1719,11 +1684,15 @@ const RADIO_SCOPES = [
   ["genre", "genre", "radioScopeGenre"]
 ];
 const RADIO_NOVELTY = [[0, "radioNoveltyLow"], [5, "radioNoveltyMid"], [10, "radioNoveltyHigh"]];
-// 偏好存本机一条 "axis|novelty"，读不出合法值就当没设过：隐私模式让 localStorage 抛异常时，
-// 值改记在页内一份备份上——本页这一趟照样算数，只是关掉页面就忘。
+// 偏好存本机一条 "axis|novelty|unit|batch"：粒度与每批首数从面板搬进设置后也走这条串，
+// 读不出合法值就当没设过——隐私模式让 localStorage 抛异常时，值改记在页内一份备份上，
+// 本页这一趟照样算数，只是关掉页面就忘。
 const RADIO_PREF_KEY = "zephyr-radio-pref";
 const RADIO_PREF_SCOPES = RADIO_SCOPES.map(([k]) => k);
-const RADIO_PREF_DEFAULT = { scope: "library", novelty: 5 };
+const RADIO_UNITS = ["track", "album"];
+const RADIO_BATCHES = [3, 5, 8, 10];
+const RADIO_PREF_DEFAULT = { scope: "library", novelty: 5, unit: "track", batch: 5 };
+const RADIO_UNIT_KEY = "zephyr-radio-unit";
 let RADIO_PREF_MEMORY = null;
 function radioPref() {
   let raw = RADIO_PREF_MEMORY;
@@ -1736,16 +1705,28 @@ function radioPref() {
   const scope = parts[0] || "";
   // 空串不当 0 档：那是一条写坏了的记录，不是"最不追新"。
   const novelty = parts[1] ? Number(parts[1]) : NaN;
+  const batch = parts[3] ? Number(parts[3]) : NaN;
+  // 老记录没有第 3 段：粒度先认串里那截，认不出再一次性搬旧键 zephyr-radio-unit 的档位。
+  let unit = parts[2] || "";
+  if (!RADIO_UNITS.includes(unit)) {
+    let legacy = "";
+    try { legacy = typeof localStorage !== "undefined" ? String(localStorage.getItem(RADIO_UNIT_KEY) || "") : ""; } catch (e) { legacy = ""; }
+    if (RADIO_UNITS.includes(legacy)) unit = legacy;
+  }
   return {
     scope: RADIO_PREF_SCOPES.includes(scope) ? scope : RADIO_PREF_DEFAULT.scope,
-    novelty: RADIO_NOVELTY.some(([n]) => n === novelty) ? novelty : RADIO_PREF_DEFAULT.novelty
+    novelty: RADIO_NOVELTY.some(([n]) => n === novelty) ? novelty : RADIO_PREF_DEFAULT.novelty,
+    unit: RADIO_UNITS.includes(unit) ? unit : RADIO_PREF_DEFAULT.unit,
+    batch: RADIO_BATCHES.includes(batch) ? batch : RADIO_PREF_DEFAULT.batch
   };
 }
 function radioPrefSet(patch) {
   const next = radioPref();
   if (RADIO_PREF_SCOPES.includes(patch.scope)) next.scope = patch.scope;
   if (RADIO_NOVELTY.some(([n]) => n === Number(patch.novelty))) next.novelty = Number(patch.novelty);
-  const raw = next.scope + "|" + next.novelty;
+  if (RADIO_UNITS.includes(patch.unit)) next.unit = patch.unit;
+  if (RADIO_BATCHES.includes(Number(patch.batch))) next.batch = Number(patch.batch);
+  const raw = next.scope + "|" + next.novelty + "|" + next.unit + "|" + next.batch;
   let saved = false;
   try {
     if (typeof localStorage !== "undefined") { localStorage.setItem(RADIO_PREF_KEY, raw); saved = true; }
@@ -1800,7 +1781,7 @@ async function radioRetuneActive(pref) {
     paintTransit(deviceKey);
     touched++;
     try {
-      const r = await api("POST", `/nodes/${enc(node)}/radio/settings`, { device_key: deviceKey, narrow: pref.scope, novelty: pref.novelty });
+      const r = await api("POST", `/nodes/${enc(node)}/radio/settings`, { device_key: deviceKey, narrow: pref.scope, novelty: pref.novelty, batch: pref.batch });
       if (r && r.radio) q.radio.session = r.radio;
     } catch (e) {
       toast(e.message, "err");
@@ -1812,6 +1793,18 @@ async function radioRetuneActive(pref) {
   }
   if (touched) await refreshPlayerBar();
   return touched;
+}
+// 粒度或每批首数变了，板上那批旧形态的草稿就地重排一次：换档不是换心情，留着旧批只会让
+// 「设置的档位」和眼前的行数对不上。勾选属于旧批的行，随旧批作废。
+async function radioRedraftPreviews() {
+  RADIOUI.sel.clear();
+  for (const deviceKey of Object.keys(S.nodeQueue)) {
+    const q = S.nodeQueue[deviceKey] || {};
+    const radio = q.radio || {};
+    const hasBatch = (Array.isArray(radio.draft) && radio.draft.length) || (Array.isArray(radio.draft_albums) && radio.draft_albums.length);
+    if (!hasBatch || PB.radioBusy === deviceKey) continue;
+    await radioDraftBatch(deviceKey);
+  }
 }
 // 主页这块面板只管排曲：开关、读数砖与「打开队列」都不在这面上——开台就是推送本身，
 // 停台与看队列归队列操作条。状态全取自队列轮询带回的那份 radio 快照，不另起每秒请求。
@@ -1830,22 +1823,11 @@ function radioPanelState() {
     runway: Math.max(rows.length - (Number(q.position) || 0) - 1, 0)
   };
 }
-// 面板的预览清单有两档粒度：曲目一批五首，专辑一批五张整碟。勾选集与自动预览的尝试记录
-// 只活在这一页上，清单本体在服务端那份草稿里（队列轮询原样带回）。粒度存本机。
-const RADIO_UNIT_KEY = "zephyr-radio-unit";
-const RADIOUI = { unit: "", sel: new Set(), tried: new Set() };
-function radioUnit() {
-  if (!RADIOUI.unit) {
-    let raw = "";
-    try { raw = typeof localStorage !== "undefined" ? String(localStorage.getItem(RADIO_UNIT_KEY) || "") : ""; } catch (e) { raw = ""; }
-    RADIOUI.unit = raw === "album" ? "album" : "track";
-  }
-  return RADIOUI.unit;
-}
-function radioUnitSet(unit) {
-  RADIOUI.unit = unit;
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(RADIO_UNIT_KEY, unit); } catch (e) { /* 存不下就只活在这一页 */ }
-}
+// 面板的预览清单有两档粒度：曲目一批 n 首，专辑一批 n 张整碟。勾选集与自动预览的尝试记录
+// 只活在这一页上，清单本体在服务端那份草稿里（队列轮询原样带回）。粒度与每批首数都是偏好，
+// 住在设置页的随意听偏好卡里（见 radioPref），面板这面不再自带段钮。
+const RADIOUI = { sel: new Set(), tried: new Set() };
+function radioUnit() { return radioPref().unit; }
 function ovRadioHasBatch(st) { return st.draft.length > 0 || st.albums.length > 0; }
 function ovRadioAlbumKey(a) { return a.artist + "\u0001" + a.album; }
 // 清单换批的判定就按这份签名：曲目批认 track_id，专辑批认藝人+碟名，服务端换了批才重写清单。
@@ -1911,25 +1893,17 @@ function ovRadioBatchRows(st) {
 function ovRadioNoteShell(note) {
   return `<p class="ov-note ov-radio-note${note.stall ? " ply-radio-stall" : ""}" id="ov-radio-note" data-shown="${note.text ? "1" : "0"}" role="status">${esc(note.text)}</p>`;
 }
-function ovRadioTopRow(st) {
-  const unit = `<div class="ov-radio-unit" role="group" aria-label="${appH("ovRadioUnitAria")}">${[["track", "ovRadioUnitTracks"], ["album", "ovRadioUnitAlbums"]].map(([id, k]) =>
-    `<button class="btn xs ghost" data-act="ov-radio-unit" data-id="${esc(st.key)}" data-unit="${id}" aria-pressed="${radioUnit() === id}">${appH(k)}</button>`).join("")}</div>`;
-  return `<div class="ov-radio-top">${unit}</div>`;
-}
 function ovRadioInner(st) {
   if (!st.key) return empty("radio", appT("radioNeedDevice"), "", true);
   const note = ovRadioNote(st);
   if (!ovRadioHasBatch(st)) {
     const lead = `<button class="btn xs ghost" data-act="ov-radio-draft" data-id="${esc(st.key)}" title="${appH("ovRadioDraftTip")}" aria-label="${appH("ovRadioDraftTip")}">${icon("radio", 12)} ${appH("ovRadioDraftBtn")}</button>`;
-    return ovRadioTopRow(st)
-      + `<div class="ov-radio-top">${lead}</div>`
-      + ovRadioNoteShell(note);
+    return `<div class="ov-radio-top">${lead}</div>` + ovRadioNoteShell(note);
   }
   const acts = `<div class="ov-radio-top"><button class="btn xs ghost" data-act="ov-radio-reshuffle" data-id="${esc(st.key)}">${icon("refresh", 12)} ${appH("ovRadioReshuffle")}</button>`
     + `<button class="btn xs primary" data-act="ov-radio-commit" data-id="${esc(st.key)}">${icon("play", 12)} ${appH("ovRadioCommit")}</button>`
     + `<button class="btn xs ghost" id="ov-radio-push-sel" data-act="ov-radio-push-sel" data-id="${esc(st.key)}" disabled>${appH("ovRadioPushSel")}</button></div>`;
-  return ovRadioTopRow(st)
-    + `<div class="ov-radio-draft" id="ov-radio-draft" data-ids="${esc(ovRadioBatchSig(st))}">${ovRadioBatchRows(st)}</div>`
+  return `<div class="ov-radio-draft" id="ov-radio-draft" data-ids="${esc(ovRadioBatchSig(st))}">${ovRadioBatchRows(st)}</div>`
     + acts + ovRadioNoteShell(note);
 }
 function ovRadioShell(st) {
@@ -2000,7 +1974,7 @@ async function radioDraftBatch(deviceKey) {
     const r = await api("POST", `/nodes/${enc(target.id)}/radio/draft`, {
       device_key: deviceKey,
       track_id: p.playing || p.state === "paused" ? p.track_id || "" : "",
-      narrow: pref.scope, novelty: pref.novelty, unit: radioUnit()
+      narrow: pref.scope, novelty: pref.novelty, unit: pref.unit, batch: pref.batch
     });
     const rows = r && Array.isArray(r.draft) ? r.draft : [];
     // 台开着时预览不动 active：这一批确认了是接在尾巴上，不是把台关掉重开。
@@ -4266,7 +4240,10 @@ function queueTrackSub(t, extra) {
 // and can never be part of a batch.
 function albumSelToggle(dec, selected) {
   const all = dec > 0 && selected >= dec;
-  return { all, label: typeof lbT === "function" ? lbT(all ? "tcClearSelection" : "libSelectPage") : (all ? "Clear" : "Select all") };
+  // lbT 随曲库岛懒加载：主页的单曲历史下钻没开过曲库屏时它是 undefined，直接英文回退会把
+  // 三语用户的按钮说成英文。词条本就住 boot 常驻的 features 命名空间，走 featT 即全语通。
+  const t = typeof lbT === "function" ? lbT : featT;
+  return { all, label: t(all ? "tcClearSelection" : "libSelectPage") };
 }
 function paintAlbumSelection() {
   document.querySelectorAll('#lb-body .q-row[data-act="album-track-play"]').forEach(row => {
@@ -5858,15 +5835,6 @@ Object.assign(ACT, {
   "ov-radio-draft": (ds, el) => busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey)),
   "ov-radio-reshuffle": (ds, el) => busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey)),
   "ov-radio-commit": (ds, el) => busyAct(el, () => radioCommitDraft(ds.id || PB.deviceKey)),
-  // 切粒度：档位记在本地，旧勾选随旧批作废，新批立刻代排一次——不然专辑档里还晾着曲目档的清单。
-  "ov-radio-unit": (ds, el) => {
-    const unit = ds.unit === "album" ? "album" : "track";
-    if (radioUnit() === unit) return;
-    radioUnitSet(unit);
-    RADIOUI.sel.clear();
-    document.querySelectorAll("#ov-radio .ov-radio-unit [data-unit]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.unit === unit)));
-    return busyAct(el, () => radioDraftBatch(ds.id || PB.deviceKey));
-  },
   "ov-radio-push-sel": (ds, el) => busyAct(el, () => radioPushSelected(ds.id || PB.deviceKey)),
   "ov-radio-block": (ds, el) => busyAct(el, () => radioVeto(ds.id || PB.deviceKey, ds.key)),
   "ov-resume": () => ovResumePlay(),
@@ -5874,8 +5842,6 @@ Object.assign(ACT, {
   "ov-hist-back": () => { HIST.open = false; HIST.sel.clear(); paintOvRecent(); },
   "ov-hist-more": () => histLoad(false),
   "ov-hist-retry": () => histLoad(true),
-  "ov-hist-pin": ds => histPin(ds.track),
-  "ov-hist-hide": ds => histHide(ds.id),
   "ov-hist-pl": ds => { if (ds.track && histUsableIDs().includes(ds.track)) openPlPicker([ds.track]); },
   "ov-hist-push": ds => histPushRow(ds.track),
   "ov-hist-sel-toggle": () => {

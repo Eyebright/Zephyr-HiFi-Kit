@@ -27,7 +27,7 @@ func TestRadioStartLeavesQueuedRunwayFirst(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, []string{a, b}, 0); err != nil {
 		t.Fatal(err)
 	}
-	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestRadioStartOnDrainedQueuePlaysFirstPick(t *testing.T) {
 	if err := h.srv.SetQueue(nodeID, []string{a}, 0); err != nil {
 		t.Fatal(err)
 	}
-	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestRadioStartInShufflePlaysItsOwnCursorRow(t *testing.T) {
 	if _, err := h.srv.SetQueueMode(nodeID, QueueModeShuffle); err != nil {
 		t.Fatal(err)
 	}
-	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	_, q, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start in shuffle: %v", err)
 	}

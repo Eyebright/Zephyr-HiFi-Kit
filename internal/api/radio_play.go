@@ -30,6 +30,16 @@ type radioStartBody struct {
 	// Unit is the draft's granularity, "track" (default) or "album". An album draft
 	// previews whole records and a confirm queues each one in full.
 	Unit string `json:"unit"`
+	// Batch is how many rows one draft shows and one fill tops up to; absent means the
+	// engine default. It rides the same body because start, draft and retune all speak it.
+	Batch *int `json:"batch"`
+}
+
+func radioBatchArg(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +58,7 @@ func (a *API) startRadio(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, q, err := a.zat.RadioStart(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
 		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
-	}, novelty)
+	}, novelty, radioBatchArg(body.Batch))
 	if err != nil {
 		radioFail(w, err)
 		return
@@ -77,7 +87,7 @@ func (a *API) setRadioPrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := a.zat.RadioSetPrefs(r.Context(), r.PathValue("id"), body.DeviceKey, zatserver.RadioScope{
 		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
-	}, novelty)
+	}, novelty, radioBatchArg(body.Batch))
 	if err != nil {
 		radioFail(w, err)
 		return
@@ -105,7 +115,7 @@ func (a *API) draftRadio(w http.ResponseWriter, r *http.Request) {
 	}
 	unit, rows, albums, err := a.zat.RadioDraft(r.Context(), r.PathValue("id"), body.DeviceKey, body.TrackID, zatserver.RadioScope{
 		SourceID: body.SourceID, Artist: body.Artist, Album: body.Album, Genre: body.Genre, Narrow: body.Narrow,
-	}, novelty, body.Unit)
+	}, novelty, body.Unit, radioBatchArg(body.Batch))
 	if err != nil {
 		radioFail(w, err)
 		return

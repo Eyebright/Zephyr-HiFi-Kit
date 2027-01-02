@@ -288,17 +288,21 @@ function experienceBackdropPicker() {
 function experienceBackdropCard() {
   return settingsHTML`<section class="card settings-backdrop-card"><h3>${icon("wave", 17)} 播放控制台背景</h3><p>选择播放控制台的背景效果，只影响当前浏览器，切换后立即生效。</p>${experienceBackdropPicker()}<div data-xp-backdrop-feedback role="status" aria-live="polite">${XP.backdropNotice ? settingsNote(XP.backdropNotice, XP.backdropNoticeKind) : ""}</div></section>`;
 }
-// 随意听的两档设定。队列操作条只留开关与一句实况，档位本身是偏好，跟背景板同侧存本机；
-// 存的是"按哪一轴选曲"，取值由服务端对着种子曲读，客户端不代替它决定收窄到什么。
+// 随意听的四档设定。队列操作条只留开关与一句实况，档位本身是偏好，跟背景板同侧存本机；
+// 存的是"按哪一轴选曲、按什么粒度排、一次排几条"，收窄轴的取值由服务端对着种子曲读，
+// 客户端不代替它决定收窄到什么。
 function experienceRadioOptions(pairs, current) {
   return pairs.map(([value, label]) => `<option value="${esc(String(value))}"${current === value ? " selected" : ""}>${esc(appT(label))}</option>`).join("");
 }
 function experienceRadioCard() {
-  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5 };
+  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5, unit: "track", batch: 5 };
   const scopes = experienceRadioOptions(typeof RADIO_SCOPES === "object" ? RADIO_SCOPES.map(([axis, , label]) => [axis, label]) : [], pref.scope);
   const dial = experienceRadioOptions(typeof RADIO_NOVELTY === "object" ? RADIO_NOVELTY : [], pref.novelty);
+  const units = experienceRadioOptions([["track", "ovRadioUnitTracks"], ["album", "ovRadioUnitAlbums"]], pref.unit);
+  const batchOpts = (typeof RADIO_BATCHES === "object" ? RADIO_BATCHES : [3, 5, 8, 10]).map(n =>
+    `<option value="${esc(String(n))}"${pref.batch === n ? " selected" : ""}>${esc(I18n.number(n))}</option>`).join("");
   const blocked = XP.radioBusy ? " disabled" : "";
-  return settingsHTML`<section class="card settings-radio-card"><h3>${icon("radio", 17)} 随意听偏好</h3><p>决定开启随意听时从哪个范围选曲、排进多少没听过的曲目，只影响此浏览器发起的播放。</p><label class="field" for="radio-narrow-axis"><span>${esc(appT("radioScopeTitle"))}</span><select class="inp" id="radio-narrow-axis" data-change="xp-radio-scope"${blocked}>${scopes}</select></label><label class="field" for="radio-novelty-dial"><span>${esc(appT("radioNoveltyTitle"))}</span><select class="inp" id="radio-novelty-dial" data-change="xp-radio-novelty"${blocked}>${dial}</select></label><div data-xp-radio-feedback role="status" aria-live="polite">${XP.radioNotice ? settingsNote(XP.radioNotice, XP.radioNoticeKind) : ""}</div></section>`;
+  return settingsHTML`<section class="card settings-radio-card"><h3>${icon("radio", 17)} 随意听偏好</h3><p>决定开启随意听时从哪个范围选曲、排进多少没听过的曲目、按曲目还是整碟排、每批排几条，只影响此浏览器发起的播放。</p><label class="field" for="radio-narrow-axis"><span>${esc(appT("radioScopeTitle"))}</span><select class="inp" id="radio-narrow-axis" data-change="xp-radio-scope"${blocked}>${scopes}</select></label><label class="field" for="radio-novelty-dial"><span>${esc(appT("radioNoveltyTitle"))}</span><select class="inp" id="radio-novelty-dial" data-change="xp-radio-novelty"${blocked}>${dial}</select></label><label class="field" for="radio-unit-grain"><span>${esc(appT("radioUnitTitle"))}</span><select class="inp" id="radio-unit-grain" data-change="xp-radio-unit"${blocked}>${units}</select></label><label class="field" for="radio-batch-size"><span>${esc(appT("radioBatchTitle"))}</span><select class="inp" id="radio-batch-size" data-change="xp-radio-batch"${blocked}>${batchOpts}</select></label><div data-xp-radio-feedback role="status" aria-live="polite">${XP.radioNotice ? settingsNote(XP.radioNotice, XP.radioNoticeKind) : ""}</div></section>`;
 }
 // 存偏好与重调激活会话是同一件事：关掉再开会把已排曲目的归因清零，而"改个偏好"不该付出这个代价。
 // 三句回执都是定句——设置页拿中文原句当词条键，插了数字的原句查不到翻译。
@@ -310,6 +314,8 @@ async function experienceRadioChanged(patch) {
   let touched = 0;
   try {
     touched = typeof radioRetuneActive === "function" ? await radioRetuneActive(out.pref) : 0;
+    // 换粒度或换每批条数：会话续排随重调落档，板上已晾着的草稿当场按新档重排一次。
+    if ((patch.unit !== undefined || patch.batch !== undefined) && typeof radioRedraftPreviews === "function") await radioRedraftPreviews();
   } finally {
     XP.radioBusy = false;
   }
@@ -324,11 +330,13 @@ async function experienceRadioChanged(patch) {
 function experienceRadioFeedback() {
   const axis = $("#radio-narrow-axis");
   const dial = $("#radio-novelty-dial");
+  const grain = $("#radio-unit-grain");
+  const size = $("#radio-batch-size");
   const notes = $$("[data-xp-radio-feedback]");
   // 换语言的整页重绘会顺路叫到这里：这张卡没在页上时不该去翻本机的偏好串。
-  if (!axis && !dial && !notes.length) return;
-  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5 };
-  for (const [el, value] of [[axis, pref.scope], [dial, String(pref.novelty)]]) {
+  if (!axis && !dial && !grain && !size && !notes.length) return;
+  const pref = typeof radioPref === "function" ? radioPref() : { scope: "library", novelty: 5, unit: "track", batch: 5 };
+  for (const [el, value] of [[axis, pref.scope], [dial, String(pref.novelty)], [grain, pref.unit], [size, String(pref.batch)]]) {
     if (!el) continue;
     el.value = value;
     el.disabled = XP.radioBusy;
@@ -718,6 +726,8 @@ Object.assign(CHG, {
   "xp-backdrop-style": el => experienceBackdropChanged(el.value),
   "xp-radio-scope": el => experienceRadioChanged({ scope: el.value }),
   "xp-radio-novelty": el => experienceRadioChanged({ novelty: Number(el.value) }),
+  "xp-radio-unit": el => experienceRadioChanged({ unit: el.value }),
+  "xp-radio-batch": el => experienceRadioChanged({ batch: Number(el.value) }),
   "xp-default-language": el => {
     if (!settingsAdmin() || XP.languageBusy || !["zh-CN", "zh-TW", "en"].includes(el.value)) return;
     XP.languageDraft = el.value; XP.languageDirty = true; XP.languageEditSeq++; XP.languageNotice = ""; experienceLanguageFeedback();

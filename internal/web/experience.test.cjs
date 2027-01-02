@@ -1360,7 +1360,7 @@ async function radioHarness({ authenticated = true, ...options } = {}) {
   return h;
 }
 function radioSelects(h) {
-  return ["radio-narrow-axis", "radio-novelty-dial"].map(id => {
+  return ["radio-narrow-axis", "radio-novelty-dial", "radio-unit-grain", "radio-batch-size"].map(id => {
     const el = h.elements.get("#" + id);
     return { id, value: el.value, disabled: el.disabled, change: el.dataset.change };
   });
@@ -1381,7 +1381,9 @@ test("随意听偏好卡在设置页里给出闭集档位，打开它不写任�
   assert.doesNotMatch(html, /\sstyle="/, "卡片不带内联样式");
   assert.deepEqual(radioOptions(h, "radio-narrow-axis"), JSON.parse(h.run("JSON.stringify(RADIO_SCOPES.map(function (s) { return [s[0], s[0] === 'library']; }))")), "五档轴名与开关用的那份同源");
   assert.deepEqual(radioOptions(h, "radio-novelty-dial"), [["0", false], ["5", true], ["10", false]], "新曲倾向三档，默认落在均衡");
-  assert.deepEqual(radioSelects(h).map(s => [s.value, s.disabled]), [["library", false], ["5", false]], "两个控件开局就对上了本机存的值");
+  assert.deepEqual(radioOptions(h, "radio-unit-grain"), [["track", true], ["album", false]], "排曲粒度两档，默认按曲目");
+  assert.deepEqual(radioOptions(h, "radio-batch-size"), [["3", false], ["5", true], ["8", false], ["10", false]], "每批条数是闭集，默认五条");
+  assert.deepEqual(radioSelects(h).map(s => [s.value, s.disabled]), [["library", false], ["5", false], ["track", false], ["5", false]], "四个控件开局就对上了本机存的值");
   assert.equal(h.run("XP.radioNotice"), "", "刚打开的卡片没话要说");
   assert.equal(h.storage.get(radioKey), undefined, "打开设置不写偏好");
   assert.equal(writes(h).length, 0, "偏好是浏览器侧的东西，服务端不挨问");
@@ -1407,10 +1409,10 @@ test("改随意听偏好存到本机，并当场重调每台在随意听的设�
   };
   h.input("radio-novelty-dial", "10");
   await h.run("CHG['xp-radio-novelty']($('#radio-novelty-dial'))");
-  assert.equal(h.storage.get(radioKey), "library|10", "存成一条 axis|novelty");
+  assert.equal(h.storage.get(radioKey), "library|10|track|5", "存成一条 axis|novelty|unit|batch");
   assert.deepEqual(JSON.parse(JSON.stringify(bodies.map(b => b.body))), [
-    { device_key: "a::hw:1", narrow: "library", novelty: 10 },
-    { device_key: "b::hw:1", narrow: "library", novelty: 10 }
+    { device_key: "a::hw:1", narrow: "library", novelty: 10, batch: 5 },
+    { device_key: "b::hw:1", narrow: "library", novelty: 10, batch: 5 }
   ], "每台在听的都重调，没电台的那台不挨写");
   assert.deepEqual(bodies.map(b => b.route), ["/nodes/a/radio/settings", "/nodes/b/radio/settings"], "一台一条写，按队列顺序排队");
   assert.equal(h.run("XP.radioNotice"), "随意听偏好已保存到此浏览器，正在随意听的设备已一并重调。");
@@ -1418,10 +1420,10 @@ test("改随意听偏好存到本机，并当场重调每台在随意听的设�
   assert.match(h.document.querySelector("#view [data-xp-radio-feedback]").innerHTML, /已一并重调/, "回执写进卡片，不靠 toast 一闪而过");
   h.input("radio-narrow-axis", "genre");
   await h.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
-  assert.equal(h.storage.get(radioKey), "genre|10", "换轴只改那一段");
-  assert.deepEqual(JSON.parse(JSON.stringify(bodies.at(-1).body)), { device_key: "b::hw:1", narrow: "genre", novelty: 10 }, "轴名跟着下去，取值仍由服务端读");
+  assert.equal(h.storage.get(radioKey), "genre|10|track|5", "换轴只改那一段");
+  assert.deepEqual(JSON.parse(JSON.stringify(bodies.at(-1).body)), { device_key: "b::hw:1", narrow: "genre", novelty: 10, batch: 5 }, "轴名跟着下去，取值仍由服务端读");
   assert.equal(h.calls.filter(c => /radio\/(start|stop)$/.test(c.route)).length, 0, "重调不是关掉再开：已排计数与理由都得留住");
-  assert.equal(radioSelects(h).map(s => s.value).join("|"), "genre|10", "两个控件都留在新档位上");
+  assert.equal(radioSelects(h).map(s => s.value).join("|"), "genre|10|track|5", "四个控件都留在新档位上");
 });
 
 test("重调在途不让人连点，存不下的偏好照旧生效并说清缘由", async () => {
@@ -1441,7 +1443,7 @@ test("重调在途不让人连点，存不下的偏好照旧生效并说清缘�
   const first = h.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.run("XP.radioBusy"), true, "在途期间这张卡锁着");
-  assert.deepEqual(radioSelects(h).map(s => s.disabled), [true, true], "两个控件都置灰，免得排出一串写");
+  assert.deepEqual(radioSelects(h).map(s => s.disabled), [true, true, true, true], "四个控件都置灰，免得排出一串写");
   h.input("radio-novelty-dial", "10");
   const again = await h.run("CHG['xp-radio-novelty']($('#radio-novelty-dial'))");
   assert.equal(again, false, "连点第二下直接被拒，不排队");
@@ -1449,7 +1451,7 @@ test("重调在途不让人连点，存不下的偏好照旧生效并说清缘�
   held.resolve({ radio: { served: 3, novelty: 5, scope: { artist: "藝人" } } });
   await first;
   assert.equal(h.run("XP.radioBusy"), false, "回执落位就解锁");
-  assert.deepEqual(radioSelects(h).map(s => s.disabled), [false, false]);
+  assert.deepEqual(radioSelects(h).map(s => s.disabled), [false, false, false, false]);
   assert.deepEqual(JSON.parse(h.run("JSON.stringify(S.nodeQueue['a::hw:1'].radio.session)")), { served: 3, novelty: 5, scope: { artist: "藝人" } }, "服务端退到哪一档界面就摆哪一档");
   const broken = await radioHarness({ storage: new Map([[radioKey, "album|0"]]), storageFailures: { setItem: true } });
   assert.deepEqual(radioOptions(broken, "radio-narrow-axis").filter(o => o[1]), [["album", true]], "读得到就照实显示本机存的档位");
@@ -1457,11 +1459,11 @@ test("重调在途不让人连点，存不下的偏好照旧生效并说清缘�
   await broken.run("CHG['xp-radio-scope']($('#radio-narrow-axis'))");
   assert.equal(broken.run("XP.radioNotice"), "浏览器无法保存随意听偏好，本次改动仍已生效；关闭页面后可能恢复原设置。");
   assert.equal(broken.run("XP.radioNoticeKind"), "warn", "存不下是警告，不是成功");
-  assert.deepEqual(JSON.parse(broken.run("JSON.stringify(radioPref())")), { scope: "source", novelty: 0 }, "这一页往后开的电台仍按刚选的轴走");
+  assert.deepEqual(JSON.parse(broken.run("JSON.stringify(radioPref())")), { scope: "source", novelty: 0, unit: "track", batch: 5 }, "这一页往后开的电台仍按刚选的轴走");
   assert.equal(broken.storage.get(radioKey), "album|0", "写失败不动已存的那条");
   const reload = await radioHarness({ storage: new Map([[radioKey, "album|0"]]) });
   assert.deepEqual(radioOptions(reload, "radio-narrow-axis").filter(o => o[1]), [["album", true]], "重开页面回到本机存的档位");
-  assert.equal(radioSelects(reload).map(s => s.value).join("|"), "album|0");
+  assert.equal(radioSelects(reload).map(s => s.value).join("|"), "album|0|track|5");
 });
 
 test("随意听偏好卡三语都齐，中文原句漏词条就当场看得出来", async t => {
@@ -1482,7 +1484,7 @@ test("随意听偏好卡三语都齐，中文原句漏词条就当场看得出�
       assert.ok(!html.includes(copy[other][5]), locale + " 不串进 " + other + " 的回执");
     }
     assert.equal(writes(h).length, 0, "没有会话时改偏好一条服务端写都不发");
-    assert.equal(h.storage.get(radioKey), "library|0");
+    assert.equal(h.storage.get(radioKey), "library|0|track|5");
   });
 });
 

@@ -125,7 +125,7 @@ func TestRadioStartFeedsQueueThroughTheStepPath(t *testing.T) {
 	nodeID := registerNode(t, base, "radio-feed")
 	seedRadioLibraryBy(t, dir, 40, 10)
 
-	sess, q, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5)
+	sess, q, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestRadioInactiveLeavesQueueAlone(t *testing.T) {
 	}
 
 	// With a session the same steps keep the runway fed.
-	if _, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5); err != nil {
+	if _, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{}, 5, 0); err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
 	for i := 0; i < 4; i++ {
@@ -233,7 +233,7 @@ func TestRadioScopeNarrowsThePool(t *testing.T) {
 	nodeID := registerNode(t, base, "radio-scope")
 	seedRadioLibrary(t, dir, 40)
 
-	sess, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "Cinder"}, 5)
+	sess, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "Cinder"}, 5, 0)
 	if err != nil {
 		t.Fatalf("scoped start: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestRadioStartWithoutCandidates(t *testing.T) {
 	nodeID := registerNode(t, base, "radio-empty")
 	seedRadioLibrary(t, dir, 10)
 
-	_, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "NoSuchBand"}, 5)
+	_, _, err := a.zat.RadioStart(context.Background(), nodeID, "", "", zatserver.RadioScope{Artist: "NoSuchBand"}, 5, 0)
 	if !errors.Is(err, zatserver.ErrRadioEmpty) {
 		t.Fatalf("unmatched scope: %v", err)
 	}

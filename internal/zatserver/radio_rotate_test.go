@@ -89,7 +89,7 @@ func TestRadioTopUpServesFromTheNewFace(t *testing.T) {
 	nodeID, _ := h.register(t, "radio-rotate-fill", true)
 	radioSeedRows(t, h.st, 40)
 
-	sess, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5)
+	sess, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestRadioStallNamesAPoolTheListenerCanWiden(t *testing.T) {
 	h := setup(t)
 	nodeID, _ := h.register(t, "radio-stall-kind", true)
 	radioSeedRows(t, h.st, 40) // ten rows per artist across four artists
-	sess, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{Artist: "Aurora"}, 5)
+	sess, _, err := h.srv.RadioStart(context.Background(), nodeID, "", "", RadioScope{Artist: "Aurora"}, 5, 0)
 	if err != nil {
 		t.Fatalf("radio start: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestRadioStallNamesAPoolTheListenerCanWiden(t *testing.T) {
 
 	// Widening back to the library is the remedy the kind promises, so it must actually work,
 	// and a successful fill has to clear the stop it followed.
-	if _, err := h.srv.RadioSetPrefs(context.Background(), nodeID, "", RadioScope{}, 5); err != nil {
+	if _, err := h.srv.RadioSetPrefs(context.Background(), nodeID, "", RadioScope{}, 5, 0); err != nil {
 		t.Fatalf("retune: %v", err)
 	}
 	widened := h.srv.RadioSnapshot(target.DeviceKey)

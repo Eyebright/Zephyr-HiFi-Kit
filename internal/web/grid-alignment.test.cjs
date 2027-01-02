@@ -224,26 +224,22 @@ test("the recent card offers a frequent view and a paged single-track history dr
   const historyRoutes = () => h.calls.filter(c => c.route.startsWith("/history?")).map(c => c.route);
   assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0"]);
   assert.match(h.html("ov-recent"), /data-act="ov-hist-more"/, "a full page offers the next window");
-  assert.match(h.html("ov-recent"), /不影响口味统计/, "the drill states hiding is cosmetic");
+  assert.match(h.html("ov-recent"), /不影响口味统计/, "the drill states clearing is cosmetic");
   await h.run("ACT['ov-hist-more']()");
   await flush();
   assert.deepEqual(historyRoutes(), ["/history?limit=20&offset=0", "/history?limit=20&offset=20"]);
   assert.doesNotMatch(h.html("ov-recent"), /data-act="ov-hist-more"/, "a short page ends the list");
-  await h.run("ACT['ov-hist-hide']({ id: 'h3' })");
-  await flush();
-  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/hide" && c.body && c.body.ids[0] === "h3"));
-  assert.doesNotMatch(h.html("ov-recent"), /data-id="h3"/, "a hidden row leaves the list at once");
   h.run("ACT['ov-hist-back']()");
   assert.match(h.html("ov-recent"), /ov-album-row/, "back returns to the album grid");
 });
 
-test("the history drill toggles the shortlist and never re-sorts locally", async () => {
+test("the history drill keeps server order and shows no pin or hide affordance", async () => {
   const h = harness();
   h.seedOverview(); h.columns = 6;
   h.override = (method, route) => {
     if (method !== "GET" || !route.startsWith("/history?")) return undefined;
-    // The server answers pinned-first; the rows below already lead with the
-    // pinned one, which is exactly the sequence the drill must render.
+    // The server still answers pinned-first for older callers; the drill must
+    // render whatever order arrives, untouched, with no control that acts on it.
     return [
       { id: "hp1", track_id: "pk", title: "置顶曲", artist: "艺人", album: "专辑", started_at: 500, pinned: true },
       { id: "hp2", track_id: "pu", title: "普通曲", artist: "艺人", album: "专辑", started_at: 490 }
@@ -252,23 +248,9 @@ test("the history drill toggles the shortlist and never re-sorts locally", async
   await h.run("ACT['ov-history-open']()");
   await flush();
   const html = () => h.html("ov-recent");
-  assert.match(html(), /data-act="ov-hist-pin" data-track="pk"/, "every row carries a pin toggle");
-  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the server-flagged row wears the badge");
-  assert.match(html(), /data-act="ov-hist-pin" data-track="pk" aria-pressed="true"/);
-  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "the server order renders untouched");
-  await h.run("ACT['ov-hist-pin']({ track: 'pu' })");
-  await flush();
-  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
-    c.body && c.body.track_id === "pu" && c.body.on === true), "a plain row pins on");
-  assert.equal((html().match(/ov-hist-flag/g) || []).length, 2, "the flag paints at once…");
-  assert.ok(html().indexOf('data-id="hp1"') < html().indexOf('data-id="hp2"'), "…but the rows stay put, the reorder rides the next GET");
-  await h.run("ACT['ov-hist-pin']({ track: 'pk' })");
-  await flush();
-  assert.ok(h.calls.some(c => c.method === "POST" && c.route === "/history/pin" &&
-    c.body && c.body.track_id === "pk" && c.body.on === false), "the pinned row unpins off");
-  assert.equal((html().match(/ov-hist-flag/g) || []).length, 1, "only the freshly unpinned badge leaves");
-  const pins = h.calls.filter(c => c.route === "/history/pin");
-  assert.deepEqual(pins.map(c => c.body.track_id), ["pu", "pk"]);
+  assert.ok(html().indexOf('data-track="pk"') < html().indexOf('data-track="pu"'), "the server order renders untouched");
+  assert.doesNotMatch(html(), /ov-hist-pin|ov-hist-hide|ov-hist-flag/, "置顶与隐藏的按钮和徽标都不再出现");
+  assert.equal(h.calls.filter(c => c.route === "/history/pin" || c.route === "/history/hide").length, 0, "打开这份清单不写服务端");
   assert.doesNotMatch(html(), /undefined|NaN/);
 });
 
@@ -295,8 +277,7 @@ test("the history drill offers library-style actions plus a batch selection bar"
   assert.match(html(), /class="b-cnt">已选 0 首/);
   assert.ok(html().split('class="lb-check-space"').length - 1 >= 2, "缺文件与已删曲的行不铺选择框");
   assert.match(html(), /data-act="ov-hist-push" data-track="pb" disabled/, "不可解码的行推送禁用");
-  assert.match(html(), /data-act="ov-hist-pin" data-track="pa" aria-pressed="false"/, "置顶收成行末图标键仍在");
-  assert.match(html(), /data-act="ov-hist-hide" data-id="ha1"/, "隐藏同样留在行末");
+  assert.doesNotMatch(html(), /ov-hist-pin|ov-hist-hide/, "行末不再挂置顶与隐藏");
   await h.run("ACT['ov-hist-sel-toggle']()");
   assert.equal(h.run("[...HIST.sel].join(',')"), "pa", "全选只收可用的行");
   h.run("paintOvRecent()");
