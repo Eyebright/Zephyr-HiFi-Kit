@@ -313,19 +313,19 @@ test("site canvas and hue picker are theme-aware", () => {
 // The download center pins the live release: hero positioning, an independent section
 // carrying the real byte sizes and SHA256SUMS values, plus scenario and comparison blocks.
 const V129_ASSETS = {
-  "Zephyr-HiFi-Kit-server-1.29.tar.gz": [80905352, "fe17a41de61d2160a497a83b8a0d4165f1e2e4715e1cfaf091ae2efbdc5246e8"],
-  "Zephyr-HiFi-Kit-server-1.29-audio-amd64.tar.gz": [58797217, "f2849efba374709d1d0d3339f5c3507de8051802a3624df6cfab51f0df1e5a4c"],
-  "Zephyr-HiFi-Kit-server-1.29-audio-arm64.tar.gz": [53965892, "fcc480dc3bf3f93335634e57d120801498e03998779ec74f3a69e81e0bd70780"],
-  "Zephyr-HiFi-Kit-server-1.29-windows-amd64-setup.exe": [39360814, "41e4a765cf20a0718493fe8434361f11a3fa51913c50566681a2c7ead902b906"],
-  "Zephyr-HiFi-Kit-server-1.29-windows-amd64.zip": [44414700, "c2b3238e512328bb10abe6c5de4076efcc251c0c7817fb3b8a0c8a0614671400"],
-  "Zephyr-HiFi-Kit-terminal-1.29-linux-amd64.deb": [4971098, "78def8a2916aaeb3151f0bea4e588efe5617d7de6572df70cbc5cfe4689a7168"],
-  "Zephyr-HiFi-Kit-terminal-1.29-linux-arm64.deb": [4496550, "61a0f6107c25bd49a125aabe768fa321af66f3489c9f94458ff0767e17fe7c26"],
-  "Zephyr-HiFi-Kit-terminal-1.29-linux-armhf.deb": [4729748, "3ff421e7936a76bffe9bd8efb92cfb14ce1d094f25f9ba88be271a31dd487b6d"],
-  "Zephyr-HiFi-Kit-terminal-1.29-audio-amd64.tar.gz": [18216831, "b926f813b5b8a98b2789240911b8787c4f5990e4ba20737f0ef332a9abfcedd0"],
-  "Zephyr-HiFi-Kit-terminal-1.29-audio-arm64.tar.gz": [16527549, "083271d1fce9f274cb5dc10fe6c5a353dad76b01c457ba6687cd017a69628fc9"],
-  "Zephyr-HiFi-Kit-terminal-1.29-audio-armhf.tar.gz": [9500611, "37d4e9b834fa3abe7ef62118344b57fcf60a021b4d905341d57737f9207d80f3"],
-  "Zephyr-HiFi-Kit-server-1.29-docker-amd64.tar.gz": [225337750, "5fc7cfee8b60a77c7f6dc9467c48a3e93788855297c548b4c6d9520ec080f749"],
-  "Zephyr-HiFi-Kit-server-1.29-docker-arm64.tar.gz": [204503481, "a62b686b7d806a122af3ffd882054d3df405fbfb712f5659284c639ac9604336"]
+  "Zephyr-HiFi-Kit-server-1.29.tar.gz": [80950210, "6814dfad333673c3d25f3a0d5d8c02bd16def0246964f7c057845c8fb04069ee"],
+  "Zephyr-HiFi-Kit-server-1.29-audio-amd64.tar.gz": [58838671, "caea5f7622f0ad6ccc3ef6a5734e10a149cb01964c33f45ccee3bc102cb04ddf"],
+  "Zephyr-HiFi-Kit-server-1.29-audio-arm64.tar.gz": [54000167, "78bdc3b89658171716312bc356805b12cab1dba409299d38190538259656d3fd"],
+  "Zephyr-HiFi-Kit-server-1.29-windows-amd64-setup.exe": [39363706, "1d4adb0a30014d62e73366edaebdd4b8e696efdce9ffad5b7187f95a29de668e"],
+  "Zephyr-HiFi-Kit-server-1.29-windows-amd64.zip": [44437708, "307d8680468b9ee90b21189cc5ce6d4bf3b27428cc1b3e5f748535ab535cb2af"],
+  "Zephyr-HiFi-Kit-terminal-1.29-linux-amd64.deb": [4971100, "948751f9e3012cf9e9fc40ebd42dbe465d42d3a50368bae87513f0b6883bfef0"],
+  "Zephyr-HiFi-Kit-terminal-1.29-linux-arm64.deb": [4496554, "8f383f116390375a1e19283d96d2cb695c231d08d580f48bca031ab56d18b344"],
+  "Zephyr-HiFi-Kit-terminal-1.29-linux-armhf.deb": [4729744, "d8d901ff07b5ea4e4ee44f407f081b5f82770b78ffffdd3d2e5b0a82f8e96f16"],
+  "Zephyr-HiFi-Kit-terminal-1.29-audio-amd64.tar.gz": [18224312, "e72a6ab413bb2df757b2245e66e902c80a425bf4aa1b81f18a95ca1ed597a393"],
+  "Zephyr-HiFi-Kit-terminal-1.29-audio-arm64.tar.gz": [16530372, "bb8dbd1fc5179c046e64eb94b46516780eb90b147210bc7b988bed0c1ad8f9d3"],
+  "Zephyr-HiFi-Kit-terminal-1.29-audio-armhf.tar.gz": [9504381, "f9699004f385babc8f04c6380232afc9673e0a97d7e65d4c6af8e27ecf9b825f"],
+  "Zephyr-HiFi-Kit-server-1.29-docker-amd64.tar.gz": [225367857, "9961b978794d4787345cead6201e724f8d2e00d51a2a41f94df3c3d646ff4d84"],
+  "Zephyr-HiFi-Kit-server-1.29-docker-arm64.tar.gz": [204531221, "a57e6497a628b87e17606f74b7f845e0e34de312087bf43a64176cef5253b4a6"]
 };
 
 test("download center lists real v1.29 asset sizes and copyable checksums", () => {
