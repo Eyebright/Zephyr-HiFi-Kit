@@ -75,6 +75,9 @@ h1.lb-title-crumbs .btn { min-height:44px; }
 .pl-page-title { min-width:0; flex:1 1 220px; }
 .pl-page-acts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:1 1 320px; justify-content:flex-end; }
 .lb-pagination { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; padding:20px 0; font-size:12px; }
+/* 歌单页签与歌单详情都不铺分页器（#lb-pages 留空），卡片又刻意 padding-bottom:0，末行会贴死卡底；
+   给这两处列表容器自带底部留白，观感与专辑页 .album-main 的 16px 收口对齐。 */
+.pl-pagerless-list { padding-bottom: 16px; }
 .lb-pagination label { display:flex; gap:8px; align-items:center; }
 .lb-pagination .inp { width:70px; }
 @media(max-width:640px) {

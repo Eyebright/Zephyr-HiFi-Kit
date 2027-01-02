@@ -4500,7 +4500,7 @@ function playlistPageItems(el) {
         <button class="btn xs ghost" data-act="pl-item-del" data-i="${i}" title="${appH("m516")}">${icon("x", 12)}</button>
       </span>
     </div>`).join("");
-  el.innerHTML = items.length ? `<div class="q-list">${rows}</div>` : empty("music", appT("m854"), `<button class="btn xs ghost" data-act="pl-page-add">${esc(appT("plPageAdd"))}</button>`, true);
+  el.innerHTML = items.length ? `<div class="q-list pl-pagerless-list">${rows}</div>` : empty("music", appT("m854"), `<button class="btn xs ghost" data-act="pl-page-add">${esc(appT("plPageAdd"))}</button>`, true);
 }
 function playlistPageRepaint() {
   if (!playlistPageActive() || S.view !== "library") return;

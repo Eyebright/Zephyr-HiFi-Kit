@@ -499,3 +499,26 @@ test("the genres tab rides the same initial index as artists", async () => {
   assert.match(q, /"category":"albums"/, "a genre tile drills to that genre's albums");
   assert.match(q, /"genre":"爵士"/);
 });
+
+test("pagerless playlist screens carry their own bottom clearance", () => {
+  // 卡片刻意 padding-bottom:0、歌单页签与详情页都不铺分页器，末行会贴死卡底（手机上是"粘连"）。
+  // 修法是把留白挂在这两处列表容器共用的类上，样式随曲库岛懒加载。
+  const h = harness();
+  h.run(`PLD.id = "p1"; PLD.detail = { name: "合辑", updated_at: Date.now(), items: [
+    { track_id: "t1", title: "曲一", artist: "艺人", album: "专辑", duration_ms: 1000 },
+    { track_id: "t2", title: "曲二", artist: "艺人", album: "专辑", duration_ms: 1000 }] };
+    playlistPageItems(document.querySelector("#lb-body"));`);
+  const body = h.html("lb-body");
+  assert.match(body, /class="q-list pl-pagerless-list"/, "详情列表带共用容器类");
+  assert.equal((body.match(/class="q-row"/g) || []).length, 2);
+  assert.doesNotMatch(body, /undefined|NaN/);
+  h.run(`PLD.id = ""; PLD.detail = null; S.libTab = "playlists";
+    S.playlists = [{ id: "p1", name: "合辑", count: 2 }, { id: "p2", name: "另一单", count: 1 }];
+    paintLibraryBrowserItems();`);
+  const tab = h.html("lb-body");
+  assert.match(tab, /class="q-list pl-pagerless-list"/, "页签列表带同一容器类");
+  assert.equal((tab.match(/data-act="pl-open"/g) || []).length, 2);
+  assert.match(assetSource("library-browser.css"), /\.pl-pagerless-list \{[^}]*padding-bottom: ?16px/, "容器自带 16px 底部留白");
+  h.run(`PLD.id = "p1"; PLD.detail = { name: "空单", updated_at: Date.now(), items: [] }; playlistPageItems(document.querySelector("#lb-body"));`);
+  assert.match(h.html("lb-body"), /class="empty/, "空歌单走占位盒，不铺这份列表");
+});
