@@ -143,3 +143,48 @@ test("the bar is translated like the rest of the console", () => {
     assert.equal(h.nodes.get("album-sel-toggle").textContent, clear, locale + " keeps the painted label translated");
   }
 });
+
+const rowCount = html => (html.match(/class="q-row/g) || []).length;
+const bigAlbum = (h, count) => h.run(`
+  I18n.setPreference('zh-CN'); S.libTab = "albums";
+  ALB.loaded = true; ALB.error = null; ALB.artist = "艺术家"; ALB.album = "合辑"; ALB.fold = ALB_FOLD_FIRST;
+  ALB.tracks = Array.from({ length: ${count} }, (_, i) => ({ id: "t" + i, title: "曲" + i, decodable: true }));
+  ALB.sel = new Set();
+  albumPageItems(document.querySelector('#lb-body'));
+`);
+
+test("合辑首屏只画 20 行：再展开 +50、可全展、展开后才给收起、折回不清选中", async () => {
+  const h = harness();
+  bigAlbum(h, 360);
+  assert.equal(rowCount(h.html()), 20, "360 首的碟开屏只落 20 行");
+  assert.match(h.html(), /data-act="album-fold-more">再展开 50 首</);
+  assert.match(h.html(), /data-act="album-fold-all">展开全部剩余 340 首</);
+  assert.doesNotMatch(h.html(), /album-fold-back/, "没展开过就不给收起");
+  h.act("album-fold-more");
+  assert.equal(rowCount(h.html()), 70, "再展开一档加 50");
+  h.act("album-fold-more");
+  assert.equal(rowCount(h.html()), 120);
+  assert.match(h.html(), /data-act="album-fold-back">收起</, "展开过之后收起出现");
+  // 折叠是显示层：全选按整碟 360 收进选中集，收起后前 20 行的勾选照旧。
+  h.act("album-sel-toggle");
+  assert.equal(h.run("ALB.sel.size"), 360, "折叠着也能一次选中整碟");
+  h.act("album-fold-all");
+  assert.equal(rowCount(h.html()), 360, "展开全部把剩下的 240 行一次落屏");
+  assert.doesNotMatch(h.html(), /album-fold-more|album-fold-all/, "展开到头只剩收起");
+  const checked = (h.html().match(/checked/g) || []).length;
+  assert.equal(checked, 360, "整碟选中在展开行上逐一体现");
+  h.act("album-fold-back");
+  assert.equal(rowCount(h.html()), 20);
+  assert.equal(h.run("ALB.sel.size"), 360, "折回不碰选中集");
+});
+
+test("小碟不超过首屏就不出展开条", () => {
+  const h = harness();
+  bigAlbum(h, 20);
+  assert.equal(rowCount(h.html()), 20);
+  assert.doesNotMatch(h.html(), /album-fold/, "20 首整碟在屏，没有折叠可言");
+  bigAlbum(h, 21);
+  assert.equal(rowCount(h.html()), 20);
+  assert.doesNotMatch(h.html(), /album-fold-more/, "剩余不足一档时不叠一枚语义相同的再展开");
+  assert.match(h.html(), /data-act="album-fold-all">展开全部剩余 1 首</);
+});

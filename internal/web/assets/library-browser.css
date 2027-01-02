@@ -120,6 +120,7 @@ h1.lb-title-crumbs .btn { min-height:44px; }
 /* Related albums on the album page: a full-width row with readable cards. */
 .album-sel-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 2px 10px; border-bottom: 1px solid var(--soft); margin-bottom: 4px; }
 .album-sel-bar .b-cnt { font-size: 12px; color: var(--muted); }
+.album-fold { display: flex; justify-content: center; gap: 8px; padding: 10px 0 2px; }
 .album-related-section { margin-top: 16px; margin-bottom: 32px; }
 .album-related-head { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .album-related-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }

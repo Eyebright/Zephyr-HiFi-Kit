@@ -1048,6 +1048,39 @@
       ]
     },
     {
+      "comment": "  // Album track folding (ALB.fold): big compilations open at the first 20 rows,"
+    },
+    {
+      "comment": "  // 再展开 grows by the 50-step, 展开全部 lands the rest, 收起 returns to the first screen."
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumFoldMore",
+      "values": [
+        "再展开 {count} 首",
+        "再展開 {count} 首",
+        "Show {count} more tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumFoldAll",
+      "values": [
+        "展开全部剩余 {count} 首",
+        "展開全部剩餘 {count} 首",
+        "Reveal all {count} remaining tracks"
+      ]
+    },
+    {
+      "indent": "  ",
+      "key": "libAlbumFoldBack",
+      "values": [
+        "收起",
+        "收起",
+        "Collapse"
+      ]
+    },
+    {
       "indent": "  ",
       "key": "libCopyBadge",
       "values": [

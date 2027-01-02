@@ -120,6 +120,11 @@ I18n.register("features", {
   libCopiesShown: ["已显示 {count} 个时间戳副本", "已顯示 {count} 個時間戳副本", "Showing {count} timestamped duplicates"],
   libCopiesShow: ["显示副本", "顯示副本", "Show duplicates"],
   libCopiesHide: ["隐藏副本", "隱藏副本", "Hide duplicates"],
+  // Album track folding (ALB.fold): big compilations open at the first 20 rows,
+  // 再展开 grows by the 50-step, 展开全部 lands the rest, 收起 returns to the first screen.
+  libAlbumFoldMore: ["再展开 {count} 首", "再展開 {count} 首", "Show {count} more tracks"],
+  libAlbumFoldAll: ["展开全部剩余 {count} 首", "展開全部剩餘 {count} 首", "Reveal all {count} remaining tracks"],
+  libAlbumFoldBack: ["收起", "收起", "Collapse"],
   libCopyBadge: ["副本", "副本", "Duplicate"],
   libCopyTitle: ["同一目录里另一份带下载时间戳的文件，内容相同，不计入曲目数。", "同一目錄裡另一份帶下載時間戳的檔案，內容相同，不計入曲目數。", "The same file again in this folder under a download stamp; it is not counted as a track."],
   plyDisc: ["碟片", "碟片", "Disc"],

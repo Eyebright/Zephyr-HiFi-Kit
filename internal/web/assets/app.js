@@ -3980,7 +3980,10 @@ async function albumPush(key) {
 }
 
 /* ---- independent album page ---- */
-const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null, hidden: 0, copies: false };
+// 折叠只是显示层：合辑动辄几百首，首屏只画前 20 行；ALB.tracks 仍是整碟，
+// 勾选、全选、推送与展开前的滚动位置都以整表为准，折回不清选中。
+const ALB_FOLD_FIRST = 20, ALB_FOLD_STEP = 50;
+const ALB = { artist: "", album: "", tracks: [], favorites: new Set(), total: 0, error: null, loaded: false, seq: 0, sel: new Set(), origin: null, hidden: 0, copies: false, fold: ALB_FOLD_FIRST };
 /* Detail pages take over the library view, so they remember what the user was
    looking at — home, a genre/year/composer/folder list, favorites — and hand that
    exact state back on 返回 instead of always dropping them on the album grid. */
@@ -3997,7 +4000,7 @@ function detailRestore(from) {
 }
 function albumPageActive() { return !!ALB.album || !!ALB.artist; }
 function albumPageOnScreen() { return albumPageActive() && S.view === "library" && S.libTab === "albums"; }
-function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; ALB.hidden = 0; ALB.copies = false; }
+function albumPageReset() { ALB.artist = ""; ALB.album = ""; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.error = null; ALB.loaded = false; ALB.seq++; ALB.sel.clear(); ALB.origin = null; ALB.hidden = 0; ALB.copies = false; ALB.fold = ALB_FOLD_FIRST; }
 /* How many music sources the album page's tracks actually come from, with a human
    name for each. An album group spans sources on purpose — the same release indexed
    twice (NAS plus cloud) is one card, and so are two different releases that share a
@@ -4131,7 +4134,7 @@ function openAlbumPageFromKey(key) {
 }
 async function albumPageLoad() {
   const artist = ALB.artist, album = ALB.album, seq = ++ALB.seq;
-  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.hidden = 0;
+  ALB.error = null; ALB.loaded = false; ALB.tracks = []; ALB.favorites.clear(); ALB.total = 0; ALB.hidden = 0; ALB.fold = ALB_FOLD_FIRST;
   const active = () => ALB.artist === artist && ALB.album === album && seq === ALB.seq && S.view === "library" && S.libTab === "albums";
   const pageSize = 200;
   try {
@@ -4263,6 +4266,13 @@ function paintAlbumSelection() {
   }
   bar.querySelectorAll('[data-act="album-sel-push"], [data-act="album-sel-pl"]').forEach(b => { b.disabled = ALB.sel.size === 0; });
 }
+function albumFoldBar(rest, shownCount) {
+  const btns = [];
+  if (rest > ALB_FOLD_STEP) btns.push(`<button class="btn ghost sm" data-act="album-fold-more">${esc(featT("libAlbumFoldMore", { count: I18n.number(ALB_FOLD_STEP) }))}</button>`);
+  if (rest > 0) btns.push(`<button class="btn ghost sm" data-act="album-fold-all">${esc(featT("libAlbumFoldAll", { count: I18n.number(rest) }))}</button>`);
+  if (shownCount > ALB_FOLD_FIRST) btns.push(`<button class="btn ghost sm" data-act="album-fold-back">${esc(featT("libAlbumFoldBack"))}</button>`);
+  return btns.length ? `<div class="album-fold">${btns.join("")}</div>` : "";
+}
 function albumPageHeader(el) {
   if (!el) return;
   el.innerHTML = `<div class="lb-crumbs"><button class="btn ghost xs" data-act="album-page-back">${icon("chevL", 12)} ${esc(appT("m064"))}</button></div>`;
@@ -4306,7 +4316,8 @@ function albumPageItems(el) {
     : `<div class="album-hero-cover album-hero-empty">${icon("disc", 64)}</div>`;
   const selCount = ALB.sel.size;
   const selToggle = albumSelToggle(dec, selCount);
-  const rows = tracks.map((t, i) => trackRow(t, i, {
+  const shown = tracks.slice(0, Math.min(ALB.fold || ALB_FOLD_FIRST, tracks.length));
+  const rows = shown.map((t, i) => trackRow(t, i, {
     index: t.track_number || i + 1,
     isSelected: x => ALB.sel.has(x.id),
     selectEvent: "album-track-sel",
@@ -4348,7 +4359,7 @@ function albumPageItems(el) {
           <button class="btn ghost xs" data-act="album-sel-pl" ${selCount ? "" : "disabled"}>${esc(typeof lbT === "function" ? lbT("libAddPlaylistShort") : appT("m836"))}</button>
           <button class="btn xs" data-act="album-sel-push" ${selCount ? "" : "disabled"}>${appH("m839")}</button>
         </div>
-        <div class="lb-list q-list">${rows}</div>
+        <div class="lb-list q-list">${rows}</div>${albumFoldBar(tracks.length - shown.length, shown.length)}
       </section>
     </div>
     <section id="album-related" class="card album-related-section" hidden></section>`;
@@ -5886,6 +5897,9 @@ Object.assign(ACT, {
     ALB.copies = !ALB.copies; ALB.sel.clear();
     return albumPageLoad();
   },
+  "album-fold-more": () => { ALB.fold = Math.min(ALB.fold + ALB_FOLD_STEP, ALB.tracks.length); paintLibTab(); },
+  "album-fold-all": () => { ALB.fold = ALB.tracks.length; paintLibTab(); },
+  "album-fold-back": () => { ALB.fold = ALB_FOLD_FIRST; paintLibTab(); },
   "album-open-folder": () => {
     const folder = albumPageFolder(ALB.tracks);
     if (!folder) { toast(lbT("libFolderUnavailable"), "warn"); return; }
