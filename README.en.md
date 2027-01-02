@@ -1,6 +1,6 @@
 # Zephyr HiFi Kit
 
-**和风HiFi音乐播放套件 · Version 1.28 · Release tag `v1.28`**
+**和风HiFi音乐播放套件 · Version 1.29 · Release tag `v1.29`**
 
 [Language selection](README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.cn.md) · [Installation guide](INSTALL.md) · [Changelog](CHANGELOG.md)
 
@@ -8,7 +8,17 @@ Zephyr HiFi Kit connects music files, a searchable library and local or network 
 
 Servers target Linux amd64/arm64 and Windows amd64. Linux audio terminals use ALSA; Android terminals use AAudio. **Both the Linux and Windows server can play through the system default output directly and can also stream to remote terminals; the Windows side is not an automatically registered system service.**
 
-## What is new in 1.28
+## What is new in 1.29
+
+1.29 turns the home "猜你喜欢" (Recommended for you) panel into a real recommendation board: it auto-drafts a batch on open, understands whole albums, lets you veto rows for good, and never leaves an empty board after a push — and the queue's radio block stops evaporating when you edit the list:
+
+- The home tab is renamed from "随意听" to "猜你喜欢": opening the panel auto-drafts one batch (a once-per-device-per-unit gate, no retry on failure); the draft grows an album-granularity unit that expands whole records (skipping queued tracks, one album per artist, cover and total duration riding along); ticking rows and "push selected" lands them at the queue tail, while "play these" starts the station or tail-appends onto the live one — never a second.
+- Row-level "don't recommend this again": one vote per track, one per whole album; the veto list lives inside the radio's existing single state row (capped at 300, oldest evicted, surviving a stop), the refused row drops on the spot while the same draft backfills the gap, and no re-roll or widening ever brings it back.
+- No empty window after pushing: both push verbs immediately draft the next batch on success, so the home board greets you with a fresh slate instead of the cold-start line; a successful push also throws the queue drawer open on the spot.
+- Consistent queue echoes: remove/move/batch/enqueue all answer with the same radio block the queue poll carries — deleting a row no longer wipes the console's radio panel — and clearing the whole queue now stops the radio session and its drafts.
+- History drill-down rows adopt the file-library action set with batch selection (select all / invert / add / push), while pin and hide collapse into trailing icon keys; the settings wording aligns to "which pool radio draws from".
+- Guards & baseline: five new veto/HTTP-loop assertions and a block stub in the fake endpoint; 1,129 frontend guard tests green, the Go suite fully green (`CGO_ENABLED=0`), the build idempotent across 20 byte-identical outputs, CACHE_VERSION v2768348930, the boot-size ratchet landing at 312,738 B gz.
+## What is new in 1.28 (past release)
 
 1.28 puts the upgrade chain back on the server itself and makes the console keys event-driven: auto-follow upgrades are productized onto the settings update card, transport keys stop waiting for polling, and the radio finally queues before it plays:
 
